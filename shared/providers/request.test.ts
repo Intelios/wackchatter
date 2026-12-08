@@ -448,14 +448,42 @@ describe('headers', () => {
     expect(Object.hasOwn(headers, 'authorization')).toBe(false);
   });
 
-  test('OpenRouter gets its attribution headers', () => {
+  test('OpenRouter gets its attribution headers and a stable sticky-session id', () => {
     const headers = buildHeaders(
       connection({ provider: 'openrouter' }),
       'sk-or-test',
       'http://localhost:5173',
+      'preset-session-1',
     );
     expect(headers['HTTP-Referer']).toBe('http://localhost:5173');
     expect(headers['X-Title']).toBe('WackChatter');
+    expect(headers['x-session-id']).toBe('preset-session-1');
+  });
+
+  test('OpenRouter gets no invented session id, and custom headers can override or remove it', () => {
+    const anonymous = buildHeaders(
+      connection({ provider: 'openrouter' }),
+      'sk-or-test',
+      'http://localhost:5173',
+    );
+    expect(Object.hasOwn(anonymous, 'x-session-id')).toBe(false);
+
+    const overridden = buildHeaders(
+      connection({ provider: 'openrouter', headers: { 'X-Session-Id': 'proxy-session' } }),
+      'sk-or-test',
+      'http://localhost:5173',
+      'preset-session-1',
+    );
+    expect(overridden['X-Session-Id']).toBe('proxy-session');
+    expect(Object.hasOwn(overridden, 'x-session-id')).toBe(false);
+
+    const removed = buildHeaders(
+      connection({ provider: 'openrouter', headers: { 'X-Session-Id': '' } }),
+      'sk-or-test',
+      'http://localhost:5173',
+      'preset-session-1',
+    );
+    expect(new Headers(removed).has('x-session-id')).toBe(false);
   });
 
   test('a plain endpoint gets neither', () => {
@@ -613,7 +641,12 @@ describe('parsing a model list', () => {
           name: 'Claude Opus 4',
           context_length: 200000,
           supported_parameters: ['tools', 'reasoning'],
-          pricing: { prompt: '0.000015', completion: '0.000075' },
+          pricing: {
+            prompt: '0.000015',
+            completion: '0.000075',
+            input_cache_read: '0.0000015',
+            input_cache_write: '0.00001875',
+          },
         },
       ],
     });
@@ -625,9 +658,28 @@ describe('parsing a model list', () => {
         contextLength: 200000,
         promptPrice: 0.000015,
         completionPrice: 0.000075,
+        cacheReadPrice: 0.0000015,
+        cacheWritePrice: 0.00001875,
         supportedParameters: ['tools', 'reasoning'],
       },
     ]);
+  });
+
+  test('zero cache prices survive instead of being treated as absent', () => {
+    const models = parseModelList({
+      data: [
+        {
+          id: 'free-cache',
+          pricing: {
+            prompt: '0.00001',
+            completion: '0.00002',
+            input_cache_read: '0',
+            input_cache_write: '0',
+          },
+        },
+      ],
+    });
+    expect(models[0]).toMatchObject({ cacheReadPrice: 0, cacheWritePrice: 0 });
   });
 
   test('a bare OpenAI model list works without pricing', () => {

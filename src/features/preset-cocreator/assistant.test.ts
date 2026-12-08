@@ -17,6 +17,7 @@ import {
   referencePresetView,
   rejectComparisonToolCalls,
   renderAssistantSystem,
+  renderCurrentDraftReference,
   toolCallArguments,
   toolFailureResult,
   UnconfirmedPresetPatchError,
@@ -304,7 +305,13 @@ describe('Preset Co-Creator assistant boundary', () => {
     };
 
     const read = await executePresetToolCall(call('read_preset', {}), 'turn-1', deps);
-    expect(read).toMatchObject({ revision: 2, presetName: 'Mine' });
+    expect(read).toEqual({
+      ok: true,
+      revision: 2,
+      presetName: 'Mine',
+      currentDraft: 'See the pinned current draft reference in this request.',
+    });
+    expect(JSON.stringify(read)).not.toContain('"prompts"');
 
     const patched = await executePresetToolCall(
       call('patch_preset', {
@@ -318,7 +325,7 @@ describe('Preset Co-Creator assistant boundary', () => {
     expect(patched).toEqual({
       ok: true,
       revision: 3,
-      diff: [{ path: '/temperature', kind: 'replace' }],
+      changes: [{ path: '/temperature', kind: 'replace' }],
     });
     expect(patches[0]).toMatchObject({ operationId: 'tool:turn-1:call-1', turnId: 'turn-1' });
 
@@ -373,35 +380,31 @@ describe('Preset Co-Creator assistant boundary', () => {
   });
 
   test('the system prompt lists reference names only when there are any', () => {
-    const revision = { revision: 0, preset: createDefaultPreset() };
-    const without = renderAssistantSystem(revision, '', [], UNLINKED);
+    const without = renderAssistantSystem('', [], UNLINKED);
     expect(without).not.toContain('Reference presets available');
 
-    const withTwo = renderAssistantSystem(revision, '', ['Good One', 'Another'], UNLINKED);
+    const withTwo = renderAssistantSystem('', ['Good One', 'Another'], UNLINKED);
     expect(withTwo).toContain('Reference presets available through read_reference_preset');
     expect(withTwo).toContain('- Good One');
     expect(withTwo).toContain('- Another');
   });
 
-  test('the system prompt names the linked preset and the session', () => {
+  test('the stable system names the linked preset and the session, and the draft rides separately', () => {
     const revision = { revision: 0, preset: createDefaultPreset() };
-    const system = renderAssistantSystem(revision, '', [], {
+    const system = renderAssistantSystem('', [], {
       sessionTitle: 'Darker narration',
       sourcePresetId: 'Moody',
       targetPresetId: 'Moody',
     });
     expect(system).toContain('Preset: "Moody"');
     expect(system).toContain('Session: "Darker narration"');
-    // Nothing to say about where it started when it is the same preset.
     expect(system).not.toContain('Started from');
-    // The name sits before the draft reference, as data like the rest of it.
-    expect(system.indexOf('Preset: "Moody"')).toBeLessThan(
-      system.indexOf('Current draft reference'),
-    );
+    expect(system).not.toContain('Current draft reference');
+    expect(renderCurrentDraftReference(revision, UNLINKED)).toContain('Current draft reference');
   });
 
   test('after Save as new, the prompt names the new target and where it started', () => {
-    const system = renderAssistantSystem({ revision: 2, preset: createDefaultPreset() }, '', [], {
+    const system = renderAssistantSystem('', [], {
       sessionTitle: 'Fork',
       sourcePresetId: 'Moody',
       targetPresetId: 'Moody v2',
@@ -411,12 +414,7 @@ describe('Preset Co-Creator assistant boundary', () => {
   });
 
   test('an unlinked draft is described as unnamed, never given a made-up name', () => {
-    const system = renderAssistantSystem(
-      { revision: 0, preset: createDefaultPreset() },
-      '',
-      [],
-      UNLINKED,
-    );
+    const system = renderAssistantSystem('', [], UNLINKED);
     expect(system).toContain("isn't linked to a library preset");
     expect(system).not.toContain('Preset: "');
   });

@@ -43,7 +43,14 @@ export interface PresetCocreatorMessage {
   batch?: PresetTestBatch;
   comparison?: PresetComparison;
   /** The provider's token count for this reply, kept for the session's cost. */
-  usage?: { connectionId: string; model: string; inputTokens: number; outputTokens: number };
+  usage?: {
+    connectionId: string;
+    model: string;
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
+  };
 }
 
 export type PresetComparisonSource =
@@ -134,6 +141,8 @@ export interface PresetTestEvidence {
   finishReason?: string | null;
   promptTokens?: number;
   completionTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
   error?: string;
 }
 

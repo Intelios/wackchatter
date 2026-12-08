@@ -34,6 +34,7 @@ function validate(payload: unknown): UsageReport | null {
 export async function handleUsageRoute(
   request: Request,
   segments: string[],
+  home?: string,
 ): Promise<Response | null> {
   if (segments.length !== 0 || request.method !== 'POST') return null;
 
@@ -80,12 +81,12 @@ export async function handleUsageRoute(
     output_tokens: count(report.outputTokens),
     reasoning_tokens: count(report.reasoningTokens),
     cache_read_tokens: count(report.cacheReadTokens),
-    cache_write_tokens: 0,
+    cache_write_tokens: count(report.cacheWriteTokens),
     duration_ms: count(report.durationMs),
     ...(report.ttftMs !== undefined ? { ttft_ms: count(report.ttftMs) } : {}),
     estimated: report.estimated === true,
     aborted: report.aborted === true,
   };
 
-  return json({ logged: appendUsage(record) });
+  return json({ logged: appendUsage(record, home) });
 }

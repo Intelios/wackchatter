@@ -56,7 +56,11 @@ describe('Co-Creator compaction generation', () => {
             finish_reason: 'stop',
           },
         ],
-        usage: { prompt_tokens: 3000, completion_tokens: 20 },
+        usage: {
+          prompt_tokens: 3000,
+          completion_tokens: 20,
+          prompt_tokens_details: { cached_tokens: 1000, cache_write_tokens: 500 },
+        },
       });
     }) as typeof fetch;
     const record = await runCompaction({ ...options(), streaming: false });
@@ -74,10 +78,19 @@ describe('Co-Creator compaction generation', () => {
       model: { connectionId: model.id, modelId: model.model },
       inputTokens: 3000,
       outputTokens: 20,
+      cacheReadTokens: 1000,
+      cacheWriteTokens: 500,
     });
     expect(record.checkpoint?.throughId).toBe(plan.throughId);
     expect(ledger).toMatchObject([
-      { id: record.id, sessionId: 'design-session', inputTokens: 3000, outputTokens: 20 },
+      {
+        id: record.id,
+        sessionId: 'design-session',
+        inputTokens: 1500,
+        outputTokens: 20,
+        cacheReadTokens: 1000,
+        cacheWriteTokens: 500,
+      },
     ]);
   });
 

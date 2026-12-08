@@ -139,6 +139,7 @@ async function reportUsage(
     const reportedInput = typeof usage?.prompt_tokens === 'number';
     const reportedOutput = typeof usage?.completion_tokens === 'number';
     const cacheRead = usage?.cached_tokens ?? 0;
+    const cacheWrite = usage?.cache_write_tokens ?? 0;
 
     const report: UsageReport = {
       id: timing.id,
@@ -148,18 +149,19 @@ async function reportUsage(
       ...(meta.character ? { character: meta.character } : {}),
       connectionId,
       model,
-      // OpenAI counts cached tokens inside prompt_tokens. Subtracting here keeps input
-      // and cache additive for anyone summing the columns. Without a provider count the
-      // prompt is measured instead of dropped, so an input-heavy generation is never
-      // logged as zero just because its endpoint kept quiet.
+      // OpenAI-compatible usage counts cache reads and writes inside prompt_tokens.
+      // Subtracting both keeps ordinary input and the cache columns additive. Without a
+      // provider count the prompt is measured instead of dropped, so an input-heavy
+      // generation is never logged as zero just because its endpoint kept quiet.
       inputTokens: reportedInput
-        ? Math.max(0, (usage?.prompt_tokens ?? 0) - cacheRead)
+        ? Math.max(0, (usage?.prompt_tokens ?? 0) - cacheRead - cacheWrite)
         : await measure(promptText(body), model, meta.countText),
       outputTokens: reportedOutput
         ? (usage?.completion_tokens ?? 0)
         : await measure(completionText(state), model, meta.countText),
       reasoningTokens: usage?.reasoning_tokens ?? 0,
       cacheReadTokens: cacheRead,
+      cacheWriteTokens: cacheWrite,
       durationMs: Date.now() - timing.startedAt,
       ...(timing.ttftMs !== undefined ? { ttftMs: timing.ttftMs } : {}),
       estimated: !(reportedInput && reportedOutput),

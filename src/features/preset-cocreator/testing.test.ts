@@ -557,6 +557,10 @@ describe('shared reports', () => {
       totalTokens: 12,
       droppedMessages: 0,
       macroWarnings: [],
+      promptTokens: 12,
+      completionTokens: 4,
+      cacheReadTokens: 6,
+      cacheWriteTokens: 2,
     };
     const settled = settlePresetTestGeneration({
       test: withUser,
@@ -605,6 +609,15 @@ describe('shared reports', () => {
     expect(message.batch?.reports).toHaveLength(1);
     expect(message.content).toContain('Which preset gives the stronger reply?');
     expect(message.content).toContain('Compare how this preset handles the greeting.');
+
+    const withoutDiagnostics = buildPresetTestBatch({
+      ...queue,
+      includePrompt: true,
+      includeDiagnostics: false,
+    });
+    expect(withoutDiagnostics.reports[0]!.evidence).toBeDefined();
+    expect(withoutDiagnostics.reports[0]!.evidence).not.toHaveProperty('cacheReadTokens');
+    expect(withoutDiagnostics.reports[0]!.evidence).not.toHaveProperty('cacheWriteTokens');
   });
 
   test('one chat can queue replies made with different presets', () => {
@@ -710,6 +723,20 @@ describe('shared reports', () => {
     expect(withoutPrompt.evidence?.body).toBeNull();
     expect(withoutPrompt.evidence?.tokenCounts).toEqual({ main: 10 });
     expect(withoutPrompt.evidence?.droppedMessages).toBe(0);
+
+    const withoutDiagnostics = buildPresetTestReport({
+      test: settled,
+      throughMessageId: settled.messages.at(-1)!.id,
+      note: '',
+      includeTranscript: false,
+      includePrompt: true,
+      includeDiagnostics: false,
+    });
+    expect(withoutDiagnostics.evidence).toBeDefined();
+    expect(withoutDiagnostics.evidence).not.toHaveProperty('promptTokens');
+    expect(withoutDiagnostics.evidence).not.toHaveProperty('completionTokens');
+    expect(withoutDiagnostics.evidence).not.toHaveProperty('cacheReadTokens');
+    expect(withoutDiagnostics.evidence).not.toHaveProperty('cacheWriteTokens');
 
     const minimal = reportConversationMessage(report);
     expect(minimal.role).toBe('report');

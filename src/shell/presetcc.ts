@@ -221,18 +221,37 @@ export function wasSentBack(
 export interface Spend {
   connectionId: string;
   model: string;
+  /** Ordinary input, excluding cache reads and writes. */
   inputTokens: number;
   outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
 }
 
 /** Every recorded reply, the Co-Creator's and the bench's, summed per model. */
 export function sessionSpend(document: PresetCocreatorDocument): Spend[] {
   const totals = new Map<string, Spend>();
-  const add = (connectionId: string, model: string, input: number, output: number) => {
+  const add = (
+    connectionId: string,
+    model: string,
+    input: number,
+    output: number,
+    cacheRead = 0,
+    cacheWrite = 0,
+  ) => {
     const key = `${connectionId}\u0000${model}`;
-    const entry = totals.get(key) ?? { connectionId, model, inputTokens: 0, outputTokens: 0 };
-    entry.inputTokens += input;
+    const entry = totals.get(key) ?? {
+      connectionId,
+      model,
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    };
+    entry.inputTokens += Math.max(0, input - cacheRead - cacheWrite);
     entry.outputTokens += output;
+    entry.cacheReadTokens += cacheRead;
+    entry.cacheWriteTokens += cacheWrite;
     totals.set(key, entry);
   };
   for (const message of document.messages) {
@@ -242,6 +261,8 @@ export function sessionSpend(document: PresetCocreatorDocument): Spend[] {
         message.usage.model,
         message.usage.inputTokens,
         message.usage.outputTokens,
+        message.usage.cacheReadTokens,
+        message.usage.cacheWriteTokens,
       );
     }
   }
@@ -252,6 +273,8 @@ export function sessionSpend(document: PresetCocreatorDocument): Spend[] {
       record.model.modelId,
       record.inputTokens ?? 0,
       record.outputTokens ?? 0,
+      record.cacheReadTokens,
+      record.cacheWriteTokens,
     );
   }
   for (const test of document.tests) {
@@ -262,6 +285,8 @@ export function sessionSpend(document: PresetCocreatorDocument): Spend[] {
         evidence.model,
         evidence.promptTokens ?? 0,
         evidence.completionTokens ?? 0,
+        evidence.cacheReadTokens,
+        evidence.cacheWriteTokens,
       );
     }
   }
@@ -271,6 +296,8 @@ export function sessionSpend(document: PresetCocreatorDocument): Spend[] {
 export interface Price {
   prompt: number;
   completion: number;
+  cacheRead?: number;
+  cacheWrite?: number;
 }
 
 /** Dollars, from the catalogue's per-token prices; null when no recorded model has a price. */
@@ -280,13 +307,25 @@ export function spendCost(
 ): { usd: number; complete: boolean } | null {
   let usd = 0;
   let priced = 0;
+  let complete = true;
   for (const entry of spend) {
     const price = priceOf(entry);
-    if (!price) continue;
+    if (!price) {
+      complete = false;
+      continue;
+    }
     priced += 1;
     usd += entry.inputTokens * price.prompt + entry.outputTokens * price.completion;
+    if (entry.cacheReadTokens) {
+      if (price.cacheRead === undefined) complete = false;
+      else usd += entry.cacheReadTokens * price.cacheRead;
+    }
+    if (entry.cacheWriteTokens) {
+      if (price.cacheWrite === undefined) complete = false;
+      else usd += entry.cacheWriteTokens * price.cacheWrite;
+    }
   }
-  return priced ? { usd, complete: priced === spend.length } : null;
+  return priced ? { usd, complete } : null;
 }
 
 /** What one more reply like this one would cost, from what it used. */
@@ -295,7 +334,20 @@ export function replyCost(evidence: PresetTestEvidence | null, price: Price | nu
   const input = evidence.promptTokens ?? evidence.totalTokens;
   const output = evidence.completionTokens;
   if (!input || output === undefined) return null;
-  return input * price.prompt + output * price.completion;
+  const cacheRead = evidence.cacheReadTokens ?? 0;
+  const cacheWrite = evidence.cacheWriteTokens ?? 0;
+  if (
+    (cacheRead > 0 && price.cacheRead === undefined) ||
+    (cacheWrite > 0 && price.cacheWrite === undefined)
+  ) {
+    return null;
+  }
+  return (
+    Math.max(0, input - cacheRead - cacheWrite) * price.prompt +
+    cacheRead * (price.cacheRead ?? 0) +
+    cacheWrite * (price.cacheWrite ?? 0) +
+    output * price.completion
+  );
 }
 
 export function formatUsd(usd: number): string {

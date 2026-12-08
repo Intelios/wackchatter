@@ -828,7 +828,7 @@ describe('usage detail and generation identity', () => {
             prompt_tokens: 8421,
             completion_tokens: 612,
             total_tokens: 9033,
-            prompt_tokens_details: { cached_tokens: 4096 },
+            prompt_tokens_details: { cached_tokens: 4096, cache_write_tokens: 512 },
             completion_tokens_details: { reasoning_tokens: 200 },
           },
         }),
@@ -839,6 +839,7 @@ describe('usage detail and generation identity', () => {
       completion_tokens: 612,
       total_tokens: 9033,
       cached_tokens: 4096,
+      cache_write_tokens: 512,
       reasoning_tokens: 200,
     });
   });
@@ -851,6 +852,7 @@ describe('usage detail and generation identity', () => {
     );
     expect(state?.usage).toEqual({ prompt_tokens: 10, completion_tokens: 3 });
     expect(state?.usage?.cached_tokens).toBeUndefined();
+    expect(state?.usage?.cache_write_tokens).toBeUndefined();
     expect(state?.usage?.reasoning_tokens).toBeUndefined();
   });
 
@@ -862,7 +864,7 @@ describe('usage detail and generation identity', () => {
           choices: [],
           usage: {
             completion_tokens: 3,
-            prompt_tokens_details: { cached_tokens: 'lots' },
+            prompt_tokens_details: { cached_tokens: 'lots', cache_write_tokens: 'lots' },
             completion_tokens_details: null,
           },
         }),
@@ -898,10 +900,11 @@ describe('usage detail and generation identity', () => {
       usage: {
         prompt_tokens: 40,
         completion_tokens: 4,
-        prompt_tokens_details: { cached_tokens: 8 },
+        prompt_tokens_details: { cached_tokens: 8, cache_write_tokens: 12 },
       },
     });
     expect(state.id).toBe('cmpl-42');
     expect(state.usage?.cached_tokens).toBe(8);
+    expect(state.usage?.cache_write_tokens).toBe(12);
   });
 });

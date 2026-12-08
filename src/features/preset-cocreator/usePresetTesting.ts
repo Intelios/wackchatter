@@ -302,6 +302,8 @@ export function usePresetTesting({
         finishReason?: string | null;
         promptTokens?: number;
         completionTokens?: number;
+        cacheReadTokens?: number;
+        cacheWriteTokens?: number;
       }): PresetTestEvidence => ({
         id: options.id ?? crypto.randomUUID(),
         created: Date.now(),
@@ -330,6 +332,12 @@ export function usePresetTesting({
         ...(options.promptTokens !== undefined ? { promptTokens: options.promptTokens } : {}),
         ...(options.completionTokens !== undefined
           ? { completionTokens: options.completionTokens }
+          : {}),
+        ...(options.cacheReadTokens !== undefined
+          ? { cacheReadTokens: options.cacheReadTokens }
+          : {}),
+        ...(options.cacheWriteTokens !== undefined
+          ? { cacheWriteTokens: options.cacheWriteTokens }
           : {}),
         ...(options.error ? { error: options.error } : {}),
       });
@@ -386,6 +394,8 @@ export function usePresetTesting({
           finishReason: final.finishReason,
           promptTokens: final.usage?.prompt_tokens,
           completionTokens: final.usage?.completion_tokens,
+          cacheReadTokens: final.usage?.cached_tokens,
+          cacheWriteTokens: final.usage?.cache_write_tokens,
         });
         const alternates = (final.alternates ?? [])
           .filter((alternate) => alternate.content.trim())

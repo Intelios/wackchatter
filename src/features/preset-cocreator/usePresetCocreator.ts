@@ -56,6 +56,8 @@ function messageUsage(
 ): Pick<PresetCocreatorMessage, 'usage'> {
   const input = state.usage?.prompt_tokens;
   const output = state.usage?.completion_tokens;
+  const cacheRead = state.usage?.cached_tokens;
+  const cacheWrite = state.usage?.cache_write_tokens;
   if (typeof input !== 'number' && typeof output !== 'number') return {};
   return {
     usage: {
@@ -63,6 +65,8 @@ function messageUsage(
       model: state.model ?? model.model,
       inputTokens: input ?? 0,
       outputTokens: output ?? 0,
+      ...(cacheRead !== undefined ? { cacheReadTokens: cacheRead } : {}),
+      ...(cacheWrite !== undefined ? { cacheWriteTokens: cacheWrite } : {}),
     },
   };
 }

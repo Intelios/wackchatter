@@ -214,7 +214,16 @@ export function PresetSession(props: PresetSessionProps) {
           found &&
           typeof found.promptPrice === 'number' &&
           typeof found.completionPrice === 'number'
-            ? { prompt: found.promptPrice, completion: found.completionPrice }
+            ? {
+                prompt: found.promptPrice,
+                completion: found.completionPrice,
+                ...(typeof found.cacheReadPrice === 'number'
+                  ? { cacheRead: found.cacheReadPrice }
+                  : {}),
+                ...(typeof found.cacheWritePrice === 'number'
+                  ? { cacheWrite: found.cacheWritePrice }
+                  : {}),
+              }
             : null;
         setPrices((current) => ({ ...current, [key]: price }));
       });

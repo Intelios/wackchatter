@@ -365,6 +365,8 @@ export function buildPresetTestReport(options: {
       delete evidence.worldInfo;
       delete evidence.promptTokens;
       delete evidence.completionTokens;
+      delete evidence.cacheReadTokens;
+      delete evidence.cacheWriteTokens;
     }
   }
   return {
@@ -453,6 +455,8 @@ function reportWithSections(
       delete selected.evidence.worldInfo;
       delete selected.evidence.promptTokens;
       delete selected.evidence.completionTokens;
+      delete selected.evidence.cacheReadTokens;
+      delete selected.evidence.cacheWriteTokens;
     }
   }
   return selected;

@@ -40,6 +40,8 @@ function completed(source = messages(), state = createCompactionState()): Compac
     model: { connectionId: 'connection', modelId: 'model' },
     inputTokens: 100,
     outputTokens: 30,
+    cacheReadTokens: 60,
+    cacheWriteTokens: 20,
   });
 }
 
@@ -157,6 +159,10 @@ describe('Co-Creator compaction checkpoints', () => {
     ).toEqual([]);
     expect(
       normalizeCompaction({ automatic: false, history: [{ ...record, inputTokens: '100' }] })
+        .history,
+    ).toEqual([]);
+    expect(
+      normalizeCompaction({ automatic: false, history: [{ ...record, cacheWriteTokens: '20' }] })
         .history,
     ).toEqual([]);
   });

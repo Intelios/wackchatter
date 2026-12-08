@@ -86,6 +86,12 @@ an edit a test only reports that its reply ran on an older revision (`staleRevis
 click, and makes a swipe beside the old reply so before and after read side by side
 (`rerunPair`, derived from the swipes' evidence). The session's cost is the recorded token
 counts (assistant `usage`, test evidence) at the catalogue's prices, never an estimate.
+Main assistant requests keep instructions and retained history in a stable prefix, with the full
+current preset pinned as synthetic trailing user data. Anthropic through OpenRouter uses
+explicit five-minute cache breakpoints on the stable system and latest retained content, never the
+changing preset, plus the session's `x-session-id` for sticky routing. `read_preset` and
+`patch_preset` return compact confirmations; full before/after diffs stay on draft revisions. Cache
+reads and writes are separate from ordinary input in both session pricing and the usage ledger.
 
 ## The data directory moves
 

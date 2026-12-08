@@ -129,6 +129,8 @@ export function buildHeaders(
     // OpenRouter attributes traffic with these and shows the title in its dashboard.
     headers['HTTP-Referer'] = appUrl;
     headers['X-Title'] = 'WackChatter';
+    // Keep multi-request workflows on the endpoint that owns their prompt cache.
+    if (sessionId) headers['x-session-id'] = sessionId;
   }
 
   if (isOpenCodeEndpoint(connection.baseUrl)) {
@@ -396,8 +398,12 @@ export function parseModelList(payload: unknown): ProviderModel[] {
       }
       const prompt = Number(pricing.prompt);
       const completion = Number(pricing.completion);
+      const cacheRead = Number(pricing.input_cache_read);
+      const cacheWrite = Number(pricing.input_cache_write);
       if (Number.isFinite(prompt)) result.promptPrice = prompt;
       if (Number.isFinite(completion)) result.completionPrice = completion;
+      if (Number.isFinite(cacheRead)) result.cacheReadPrice = cacheRead;
+      if (Number.isFinite(cacheWrite)) result.cacheWritePrice = cacheWrite;
 
       return result;
     })
