@@ -127,17 +127,19 @@ describe('Preset Co-Creator context projection', () => {
     expect(source[1]?.userText).toBeUndefined();
     expect(source[1]?.content).toBe('Continue from the last tool call.');
   });
-  test('pins the latest preset revision, instructions and reference catalogue outside the summary', () => {
+  test('pins the latest preset revision after the retained context, outside the summary', () => {
     const session = sessionWith(history());
     const original = structuredClone(session.document.messages);
     const before = build(session);
     const record = compact(session);
     const after = build(session);
-    expect(after.body.messages![0]!.content).toContain('Do not remove documentation.');
-    expect(after.body.messages![0]!.content).toContain('Example.json');
-    expect(after.body.messages![0]!.content).toContain('0.42');
-    expect(after.body.messages![1]!.content).toContain('revision 2 has not been tested');
-    expect(after.body.messages!.slice(2).map((m) => m.content)).toEqual(
+    const messages = after.body.messages!;
+    expect(messages[0]!.content).toContain('Do not remove documentation.');
+    expect(messages[0]!.content).toContain('Example.json');
+    expect(messages.at(-1)).toMatchObject({ role: 'user' });
+    expect(messages.at(-1)!.content).toContain('0.42');
+    expect(messages[1]!.content).toContain('revision 2 has not been tested');
+    expect(messages.slice(2, -1).map((m) => m.content)).toEqual(
       original.slice(record.checkpoint!.coveredMessages).map((m) => m.content),
     );
     expect(after.used).toBeLessThan(before.used);
@@ -146,6 +148,90 @@ describe('Preset Co-Creator context projection', () => {
     expect(after.body.tools).toBeDefined();
     expect(session.document.messages).toEqual(original);
     expect(build(session, 'comparison').body).not.toHaveProperty('tools');
+  });
+
+  test('Anthropic caches the stable prefix, never the changing current-draft suffix', () => {
+    const claude = {
+      ...model,
+      provider: 'openrouter' as const,
+      model: 'anthropic/claude-opus-5.5',
+    };
+    const messages: PresetCocreatorMessage[] = [
+      { id: 'u', role: 'user', created: 1, content: 'Review and improve this preset.' },
+      {
+        id: 'a',
+        role: 'assistant',
+        created: 2,
+        content: '',
+        toolCalls: [
+          { id: 'read', type: 'function', function: { name: 'read_preset', arguments: '{}' } },
+        ],
+      },
+      {
+        id: 't',
+        role: 'tool',
+        created: 3,
+        content: '{"ok":true}',
+        toolCallId: 'read',
+        toolName: 'read_preset',
+      },
+    ];
+    const session = sessionWith(messages);
+    const options = {
+      messages,
+      model: claude,
+      contextTokens: 131072,
+      countText,
+      referenceNames: ['Example.json'],
+    };
+    const before = buildAssistantRequest({ session, ...options });
+    const original = structuredClone(session.document.messages);
+    session.current = {
+      ...session.current,
+      revision: 3,
+      preset: { ...session.current.preset, temperature: 0.9 },
+    };
+    const after = buildAssistantRequest({ session, ...options });
+
+    expect(after.body.messages!.slice(0, -1)).toEqual(before.body.messages!.slice(0, -1));
+    expect(after.body.messages!.at(-1)!.content).toContain('0.9');
+    expect(after.body.messages!.at(-1)!.content).not.toContain('cache_control');
+    expect(JSON.stringify(after.body.messages).match(/cache_control/g)).toHaveLength(2);
+    expect(after.body.messages![0]!.content).toEqual([
+      {
+        type: 'text',
+        text: expect.stringContaining('Reference presets available'),
+        cache_control: { type: 'ephemeral' },
+      },
+    ]);
+    expect(after.body.messages!.at(-2)).toMatchObject({
+      role: 'tool',
+      content: [{ type: 'text', text: '{"ok":true}', cache_control: { type: 'ephemeral' } }],
+    });
+    expect(session.document.messages).toEqual(original);
+  });
+
+  test('other providers keep plain text and receive no Anthropic cache markers', () => {
+    for (const target of [
+      model,
+      { ...model, provider: 'openrouter' as const, model: 'openai/gpt-5.6' },
+    ]) {
+      const session = sessionWith([
+        { id: 'u', role: 'user', created: 1, content: 'Review this preset.' },
+      ]);
+      const request = buildAssistantRequest({
+        session,
+        messages: session.document.messages,
+        model: target,
+        contextTokens: 131072,
+        countText,
+        referenceNames: [],
+      });
+      expect(JSON.stringify(request.body)).not.toContain('cache_control');
+      expect(request.body.messages!.every((message) => typeof message.content === 'string')).toBe(
+        true,
+      );
+    }
   });
 
   test('assistant calls and all results stay whole, including provider replay metadata on the retained tail', () => {

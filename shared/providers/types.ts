@@ -172,6 +172,9 @@ export interface ProviderModel {
   /** USD per token, as OpenRouter reports it. */
   promptPrice?: number;
   completionPrice?: number;
+  cacheReadPrice?: number;
+  /** Default five-minute explicit-cache write price, when the catalogue provides one. */
+  cacheWritePrice?: number;
   /** OpenRouter capability catalogue. Absent on generic OpenAI-compatible endpoints. */
   supportedParameters?: string[];
 }

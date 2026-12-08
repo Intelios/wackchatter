@@ -71,6 +71,12 @@ export async function runCompaction(options: {
     ...(state?.usage?.completion_tokens !== undefined
       ? { outputTokens: state.usage.completion_tokens }
       : {}),
+    ...(state?.usage?.cached_tokens !== undefined
+      ? { cacheReadTokens: state.usage.cached_tokens }
+      : {}),
+    ...(state?.usage?.cache_write_tokens !== undefined
+      ? { cacheWriteTokens: state.usage.cache_write_tokens }
+      : {}),
     ...(error ? { error } : {}),
   });
 }

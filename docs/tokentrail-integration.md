@@ -10,6 +10,7 @@ Library statistics describe current transcripts; usage describes recorded genera
 JSON records indefinitely. Fields retain the v1 usage contract (ISO `ts`, additive
 `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`; reasoning is
 inside output), with `v: 2`, `library_id`, optional `provider_name`, and `outcome`.
+`input_tokens` excludes both cache reads and writes, so the three input columns are additive.
 Outcome is completed, failed, cancelled, or unknown. A UUID is minted per generation;
 retries of delivery and transcript copies preserve it. No prompts, replies, reasoning,
 endpoint URLs, credentials, or character descriptions are exported. A count the provider

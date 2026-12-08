@@ -107,6 +107,8 @@ export interface StreamUsage {
    * `prompt_tokens`, so anything that bills cache separately has to subtract them.
    */
   cached_tokens?: number;
+  /** Prompt tokens written to an explicit provider cache. Part of `prompt_tokens`. */
+  cache_write_tokens?: number;
   /** Thinking tokens. Part of `completion_tokens`, never additional to it. */
   reasoning_tokens?: number;
 }
@@ -235,6 +237,9 @@ function readUsage(value: unknown): StreamUsage | undefined {
   const promptDetails = asRecord(usage.prompt_tokens_details);
   if (promptDetails && typeof promptDetails.cached_tokens === 'number') {
     result.cached_tokens = promptDetails.cached_tokens;
+  }
+  if (promptDetails && typeof promptDetails.cache_write_tokens === 'number') {
+    result.cache_write_tokens = promptDetails.cache_write_tokens;
   }
   const completionDetails = asRecord(usage.completion_tokens_details);
   if (completionDetails && typeof completionDetails.reasoning_tokens === 'number') {

@@ -145,7 +145,7 @@ describe('Preset Co-Creator tool cancellation', () => {
     release.resolve();
     await pending;
     expect(patches).toBe(1);
-    expect(JSON.parse(state.results[0]!.content)).toEqual({ ok: true, revision: 1, diff: [] });
+    expect(JSON.parse(state.results[0]!.content)).toEqual({ ok: true, revision: 1, changes: [] });
     expect(JSON.parse(state.results[1]!.content)).toMatchObject({ interrupted: true });
   });
 

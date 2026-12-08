@@ -28,6 +28,8 @@ export interface CompactionRecord {
   afterTokens?: number;
   inputTokens?: number;
   outputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
   error?: string;
 }
 export interface CompactionState {
@@ -53,7 +55,13 @@ export function normalizeCompaction(raw: unknown): CompactionState {
             Number.isFinite(record.created) &&
             Number.isFinite(record.beforeTokens) &&
             record.beforeTokens >= 0 &&
-            [record.afterTokens, record.inputTokens, record.outputTokens].every(
+            [
+              record.afterTokens,
+              record.inputTokens,
+              record.outputTokens,
+              record.cacheReadTokens,
+              record.cacheWriteTokens,
+            ].every(
               (count) =>
                 count === undefined ||
                 (typeof count === 'number' && Number.isFinite(count) && count >= 0),
@@ -227,6 +235,8 @@ export function recordCompaction(
     summary?: string;
     inputTokens?: number;
     outputTokens?: number;
+    cacheReadTokens?: number;
+    cacheWriteTokens?: number;
     error?: string;
   },
 ): CompactionRecord {

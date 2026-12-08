@@ -16,6 +16,7 @@ import {
   litPrompts,
   litRevisions,
   railRows,
+  replyCost,
   rerunPair,
   sessionSpend,
   spendCost,
@@ -271,7 +272,14 @@ describe('what it cost', () => {
       },
     } as unknown as PresetCocreatorDocument;
     expect(sessionSpend(document)).toEqual([
-      { connectionId: 'c', model: 'm', inputTokens: 13000, outputTokens: 220 },
+      {
+        connectionId: 'c',
+        model: 'm',
+        inputTokens: 13000,
+        outputTokens: 220,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+      },
     ]);
   });
   test('sums the Co-Creator and the bench per model, and prices what it can', () => {
@@ -309,8 +317,22 @@ describe('what it cost', () => {
     } as unknown as PresetCocreatorDocument;
     const spend = sessionSpend(document);
     expect(spend).toEqual([
-      { connectionId: 'c1', model: 'big', inputTokens: 1500, outputTokens: 150 },
-      { connectionId: 'c2', model: 'small', inputTokens: 2000, outputTokens: 200 },
+      {
+        connectionId: 'c1',
+        model: 'big',
+        inputTokens: 1500,
+        outputTokens: 150,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+      },
+      {
+        connectionId: 'c2',
+        model: 'small',
+        inputTokens: 2000,
+        outputTokens: 200,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+      },
     ]);
     const cost = spendCost(spend, (entry) =>
       entry.model === 'big' ? { prompt: 0.00001, completion: 0.00002 } : null,
@@ -318,6 +340,84 @@ describe('what it cost', () => {
     expect(cost?.usd).toBeCloseTo(0.018);
     expect(cost?.complete).toBe(false);
     expect(spendCost(spend, () => null)).toBeNull();
+  });
+
+  test('separates ordinary input, cache reads and cache writes across assistant, compaction and bench', () => {
+    const document = {
+      messages: [
+        {
+          id: 'a',
+          role: 'assistant',
+          content: '',
+          created: 0,
+          usage: {
+            connectionId: 'c',
+            model: 'opus',
+            inputTokens: 10000,
+            outputTokens: 100,
+            cacheReadTokens: 6000,
+            cacheWriteTokens: 1000,
+          },
+        },
+      ],
+      compaction: {
+        history: [
+          {
+            id: 'summary',
+            status: 'complete',
+            model: { connectionId: 'c', modelId: 'opus' },
+            beforeTokens: 5000,
+            inputTokens: 5000,
+            outputTokens: 50,
+            cacheReadTokens: 1000,
+            cacheWriteTokens: 500,
+          },
+        ],
+      },
+      tests: [
+        testWith(
+          [],
+          [
+            evidence({
+              connectionId: 'c',
+              model: 'opus',
+              promptTokens: 20000,
+              completionTokens: 200,
+              cacheReadTokens: 10000,
+              cacheWriteTokens: 2000,
+            }),
+          ],
+        ),
+      ],
+    } as unknown as PresetCocreatorDocument;
+    const spend = sessionSpend(document);
+    expect(spend).toEqual([
+      {
+        connectionId: 'c',
+        model: 'opus',
+        inputTokens: 14500,
+        outputTokens: 350,
+        cacheReadTokens: 17000,
+        cacheWriteTokens: 3500,
+      },
+    ]);
+    const price = {
+      prompt: 0.000004,
+      completion: 0.00002,
+      cacheRead: 0.0000002,
+      cacheWrite: 0.000005,
+    };
+    expect(spendCost(spend, () => price)).toEqual({ usd: 0.0859, complete: true });
+    expect(
+      spendCost(spend, () => ({ prompt: price.prompt, completion: price.completion })),
+    ).toEqual({ usd: 0.065, complete: false });
+    expect(replyCost(document.tests[0]!.evidence[0]!, price)).toBeCloseTo(0.048);
+    expect(
+      replyCost(document.tests[0]!.evidence[0]!, {
+        prompt: price.prompt,
+        completion: price.completion,
+      }),
+    ).toBeNull();
   });
 });
 

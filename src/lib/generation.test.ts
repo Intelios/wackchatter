@@ -425,6 +425,37 @@ describe('runGeneration', () => {
     expect((posted[0] as { inputTokens: number }).inputTokens).toBeGreaterThan(0);
     expect((posted[0] as { outputTokens: number }).outputTokens).toBeGreaterThan(0);
   });
+
+  test('provider cache reads and writes stay separate from ordinary input in the ledger', async () => {
+    const posted: unknown[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (input === '/api/usage') {
+        posted.push(JSON.parse(String(init?.body)));
+        return jsonResponse({ ok: true });
+      }
+      return jsonResponse({
+        choices: [{ message: { content: 'done' }, finish_reason: 'stop' }],
+        usage: {
+          prompt_tokens: 10000,
+          completion_tokens: 100,
+          prompt_tokens_details: { cached_tokens: 6000, cache_write_tokens: 1000 },
+        },
+      });
+    }) as unknown as typeof fetch;
+
+    await run({}, noop, { usage: { feature: 'presetCocreator' } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(posted).toEqual([
+      expect.objectContaining({
+        inputTokens: 3000,
+        outputTokens: 100,
+        cacheReadTokens: 6000,
+        cacheWriteTokens: 1000,
+        estimated: false,
+      }),
+    ]);
+  });
 });
 
 test('isAbortError tells a stop from a failure', () => {

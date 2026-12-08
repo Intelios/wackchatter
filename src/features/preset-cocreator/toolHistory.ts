@@ -13,6 +13,11 @@ export function presetToolOperationId(turnId: string, callId: string): string {
   return `tool:${turnId}:${callId}`;
 }
 
+/** The model already has its patch arguments and the new pinned draft; full values are UI data. */
+export function presetPatchChanges(diff: PresetDraftRevision['diff']) {
+  return diff.map(({ path, kind }) => ({ path, kind }));
+}
+
 /** Validate the whole batch before any tool can change the draft. */
 export function validPresetToolCallIds(calls: readonly ProviderToolCall[]): boolean {
   const seen = new Set<string>();
@@ -117,7 +122,12 @@ export function presetToolHistory(
         continue;
       }
       const result = committed
-        ? { ok: true, revision: committed.revision, diff: committed.diff, recovered: true }
+        ? {
+            ok: true,
+            revision: committed.revision,
+            changes: presetPatchChanges(committed.diff),
+            recovered: true,
+          }
         : {
             ok: false,
             interrupted: true,

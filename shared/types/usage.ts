@@ -59,8 +59,8 @@ export interface UsageReport {
   connectionId?: string;
   model: string;
   /**
-   * Prompt tokens with cached tokens already subtracted, so input and cache never
-   * double-count. When the provider reported no usage this is measured from the request
+   * Prompt tokens with cached reads and writes already subtracted, so input and both cache
+   * columns never double-count. When the provider reported no usage this is measured from the request
    * (and the record is `estimated`) rather than left at zero, so an input-heavy
    * generation is never logged as nothing just because its endpoint kept quiet.
    */
@@ -69,6 +69,7 @@ export interface UsageReport {
   /** Thinking tokens. A subset of `outputTokens`, reported for visibility only. */
   reasoningTokens: number;
   cacheReadTokens: number;
+  cacheWriteTokens: number;
   durationMs: number;
   ttftMs?: number;
   /**
@@ -99,11 +100,7 @@ export interface UsageRecord {
   output_tokens: number;
   reasoning_tokens: number;
   cache_read_tokens: number;
-  /**
-   * Always 0 today: cache *writes* are an Anthropic-native concept, and we only ever
-   * reach Anthropic through OpenRouter's OpenAI-compatible shape, which does not report
-   * them. Present so the reader's column set does not have to change if that lands.
-   */
+  /** Tokens written to an explicit provider cache; 0 when absent or not reported. */
   cache_write_tokens: number;
   duration_ms: number;
   ttft_ms?: number;

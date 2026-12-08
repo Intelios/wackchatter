@@ -49,14 +49,18 @@ describe('Preset Co-Creator interrupted history', () => {
     expect(JSON.parse(wire[2]!.content!)).toMatchObject({ interrupted: true });
   });
 
-  test('a committed operation recovers the actual revision and diff without executing it', () => {
+  test('a committed operation recovers its revision and compact changes without executing it', () => {
     const wire = assistantWireMessages([assistant([call('patch')]), user], [committed]);
     expect(JSON.parse(wire[1]!.content!)).toEqual({
       ok: true,
       revision: 4,
-      diff: committed.diff,
+      changes: [{ path: '/temperature', kind: 'replace' }],
       recovered: true,
     });
+    expect(JSON.stringify(wire)).not.toContain('"before"');
+    expect(committed.diff).toEqual([
+      { path: '/temperature', kind: 'replace', before: 1, after: 0.5 },
+    ]);
     expect(presetToolOperationId('turn', 'patch')).toBe(committed.operationId);
   });
 
