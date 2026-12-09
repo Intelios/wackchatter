@@ -328,6 +328,8 @@ generation, flushes saves, and refuses to move if a flush fails.
 **The chat in 3.0:** the chat's model sits on the island (one click opens the picker; it sets
 the `chat` slot). `AppSettings.revealReplies` is the Streaming switch in Settings ▸ Look and display only: `finished` (off) hides the text while
 it streams and shows it whole at the end, so the island and the Line still follow the stream;
+the writing dots (`WritingDots`) hold the bubble meanwhile, and with streaming on they hold it
+until the first text or thinking arrives;
 the preset's `stream_openai` stays the real switch, for endpoints that cannot stream. The
 character's card opens from each portrait (a glance) and in full in the margin, which it
 shares with the tools: opening one puts the other away.
