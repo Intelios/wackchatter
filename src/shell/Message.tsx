@@ -32,7 +32,7 @@ import { Avatar } from './Avatar.tsx';
 import { CardGlance } from './CardViews.tsx';
 import { Icon } from './icons.tsx';
 import { inkSegments } from './ink.ts';
-import { WritingDot } from './WritingDot.tsx';
+import { WritingDots } from './WritingDots.tsx';
 
 interface MessageProps {
   message: MessageState;
@@ -330,12 +330,9 @@ export const Message = memo(function Message({
               }
             >
               {streaming && revealWhole ? (
-                <WritingDot stream={stream} />
+                <WritingDots stream={stream} />
               ) : streaming ? (
-                <>
-                  <LiveReasoning stream={stream} />
-                  <StreamingText store={stream} hideReasoning />
-                </>
+                <LiveReply stream={stream} />
               ) : (
                 <Markdown text={renderedText} />
               )}
@@ -481,6 +478,24 @@ function ToolButton({
     >
       <Icon name={icon} size="sm" />
     </button>
+  );
+}
+
+/**
+ * A reply streaming in: the writing dots until the first text or thinking arrives, then the
+ * words themselves. A boolean selector, so the stream's text never re-renders this.
+ */
+function LiveReply({ stream }: { stream: StreamStore }) {
+  const started = useSyncExternalStore(stream.subscribe, () => {
+    const snapshot = stream.getSnapshot();
+    return Boolean(snapshot.text || snapshot.reasoning);
+  });
+  if (!started) return <WritingDots stream={stream} />;
+  return (
+    <>
+      <LiveReasoning stream={stream} />
+      <StreamingText store={stream} hideReasoning />
+    </>
   );
 }
 

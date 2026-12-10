@@ -1549,21 +1549,22 @@ button.w3-reason__head:hover {
 }
 
 /*
- * Streaming off in Settings: just the dot while it writes (WritingDot.tsx), then the reply
- * fades in. The canvas overhangs the line so the dot has room for its tricks.
+ * The writing dots (WritingDots.tsx): the whole reply with Streaming off, or until the first
+ * words with it on. The row is the box's colour, the hero the canvas's. The canvas overhangs
+ * the box above, so hops, shapes and fireworks have room without a tall empty bubble.
  */
 .w3-writing {
-  display: flex;
-  align-items: center;
-  height: 1lh;
-  color: var(--w3-accent);
+  position: relative;
+  height: 44px;
+  color: var(--w3-faint);
 }
 
 .w3-writing canvas {
-  flex: none;
-  width: 44px;
-  height: 40px;
-  margin: -7px 0 -7px -10px;
+  position: absolute;
+  inset: auto 0 -4px -8px;
+  width: calc(100% + 8px);
+  height: 60px;
+  color: var(--w3-accent);
 }
 
 .w3-reveal {
