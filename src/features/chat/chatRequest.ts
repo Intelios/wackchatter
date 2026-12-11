@@ -275,6 +275,9 @@ export function recordReply(input: ReplyRecord): {
       ...(typeof final.usage?.prompt_tokens === 'number'
         ? { prompt_tokens: final.usage.prompt_tokens }
         : {}),
+      ...(typeof final.usage?.cached_tokens === 'number'
+        ? { cached_tokens: final.usage.cached_tokens }
+        : {}),
       ...(final.reasoning ? { reasoning: final.reasoning } : {}),
       token_count: reported ? (final.usage?.completion_tokens as number) : countText(final.content),
       // Identity for this generation, shared with the usage log so the two can be reconciled

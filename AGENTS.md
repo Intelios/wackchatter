@@ -108,7 +108,10 @@ the first injection, and the end (a swipe reads it all). Both Co-Creators mark f
 because their users pause to read. At most four marks per request, all one lifetime. Measured:
 OpenRouter keeps system messages inside the chat in place on Haiku 5.5, but lifts them to the top
 on Haiku 4.5, a model that takes none there — so on such older models an injection that changes
-voids the cached history.
+voids the cached history. How it is going shows in the chat's model pane on the island (last
+reply, last ten) and in both Co-Creators' context rings (last reply, session), read from the
+provider's counts (`src/lib/cacheShare.ts`): a reply whose provider said nothing about caching
+is unknown, never a 0% miss, so `extra.cached_tokens` keeps a reported zero.
 
 ## The data directory moves
 

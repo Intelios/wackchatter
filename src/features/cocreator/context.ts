@@ -6,6 +6,7 @@ import {
   makeCompactionPlan,
   normalizeCompaction,
 } from '@shared/cocreator/compaction.ts';
+import type { CacheShare } from '../../lib/cacheShare.ts';
 
 export interface CocreatorContext {
   label: string;
@@ -21,6 +22,8 @@ export interface CocreatorContext {
   compacting: boolean;
   disabledReason: string | null;
   checkpoint: CompactionRecord | null;
+  /** How much of this conversation's prompts the provider read from its cache. */
+  cache: CacheShare | null;
 }
 export function contextView(options: {
   label: string;
@@ -39,6 +42,7 @@ export function contextView(options: {
   countText(text: string): number;
   kind: 'character' | 'side' | 'preset';
   blocked?: string | null;
+  cache?: CacheShare | null;
 }): CocreatorContext {
   const state = normalizeCompaction(options.state);
   const active = activeCheckpoint(state, options.messages);
@@ -78,5 +82,6 @@ export function contextView(options: {
     checkpoint: active
       ? (state.history.findLast((record) => record.checkpoint === active) ?? null)
       : null,
+    cache: options.cache ?? null,
   };
 }

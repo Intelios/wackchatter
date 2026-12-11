@@ -189,6 +189,32 @@ describe('compacted Character Co-Creator requests', () => {
     });
     expect(view.checkpoint?.id).toBe(record.id);
     expect(view.automatic).toBe(true);
+    // Nothing reported means no readout figure, not a 0% one.
+    expect(view.cache).toBeNull();
+    const share = {
+      last: { prompt: 10, cached: 8 },
+      overall: { prompt: 10, cached: 8 },
+      replies: 1,
+    };
+    expect(
+      contextView({
+        label: 'Main',
+        model: model.model,
+        total: 16000,
+        assumed: false,
+        used: 0,
+        fixed: 0,
+        summary: 0,
+        reserved: 0,
+        promptBudget: 1000,
+        messages: [],
+        busy: false,
+        compacting: false,
+        countText: counter.countText,
+        kind: 'character',
+        cache: share,
+      }).cache,
+    ).toBe(share);
     expect(
       contextView({
         ...view,

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Popover } from '../components/Popover.tsx';
 import type { CocreatorContext } from '../features/cocreator/context.ts';
+import { CacheReadout } from './CacheReadout.tsx';
 import { Switch } from './controls.tsx';
 import './contextRing.css';
 
@@ -148,6 +149,7 @@ export function ContextRing({
             <dd>{number(context.reserved)}</dd>
           </div>
         </dl>
+        <CacheReadout share={context.cache} overallLabel="session" />
         <div className="w3-context-panel__auto">
           <span>
             Auto-compact

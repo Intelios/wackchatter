@@ -1,0 +1,26 @@
+.w3-cache {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--wc-space-3);
+  margin: 0;
+  font-size: var(--wc-text-xs);
+  color: var(--w3-muted);
+}
+.w3-cache b {
+  font-weight: inherit;
+  color: var(--w3-text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.w3-cache b[data-empty] {
+  color: var(--w3-faint);
+}
+/* In the context ring's panel, a row of its own after the token breakdown. */
+.w3-context-panel .w3-cache {
+  margin-top: var(--wc-space-3);
+}
+/* In the island's model pane, under the reasoning effort's help. */
+.w3-mp__effort .w3-cache {
+  padding-top: var(--wc-space-1);
+}

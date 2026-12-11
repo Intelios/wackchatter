@@ -47,6 +47,12 @@ export interface MessageExtra {
    */
   prompt_tokens?: number;
   /**
+   * How many of `prompt_tokens` the provider read from its cache, as it reported them; zero
+   * is a reported miss. Absent when the provider said nothing about caching, which is not
+   * the same claim as zero.
+   */
+  cached_tokens?: number;
+  /**
    * True when `token_count` (and `prompt_tokens`, when present) came from the provider's
    * own usage report. Absent means `token_count` is our local estimate — the two must stay
    * distinguishable, because a tokenizer guess and a billed number are not the same claim.

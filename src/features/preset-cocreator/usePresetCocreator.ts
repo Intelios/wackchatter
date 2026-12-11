@@ -25,6 +25,7 @@ import type {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, presetCocreatorApi, referencePresetApi } from '../../lib/api.ts';
 import { AutosaveQueue, type PersistenceControls } from '../../lib/autosave.ts';
+import { cacheShare, readingFromUsage } from '../../lib/cacheShare.ts';
 import { runGeneration } from '../../lib/generation.ts';
 import { useTokenizer } from '../../lib/useTokenizer.ts';
 import { createStreamStore } from '../chat/state/streamStore.ts';
@@ -338,6 +339,12 @@ export function usePresetCocreator({
       countText: countTokens.countText,
       kind: 'preset',
       blocked,
+      cache: cacheShare(
+        session.document.messages.flatMap((message) => {
+          const reading = readingFromUsage(message.usage);
+          return reading ? [reading] : [];
+        }),
+      ),
     });
   }, [
     session,

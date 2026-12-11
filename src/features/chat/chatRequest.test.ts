@@ -609,4 +609,11 @@ describe('recordReply', () => {
       'vendor/model-2025',
     );
   });
+
+  test('cache reads are kept as reported: a miss is 0, silence is nothing', () => {
+    const read = (usage: StreamState['usage']) => recordReply({ ...base, final: final({ usage }) });
+    expect(read({ prompt_tokens: 900, cached_tokens: 700 }).extra.cached_tokens).toBe(700);
+    expect(read({ prompt_tokens: 900, cached_tokens: 0 }).extra.cached_tokens).toBe(0);
+    expect(read({ prompt_tokens: 900 }).extra).not.toHaveProperty('cached_tokens');
+  });
 });
