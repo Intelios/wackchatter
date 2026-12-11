@@ -115,11 +115,20 @@ export function atomicWrite(path: string, data: Uint8Array | string): Promise<vo
   return withFileLock(path, (replace) => replace(data));
 }
 
-/** Synchronous atomic replacement for synchronous stores such as cached app settings. */
-export function atomicWriteSync(path: string, data: Uint8Array | string): void {
+/**
+ * Synchronous atomic replacement for synchronous stores such as cached app settings.
+ *
+ * `mode` applies to the temporary file as it is created, so a private file such as the
+ * API keys is never readable by others, even for the moment before the rename.
+ */
+export function atomicWriteSync(
+  path: string,
+  data: Uint8Array | string,
+  options: { mode?: number } = {},
+): void {
   const tmp = `${path}.${randomBytes(6).toString('hex')}.tmp`;
   try {
-    writeFileSync(tmp, data);
+    writeFileSync(tmp, data, options.mode === undefined ? undefined : { mode: options.mode });
     renameSync(tmp, path);
   } catch (error) {
     try {
