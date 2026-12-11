@@ -150,7 +150,7 @@ describe('Preset Co-Creator context projection', () => {
     expect(build(session, 'comparison').body).not.toHaveProperty('tools');
   });
 
-  test('Anthropic caches the stable prefix, never the changing current-draft suffix', () => {
+  test('Anthropic caches the stable prefix for an hour, never the changing current-draft suffix', () => {
     const claude = {
       ...model,
       provider: 'openrouter' as const,
@@ -201,12 +201,14 @@ describe('Preset Co-Creator context projection', () => {
       {
         type: 'text',
         text: expect.stringContaining('Reference presets available'),
-        cache_control: { type: 'ephemeral' },
+        cache_control: { type: 'ephemeral', ttl: '1h' },
       },
     ]);
     expect(after.body.messages!.at(-2)).toMatchObject({
       role: 'tool',
-      content: [{ type: 'text', text: '{"ok":true}', cache_control: { type: 'ephemeral' } }],
+      content: [
+        { type: 'text', text: '{"ok":true}', cache_control: { type: 'ephemeral', ttl: '1h' } },
+      ],
     });
     expect(session.document.messages).toEqual(original);
   });

@@ -163,6 +163,85 @@ describe('prepareChatRequest', () => {
   });
 });
 
+/** The sent messages with any cache marks folded back into plain string content. */
+function unmarked(messages: unknown): ApiMessage[] {
+  return (messages as Array<ApiMessage & { content: unknown }>).map((message) =>
+    Array.isArray(message.content)
+      ? { ...message, content: message.content.map((part: { text: string }) => part.text).join('') }
+      : message,
+  );
+}
+
+/** Indices of the messages that carry a cache mark, with its lifetime. */
+function marks(messages: unknown): Array<[number, unknown]> {
+  return (messages as Array<{ content: unknown }>).flatMap((message, index) =>
+    Array.isArray(message.content)
+      ? [
+          [index, (message.content[0] as { cache_control: unknown }).cache_control] as [
+            number,
+            unknown,
+          ],
+        ]
+      : [],
+  );
+}
+
+describe('Claude prompt caching', () => {
+  const claude: ResolvedModel = {
+    ...model,
+    provider: 'openrouter',
+    model: 'anthropic/claude-sonnet-5.5',
+  };
+  const preset: Preset = { ...createDefaultPreset(), post_history_instructions: '' };
+
+  test('Claude on OpenRouter marks the stable points for five minutes; the text is unchanged', () => {
+    const prepared = prepareChatRequest(input({ model: claude }));
+    if (!prepared.ok) throw new Error(prepared.message);
+    const origins = prepared.assembled.origins;
+    const firstHistory = origins.findIndex((o) => o.length === 1 && o[0] === 'chatHistory');
+    expect(firstHistory).toBeGreaterThan(0);
+    const found = marks(prepared.body.messages).map(([index]) => index);
+    expect(found).toContain(firstHistory - 1);
+    expect(found).toContain(origins.length - 1);
+    for (const [, control] of marks(prepared.body.messages)) {
+      expect(control).toEqual({ type: 'ephemeral' });
+    }
+    expect(unmarked(prepared.body.messages)).toEqual(prepared.assembled.messages);
+    // The inspector shows what was sent, marks included; assembly itself stays plain.
+    expect(prepared.inspection.body).toBe(prepared.body);
+    expect(prepared.assembled.messages.every((m) => typeof m.content === 'string')).toBe(true);
+  });
+
+  test('the history mark sits before the Author’s Note, so the next turn can read it', () => {
+    const state = started();
+    state.metadata = {
+      ...state.metadata,
+      authorNote: { text: 'Keep it slow.', position: 'atDepth', depth: 1, interval: 1 },
+    };
+    const prepared = prepareChatRequest(input({ model: claude, started: state, preset }));
+    if (!prepared.ok) throw new Error(prepared.message);
+    const sent = prepared.body.messages as Array<{ content: unknown }>;
+    const note = unmarked(sent).findIndex((m) => m.content.includes('Keep it slow.'));
+    expect(note).toBeGreaterThan(0);
+    const found = marks(sent).map(([index]) => index);
+    expect(found).toContain(note - 1);
+    expect(found).not.toContain(note);
+  });
+
+  test('every other model sends plain string content and no marks', () => {
+    for (const target of [
+      model,
+      { ...model, provider: 'openrouter' as const, model: 'google/gemini-4-argon' },
+      { ...claude, provider: 'custom' as const },
+    ]) {
+      const prepared = prepareChatRequest(input({ model: target }));
+      if (!prepared.ok) throw new Error(prepared.message);
+      expect(JSON.stringify(prepared.body)).not.toContain('cache_control');
+      expect(prepared.body.messages).toBe(prepared.assembled.messages);
+    }
+  });
+});
+
 describe('chat reasoning effort overrides', () => {
   function request(overrides: Partial<ChatRequestInput> = {}) {
     const prepared = prepareChatRequest(input(overrides));
@@ -170,7 +249,7 @@ describe('chat reasoning effort overrides', () => {
     if (!prepared.ok) throw new Error(prepared.message);
     // Inspection shows the actual body, including provider-specific effort handling.
     expect(prepared.inspection.body).toBe(prepared.body);
-    expect(prepared.body.messages).toBe(prepared.assembled.messages);
+    expect(unmarked(prepared.body.messages)).toEqual(prepared.assembled.messages);
     return prepared;
   }
 

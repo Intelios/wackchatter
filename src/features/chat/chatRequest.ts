@@ -19,6 +19,11 @@ import type { NexusRecall, NexusSettings } from '@shared/nexus/types.ts';
 import { assemblePrompt } from '@shared/prompt/assemble.ts';
 import { DEFAULT_IMPERSONATION_PROMPT } from '@shared/prompt/defaults.ts';
 import type { TokenCounter } from '@shared/prompt/token-cache.ts';
+import {
+  chatCachePoints,
+  usesExplicitCaching,
+  withCachePoints,
+} from '@shared/providers/promptCache.ts';
 import { buildRequestBody } from '@shared/providers/request.ts';
 import type { StreamState } from '@shared/providers/sse.ts';
 import type { ChatCompletionBody, ResolvedModel } from '@shared/providers/types.ts';
@@ -193,6 +198,11 @@ export function prepareChatRequest(input: ChatRequestInput): ChatRequest {
     stream: streamed,
     completions,
   });
+  // Claude caches only what is marked, and only where the next turn's prompt is unchanged.
+  // Five minutes: chat turns come close together, and every read restarts the clock.
+  if (usesExplicitCaching(input.model)) {
+    body.messages = withCachePoints(assembled.messages, chatCachePoints(assembled.origins), '5m');
+  }
 
   return {
     ok: true,

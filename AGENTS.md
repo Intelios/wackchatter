@@ -70,7 +70,9 @@ including side-chat provenance.
 **The Character Co-Creator** sizes every request, main and side, from its model's catalogue
 context (`models/modelContext.ts`), never a setting. Filing never overwrites blind: a block into
 a field that already holds something goes through the compare first. **Existing-card sessions have a durable full-card baseline and their own inherited portrait.**
-The accepted working card is pinned in every main request (also for new cards); side chat
+The accepted working card is pinned in every main request (also for new cards), last, as
+user-role application data after the conversation — instructions and examples are the one
+system message, so filing never invalidates the cached conversation; side chat
 freezes it when opened/reset. Suggestions still require filing and replacements require
 compare. Alternate scenarios are Alternate Greetings. Finish primarily updates the current
 `targetAvatar`, with Create a new character available separately; a copy becomes the new
@@ -88,10 +90,25 @@ click, and makes a swipe beside the old reply so before and after read side by s
 counts (assistant `usage`, test evidence) at the catalogue's prices, never an estimate.
 Main assistant requests keep instructions and retained history in a stable prefix, with the full
 current preset pinned as synthetic trailing user data. Anthropic through OpenRouter uses
-explicit five-minute cache breakpoints on the stable system and latest retained content, never the
-changing preset, plus the session's `x-session-id` for sticky routing. `read_preset` and
+explicit one-hour cache breakpoints on the stable system and latest retained content, never the
+changing preset, plus the session's `x-session-id` for sticky routing. Those writes are recorded
+with `cacheWriteTtl: '1h'` and priced at twice the input price, apart from the bench's
+five-minute ones. `read_preset` and
 `patch_preset` return compact confirmations; full before/after diffs stay on draft revisions. Cache
 reads and writes are separate from ordinary input in both session pricing and the usage ledger.
+
+**Prompt caching** (`shared/providers/promptCache.ts`). Claude caches only what a request marks;
+every other provider caches a byte-identical prefix by itself. So the rules are the same for all:
+keep what changes last, and mark (Claude on OpenRouter only — `usesExplicitCaching`) only where
+the next request's prompt is unchanged. **Never use OpenRouter's automatic "mark the end" mode
+for a chat:** the Author's Note and post-history prompt move every turn, so it writes every turn
+and reads nothing — measured dearer than no caching. The chat (and the bench) mark three points,
+five minutes (`chatCachePoints`): the end of the fixed prompt, the last transcript message before
+the first injection, and the end (a swipe reads it all). Both Co-Creators mark for one hour,
+because their users pause to read. At most four marks per request, all one lifetime. Measured:
+OpenRouter keeps system messages inside the chat in place on Haiku 5.5, but lifts them to the top
+on Haiku 4.5, a model that takes none there — so on such older models an injection that changes
+voids the cached history.
 
 ## The data directory moves
 

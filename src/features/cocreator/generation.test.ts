@@ -9,6 +9,7 @@ import { DEFAULT_EXAMPLE_FIELDS } from '@shared/types/cocreator.ts';
 import { measureCharacterContext } from './characterContext.ts';
 import { renderExamples } from './examples.ts';
 import { buildDesignGeneration } from './generation.ts';
+import { DRAFT_REFERENCE_LEAD } from './prompt.ts';
 import { renderDraftBlock, seedStash } from './seed.ts';
 import { SIDE_CHAT_BOUNDARY, SIDE_CHAT_INSTRUCTION } from './sidePrompt.ts';
 
@@ -32,6 +33,11 @@ const request = {
   streaming: true,
 };
 const user = userMessage('u', 'You', 'Write the character.', null);
+/** A sent message's text, whether or not it carries a cache mark. */
+const text = (message: { content: string | Array<{ text: string }> } | undefined) =>
+  typeof message?.content === 'string'
+    ? message.content
+    : (message?.content.map((part) => part.text).join('') ?? '');
 const cutoff = setText(
   assistantPlaceholder('a', 'Assistant'),
   '````card:description\nA keeper who',
@@ -80,7 +86,7 @@ describe('design generation requests and recovery', () => {
   const draftBlock = renderDraftBlock(seedStash(existing, ''), existing.card);
 
   test.each(['send', 'swipe', 'continue'] as const)(
-    '%s keeps every example and the existing card in one system message',
+    '%s keeps every example in the one system message and pins the card after the conversation',
     (mode) => {
       const result = buildDesignGeneration({
         ...request,
@@ -92,18 +98,86 @@ describe('design generation requests and recovery', () => {
       const systems = result.body.messages.filter((m) => m.role === 'system');
       expect(systems).toHaveLength(1);
       expect(result.body.messages[0]).toBe(systems[0]!);
-      expect(systems[0]!.content).toBe(
-        [request.systemPrompt, exampleBlock, draftBlock].join('\n\n'),
-      );
+      expect(systems[0]!.content).toBe([request.systemPrompt, exampleBlock].join('\n\n'));
       for (const name of exampleNames) {
         expect(systems[0]!.content).toContain(`${name} description {{char}}.`);
         expect(systems[0]!.content).toContain(`${name} first message {{user}}.`);
       }
       expect(systems[0]!.content).not.toContain('Unselected scenario.');
-      expect(systems[0]!.content).toContain('Kohana accepted description.');
-      expect(systems[0]!.content).toContain('Kohana alternate greeting.');
+      // The card is the last thing the model reads, labelled as data rather than a request.
+      const card = result.body.messages.at(-1)!;
+      expect(card.role).toBe('user');
+      expect(card.content).toBe(`${DRAFT_REFERENCE_LEAD}\n\n${draftBlock}`);
+      expect(card.content).toContain('Kohana accepted description.');
+      expect(card.content).toContain('Kohana alternate greeting.');
     },
   );
+
+  test('filing into the card changes only the last message; everything before it is reusable', () => {
+    const messages = [user, setText(assistantPlaceholder('a', 'Assistant'), 'A first take.'), user];
+    const before = buildDesignGeneration({
+      ...request,
+      mode: 'send',
+      exampleBlock,
+      draftBlock,
+      messages,
+    });
+    const after = buildDesignGeneration({
+      ...request,
+      mode: 'send',
+      exampleBlock,
+      draftBlock: `${draftBlock}\n\nDescription:\nNewly filed text.`,
+      messages,
+    });
+    expect(after.body.messages.slice(0, -1)).toEqual(before.body.messages.slice(0, -1));
+    expect(text(after.body.messages.at(-1))).toContain('Newly filed text.');
+  });
+
+  test('Claude marks the instructions and the latest message for an hour, never the card', () => {
+    const claude = {
+      ...request.connection,
+      provider: 'openrouter' as const,
+      model: 'anthropic/claude-sonnet-5.5',
+    };
+    const messages = [user, setText(assistantPlaceholder('a', 'Assistant'), 'A first take.'), user];
+    for (const sideSnapshot of [
+      undefined,
+      captureSideSnapshot({
+        systemPrompt: 'Frozen.',
+        exampleBlock: '',
+        draftBlock,
+        messages: [user],
+      }),
+    ]) {
+      const result = buildDesignGeneration({
+        ...request,
+        connection: claude,
+        mode: 'send',
+        exampleBlock,
+        draftBlock,
+        messages,
+        ...(sideSnapshot ? { sideSnapshot } : {}),
+      });
+      const sent = result.body.messages;
+      const marked = sent.flatMap((m, i) => (Array.isArray(m.content) ? [i] : []));
+      const last = sideSnapshot ? sent.length - 1 : sent.length - 2;
+      expect(marked).toEqual([0, last]);
+      for (const index of marked) {
+        expect(
+          (sent[index]!.content as Array<{ cache_control: unknown }>)[0]!.cache_control,
+        ).toEqual({ type: 'ephemeral', ttl: '1h' });
+      }
+      if (!sideSnapshot) expect(text(sent.at(-1))).toContain(DRAFT_REFERENCE_LEAD);
+    }
+    const plain = buildDesignGeneration({
+      ...request,
+      mode: 'send',
+      exampleBlock,
+      draftBlock,
+      messages,
+    });
+    expect(JSON.stringify(plain.body)).not.toContain('cache_control');
+  });
 
   test.each(['send', 'swipe', 'continue'] as const)(
     'side %s keeps frozen examples and the card in the only system message',
@@ -142,7 +216,7 @@ describe('design generation requests and recovery', () => {
       assistantPlaceholder('side-reply', 'Assistant'),
     ];
     const side = buildDesignGeneration({ ...request, mode: 'send', messages, sideSnapshot });
-    expect(side.body.messages.some((m) => m.content.includes('puffin'))).toBe(true);
+    expect(side.body.messages.some((m) => text(m).includes('puffin'))).toBe(true);
     expect(side.body.messages.at(-1)?.content).toBe('Side-only question.');
     const main = buildDesignGeneration({ ...request, mode: 'send', messages: [user] });
     expect(JSON.stringify(main.body.messages)).not.toContain('Side-only');

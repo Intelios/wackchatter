@@ -2,8 +2,14 @@ import { describe, expect, test } from 'bun:test';
 import { assistantPlaceholder, type MessageState, userMessage } from '@shared/chat/message.ts';
 import { emptyStash, setSlot } from '@shared/cocreator/stash.ts';
 import type { TokenCounter } from '@shared/prompt/token-cache.ts';
+import type { ApiMessage } from '@shared/types/chat.ts';
 import type { StashProvenance } from '@shared/types/cocreator.ts';
-import { ANALYSE_EXAMPLES_REQUEST, buildDesignPrompt, isAnalyseRequest } from './prompt.ts';
+import {
+  ANALYSE_EXAMPLES_REQUEST,
+  buildDesignPrompt,
+  draftReference,
+  isAnalyseRequest,
+} from './prompt.ts';
 import { renderDraftBlock } from './seed.ts';
 
 /** One token per word, plus a fixed envelope per message and one for reply priming. */
@@ -114,10 +120,12 @@ describe('assembling the design prompt', () => {
     };
     const input = { systemPrompt, exampleBlock, draftBlock, countTokens: counter };
     const prompt = build([], input);
-    const parts = [systemPrompt, exampleBlock, draftBlock].filter((block) => block.trim());
-    expect(prompt.messages).toEqual(
-      parts.length ? [{ role: 'system', content: parts.join('\n\n') }] : [],
-    );
+    const parts = [systemPrompt, exampleBlock].filter((block) => block.trim());
+    const expected: ApiMessage[] = [
+      ...(parts.length ? [{ role: 'system' as const, content: parts.join('\n\n') }] : []),
+      ...(draftBlock ? [draftReference(draftBlock)] : []),
+    ];
+    expect(prompt.messages).toEqual(expected);
     expect(
       Object.values(prompt.tokenCounts).reduce((total, tokens) => total + tokens, 0) +
         counter.countChat([]),
@@ -151,17 +159,18 @@ describe('the assistant sees the accepted working card', () => {
   });
 
   test('the live card remains pinned when older suggestions fall out of context', () => {
+    // The card's data lead is 24 words of the budget.
     const prompt = build([user('old', 'old suggestion '.repeat(50)), user('new', 'Help')], {
       draftBlock: 'Current card {{char}}',
-      maxPromptTokens: 25,
+      maxPromptTokens: 50,
     });
-    expect(prompt.messages[0]?.content).toContain('Current card {{char}}');
+    expect(prompt.messages.at(-1)?.content).toContain('Current card {{char}}');
     expect(prompt.droppedMessages).toBe(1);
     expect(prompt.tokenCounts.draft).toBeGreaterThan(0);
     const { system, examples, draft, transcript } = prompt.tokenCounts;
     expect(system + examples + draft + transcript + words.countChat([])).toBe(prompt.totalTokens);
     expect(
-      build([user('new', 'Help')], { draftBlock: 'Card '.repeat(50), maxPromptTokens: 25 })
+      build([user('new', 'Help')], { draftBlock: 'Card '.repeat(50), maxPromptTokens: 50 })
         .fixedOverflow,
     ).toBe(true);
   });

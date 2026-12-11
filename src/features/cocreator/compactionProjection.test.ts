@@ -12,7 +12,7 @@ import { measureCharacterContext } from './characterContext.ts';
 import { characterCompactionSources } from './compactionSources.ts';
 import { contextView } from './context.ts';
 import { buildDesignGeneration } from './generation.ts';
-import { buildDesignPrompt } from './prompt.ts';
+import { buildDesignPrompt, draftReference } from './prompt.ts';
 import { buildSidePrompt, SIDE_CHAT_BOUNDARY } from './sidePrompt.ts';
 import {
   type CocreatorState,
@@ -81,14 +81,16 @@ describe('compacted Character Co-Creator requests', () => {
     const prompt = buildDesignPrompt(options);
     expect(prompt.messages[0]).toEqual({
       role: 'system',
-      content: 'Design instructions\n\nLiteral example {{char}}\n\nAccepted working card {{char}}',
+      content: 'Design instructions\n\nLiteral example {{char}}',
     });
     expect(prompt.messages.filter((m) => m.role === 'system')).toHaveLength(1);
     expect(prompt.messages[1]?.role).toBe('user');
     expect(prompt.messages[1]?.content).toContain('Suggestions remain suggestions');
-    expect(prompt.messages.slice(2).map((m) => m.content)).toEqual(
+    expect(prompt.messages.slice(2, -1).map((m) => m.content)).toEqual(
       messages.slice(record.checkpoint!.coveredMessages).map(currentText),
     );
+    // The card is pinned last, after the summary and the verbatim tail.
+    expect(prompt.messages.at(-1)).toEqual(draftReference('Accepted working card {{char}}'));
     expect(prompt.droppedMessages).toBe(0);
     expect(
       Object.values(prompt.tokenCounts).reduce((sum, n) => sum + n, counter.countChat([])),

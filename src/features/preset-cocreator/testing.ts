@@ -16,6 +16,11 @@ import { withReasoningEffort } from '@shared/models/reasoning.ts';
 import { assemblePrompt, DEFAULT_USER_NAME } from '@shared/prompt/assemble.ts';
 import { resolveOutgoingMacros } from '@shared/prompt/outgoing.ts';
 import type { TokenCounter } from '@shared/prompt/token-cache.ts';
+import {
+  chatCachePoints,
+  usesExplicitCaching,
+  withCachePoints,
+} from '@shared/providers/promptCache.ts';
 import { buildRequestBody } from '@shared/providers/request.ts';
 import type { ResolvedModel } from '@shared/providers/types.ts';
 import type { CardDataV2 } from '@shared/types/card.ts';
@@ -181,19 +186,24 @@ export function preparePresetTestRequest(options: {
     seed: options.test.id,
     regexScripts: options.test.scenario.regexScripts,
   });
+  const body = assembled.ok
+    ? buildRequestBody({
+        messages: assembled.messages,
+        preset: withReasoningEffort(options.preset, options.reasoningEffort),
+        connection: options.connection,
+        stream: options.preset.stream_openai !== false,
+        completions: Math.max(1, Math.trunc(options.preset.n ?? 1)),
+      })
+    : null;
+  // The chat's marks, so a Rerun — the same prompt again — reads what the first run cached.
+  if (body && usesExplicitCaching(options.connection)) {
+    body.messages = withCachePoints(assembled.messages, chatCachePoints(assembled.origins), '5m');
+  }
   return {
     ...prepared,
     assembled,
     worldInfo: lore,
-    body: assembled.ok
-      ? buildRequestBody({
-          messages: assembled.messages,
-          preset: withReasoningEffort(options.preset, options.reasoningEffort),
-          connection: options.connection,
-          stream: options.preset.stream_openai !== false,
-          completions: Math.max(1, Math.trunc(options.preset.n ?? 1)),
-        })
-      : null,
+    body,
   };
 }
 
