@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { DEFAULT_NEXUS } from '../nexus/types.ts';
 import type { CardDataV2 } from '../types/card.ts';
 import type { ApiMessage, ChatMessage, PersistentGuide } from '../types/chat.ts';
 import { CHARACTER_NAMES_BEHAVIOR, INJECTION_POSITION } from '../types/preset.ts';
@@ -2088,6 +2089,24 @@ describe('the story-memory slot', () => {
     const indexOf = (result: typeof before, needle: string) =>
       result.messages.findIndex((message) => message.content.includes(needle));
     expect(indexOf(before, 'The Cellar')).toBeLessThan(indexOf(before, 'next reply'));
+  });
+
+  test('by default a new recall leaves the card and the older history byte-identical', () => {
+    const turn = (recall: string) =>
+      assemble({
+        messages: makeMessages(6),
+        memoryText: recall,
+        memoryMode: 'nexus',
+        memorySettings: DEFAULT_NEXUS,
+      });
+    const first = turn('## The Cellar\nThe gate is open.');
+    const next = turn('## The Attic\nThe lamp is lit.');
+    const diverges = first.messages.findIndex(
+      (message, i) => JSON.stringify(message) !== JSON.stringify(next.messages[i]),
+    );
+    const firstHistory = first.origins.findIndex((o) => o.length === 1 && o[0] === 'chatHistory');
+    // Everything a provider cached up to here is still valid next turn.
+    expect(diverges).toBeGreaterThan(firstHistory + 1);
   });
 
   test('memories can be injected at depth', () => {

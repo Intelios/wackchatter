@@ -237,6 +237,9 @@ transcript]`, no card, persona, lore, memory or macros, single chat only.
   abandoned swipes excluded, manual corrections never regenerated; branching clamps sources to
   the copied prefix and remaps ids. Reviewed findings are one-request context, consumed on
   dispatch, never transcript messages.
+- **Recall goes in the chat by default** (`DEFAULT_NEXUS`, depth 2). It is re-picked every turn,
+  so ahead of the card it would make every turn re-send the whole chat uncached. Saved
+  placements are the user's and are never rewritten.
 - **The memory model is independent:** its own `nexus` slot and samplers, fixed JSON contract.
   Like the summary, each run packs to its model's own context (`NexusRun.contextTokens`), never
   a setting.
