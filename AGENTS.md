@@ -154,6 +154,7 @@ Verified against SillyTavern where it applies, and pinned by tests. Breaking one
 libraries or silently changes behaviour; the code next to each test holds the detail.
 
 **Character cards** (`server/lib/card.ts`)
+
 - A PNG carries `chara` (V2) and `ccv3` (V3) `tEXt` chunks, keyword-matched case-insensitively.
   **Read `ccv3` first; write both.**
 - Fields live at top level and under `data.*`, kept in step by `syncLegacyMirror`. **Unknown keys
@@ -167,6 +168,7 @@ libraries or silently changes behaviour; the code next to each test holds the de
   creator-facing metadata only: no macro, nothing in the prompt, no Co-Creator slot.
 
 **Presets** (`shared/prompt/preset-io.ts`)
+
 - `enabled` lives on the **prompt order entry**, never on the prompt. The live order is
   `character_id: 100001`; a `100000` entry is legacy — preserve it, never read it. Array order is
   UI order.
@@ -179,6 +181,7 @@ libraries or silently changes behaviour; the code next to each test holds the de
 **Macros** (`shared/prompt/`) — three entry points, three runtimes: `assemble.ts` runs **one
 committed runtime per request**, `greeting.ts` uses a **fresh runtime per call, thrown away**,
 `outgoing.ts` is **one pass committed by the caller**.
+
 - **User text resolves once, in `useChat.resolveDraft`** — never on edit, so `{{char}}` survives in
   edited text. Fold `{{setvar}}` writes into the state handed to `generate`.
 - `{{roll}}` is droll's `NdM±K` grammar (`dice.ts`); caps on dice count and sides are mandatory.
@@ -186,6 +189,7 @@ committed runtime per request**, `greeting.ts` uses a **fresh runtime per call, 
   `KNOWN_MACROS` name is documented.
 
 **Assembly** (`shared/prompt/assemble.ts`)
+
 - Macros substitute **per prompt and per message**, never over a joined string. `{{random}}`
   re-rolls per occurrence; `{{pick}}` is the seeded alternative.
 - Budget is `openai_max_context - responseReserve(preset)` (`openai_max_tokens` when capped);
@@ -206,6 +210,7 @@ committed runtime per request**, `greeting.ts` uses a **fresh runtime per call, 
   otherwise `continue_nudge_prompt` is appended; `continue_postfix` is the join.
 
 **Regex scripts** (`shared/regex/`) — ST's format, imported scripts round-trip byte-identically.
+
 - `markdownOnly` / `promptOnly` mean "runs during transcript / outgoing prompt"; both → both,
   neither → inert.
 - **A bare pattern gets no flags**: `foo` replaces the first match; write `/foo/g`. Invalid flags
@@ -226,6 +231,7 @@ composer, `n` forced to 1. Recap bypasses `assemblePrompt`: `createDefaultPreset
 transcript]`, no card, persona, lore, memory or macros, single chat only.
 
 **Story memory** (`shared/nexus/`, `src/features/{nexus,summary}/`)
+
 - **One slot per chat:** `ChatMetadata.memoryMode` is `classic`, `nexus` or `off`; app settings
   only set the default for new chats. Summary and Nexus never inject together.
 - **The classic summary is its own request** (`summary/request.ts`): its instructions, the card
@@ -254,6 +260,7 @@ transcript]`, no card, persona, lore, memory or macros, single chat only.
   (`nexus_embeddings`) sharing the library lifecycle; the worker never fetches models remotely.
 
 **Messages and generation**
+
 - **Group chats were removed in 3.0.** Every chat-store read filters `kind = 'direct'`, so a
   2.x library's group rows (and their backups) stay on disk, never listed, opened or deleted.
 - **`mes` is derived, never stored** — text from `swipes[swipe_id]`, metadata from
@@ -273,6 +280,7 @@ transcript]`, no card, persona, lore, memory or macros, single chat only.
   `useSyncExternalStore`, and the accumulator returns the full text every frame.
 
 **Providers** (`shared/providers/`)
+
 - `stop` must be **absent**, not `undefined` or `[]`; `seed` only when `>= 0` — zero is a seed.
   A null key means **no `Authorization` header**.
 - `top_k`, `min_p`, `top_a` and `repetition_penalty` are **OpenRouter-only**.
@@ -292,6 +300,7 @@ transcript]`, no card, persona, lore, memory or macros, single chat only.
   into `completion_tokens` and `reasoning_tokens`, since it is billed as output.
 
 **World Info** (`shared/worldinfo/`)
+
 - Embedded `character_book` (`entries` array) and standalone books (`entries` keyed by uid) differ:
   `key`↔`keys`, `keysecondary`↔`secondary_keys`, `order`↔`insertion_order`, `disable`↔`!enabled`.
   **Everything else lives in `entries[i].extensions`**, `useProbability` and `selectiveLogic`
@@ -306,8 +315,9 @@ transcript]`, no card, persona, lore, memory or macros, single chat only.
   `character_book` — `mergeCardData` spreads, so a stale tab would mass-delete.
 
 **Personas** (`server/lib/personas.ts`)
+
 - The filename is an **opaque id**; `ChatMetadata.persona` stores it, so renaming must not orphan
-  chats. (A lorebook's filename *is* its name.)
+  chats. (A lorebook's filename _is_ its name.)
 - **One current persona, and the chat wins:** a pick sets `AppSettings.personaId` and the chat's
   `ChatMetadata.persona`; opening a chat adopts its recorded persona.
 - Names may collide; the id is identity. `matchPersonaByName` is exact → prefix → substring,
@@ -349,7 +359,6 @@ popovers) stay in `src/features` with their base CSS beside them, and `.wc3` rul
 `useChatSession`, `useChatGeneration`, `useChatSummary` and `useChatLifecycle`, with the pure parts
 in `chatRequest.ts` and `summary/request.ts` / `summary/coverage.ts`. Every navigation that leaves the chat stops
 generation, flushes saves, and refuses to move if a flush fails.
-
 
 - Colour, spacing, sizing and motion come from `src/styles/tokens.css`; components hardcode none.
 - **`Popover` is the only popup mechanism** (`Menu` is its data-driven variant). Focus calls

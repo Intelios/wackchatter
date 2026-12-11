@@ -32,8 +32,8 @@ afterEach(() => {
 function record(overrides: Partial<UsageRecord> = {}): UsageRecord {
   return {
     v: 2,
-    library_id: "test-library",
-    outcome: "completed",
+    library_id: 'test-library',
+    outcome: 'completed',
     id: 'gen-1',
     ts: '2026-08-31T10:00:05.000Z',
     feature: 'chat',
@@ -172,6 +172,8 @@ describe('runtime discovery', () => {
     expect(existsSync(libraryPointerPath(home))).toBe(false);
     process.env.WC_DATA_DIR = 'scratch';
     configureRuntime('http://localhost:9999', 'http://localhost:9999', home);
-    expect(JSON.parse(readFileSync(join(home, '.wackchatter/runtime.json'), 'utf8')).apiUrl).toBe('http://localhost:9898');
+    expect(JSON.parse(readFileSync(join(home, '.wackchatter/runtime.json'), 'utf8')).apiUrl).toBe(
+      'http://localhost:9898',
+    );
   });
 });

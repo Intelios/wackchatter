@@ -16,10 +16,7 @@
     {
       "name": "client",
       "runtimeExecutable": "bun",
-      "runtimeArgs": [
-        "run",
-        "dev:client"
-      ],
+      "runtimeArgs": ["run", "dev:client"],
       "port": 5173
     },
     {
