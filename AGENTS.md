@@ -278,6 +278,12 @@ transcript]`, no card, persona, lore, memory or macros, single chat only.
   OpenRouter needs explicit `reasoning.max_tokens` and rejects `temperature` / `top_p` / `top_k`
   while thinking.
 - The server pipes `upstream.body` through untouched and forwards the client's `AbortSignal`.
+  A model can think for minutes before its first byte, so `/api/generate` lifts Bun's 255 s
+  idle limit (`server.timeout(request, 0)`) and the upstream fetch idles up to
+  `UPSTREAM_IDLE_TIMEOUT_MS` (30 min), not Bun's 5. Stop still aborts at once.
+- `finish_reason: 'error'` is a failure, never a complete reply (OpenRouter sends it without
+  an error object). `refusal`, and a filter named only in OpenRouter's
+  `native_finish_reason`, are filtered stops (`isFilteredStop`).
 
 **World Info** (`shared/worldinfo/`)
 - Embedded `character_book` (`entries` array) and standalone books (`entries` keyed by uid) differ:

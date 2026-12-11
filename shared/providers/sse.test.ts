@@ -3,6 +3,7 @@ import {
   createSseParser,
   createStreamAccumulator,
   extractError,
+  isErrorStop,
   isFilteredStop,
   isLengthCutoff,
   parseCompletion,
@@ -35,6 +36,32 @@ describe('how a reply ended', () => {
     expect(isFilteredStop('length')).toBe(false);
     expect(isFilteredStop(null)).toBe(false);
     expect(isFilteredStop(undefined)).toBe(false);
+  });
+
+  test("Claude's refusal is a filter stop, and an upstream error is its own kind", () => {
+    expect(isFilteredStop('refusal')).toBe(true);
+    expect(isErrorStop('error')).toBe(true);
+    expect(isErrorStop('stop')).toBe(false);
+    expect(isFilteredStop('error')).toBe(false);
+    expect(isErrorStop(null)).toBe(false);
+  });
+
+  test('a refusal OpenRouter reports only natively is still named, streamed or whole', () => {
+    const choice = { finish_reason: 'stop', native_finish_reason: 'refusal' };
+    const accumulator = createStreamAccumulator();
+    const streamed = accumulator.push(
+      frame(JSON.stringify({ choices: [{ index: 0, delta: { content: 'I' }, ...choice }] })),
+    );
+    expect(streamed?.finishReason).toBe('refusal');
+    const whole = parseCompletion({ choices: [{ message: { content: 'I' }, ...choice }] });
+    expect(whole.finishReason).toBe('refusal');
+    // An ordinary native reason never replaces the normalised one.
+    const plain = parseCompletion({
+      choices: [
+        { message: { content: 'I' }, finish_reason: 'stop', native_finish_reason: 'end_turn' },
+      ],
+    });
+    expect(plain.finishReason).toBe('stop');
   });
 });
 

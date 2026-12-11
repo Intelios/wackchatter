@@ -602,8 +602,9 @@ export function createStreamAccumulator(seed = ''): StreamAccumulator {
         if (source && appendReasoningDetails(target, source.reasoning_details)) changed = true;
         if (source && appendExtraContent(target, source.extra_content)) changed = true;
 
-        if (typeof choice.finish_reason === 'string') {
-          target.finishReason = choice.finish_reason;
+        const finishReason = readFinishReason(choice);
+        if (finishReason !== null) {
+          target.finishReason = finishReason;
           changed = true;
         }
       }
@@ -642,12 +643,39 @@ export function isFilteredStop(finishReason: string | null | undefined): boolean
   const reason = finishReason.trim().toLowerCase();
   return (
     reason.startsWith('content_filter') ||
+    // Anthropic's stop reason when its safety classifiers end a reply.
+    reason === 'refusal' ||
     reason === 'safety' ||
     reason === 'prohibited_content' ||
     reason === 'blocklist' ||
     reason === 'spii' ||
     reason === 'recitation'
   );
+}
+
+/**
+ * Whether the provider ended the reply because something failed upstream. OpenRouter turns a
+ * provider failure partway through a reply into `finish_reason: 'error'`, sometimes with no
+ * error object, and the text before it is all there is: never a complete answer.
+ */
+export function isErrorStop(finishReason: string | null | undefined): boolean {
+  return finishReason?.trim().toLowerCase() === 'error';
+}
+
+/** What the reader is told when a reply ends in `isErrorStop`. */
+export const ERROR_STOP_MESSAGE = 'The provider hit an error partway through the reply.';
+
+/**
+ * A choice's finish reason. OpenRouter normalises the provider's own reason and keeps the
+ * original as `native_finish_reason`; when only the native one names a filter (a Claude
+ * refusal can arrive as a plain stop), the native one is what the reader needs to see.
+ */
+function readFinishReason(choice: Record<string, unknown>): string | null {
+  const reason = typeof choice.finish_reason === 'string' ? choice.finish_reason : null;
+  const native =
+    typeof choice.native_finish_reason === 'string' ? choice.native_finish_reason : null;
+  if (native && isFilteredStop(native) && !isFilteredStop(reason)) return native;
+  return reason;
 }
 
 /** Turn a non-streamed completion body into the same shape. */
@@ -691,7 +719,8 @@ export function parseCompletion(body: unknown, seed = ''): StreamState {
       appendReasoningDetails(result, message.reasoning_details);
       appendExtraContent(result, message.extra_content);
     }
-    if (typeof choice.finish_reason === 'string') result.finishReason = choice.finish_reason;
+    const finishReason = readFinishReason(choice);
+    if (finishReason !== null) result.finishReason = finishReason;
     return result;
   });
 

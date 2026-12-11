@@ -100,8 +100,17 @@ export async function callUpstream(
     headers: buildHeaders(connection, getApiKey(connection.id), appUrl(), sessionId),
     body: JSON.stringify(body),
     signal,
+    timeout: UPSTREAM_IDLE_TIMEOUT_MS,
   });
 }
+
+/**
+ * How long a provider may stay silent before the call fails. Bun's fetch gives up after
+ * five idle minutes, but a reasoning model asked for a whole reply (the summary, Nexus,
+ * persona derive) sends nothing until it is done, and some endpoints stream no keepalive
+ * while it thinks. Stop still ends a call at once; this only catches a dead connection.
+ */
+export const UPSTREAM_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 
 /**
  * Fetch the model catalogue for a connection.

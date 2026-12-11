@@ -247,6 +247,39 @@ describe('runGeneration', () => {
     expect((await run({})).content).toBe('Complete.');
   });
 
+  test('a reply the provider ended with an error fails, keeping its words and its usage', async () => {
+    const reports: unknown[] = [];
+    const ticks: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (input === '/api/usage') {
+        reports.push(JSON.parse(String(init?.body)));
+        return jsonResponse({ ok: true });
+      }
+      // OpenRouter's shape for a provider that failed partway: no error object at all.
+      return sseResponse([
+        JSON.stringify({ choices: [{ delta: { content: 'Half of' } }] }),
+        JSON.stringify({
+          choices: [{ delta: { content: '' }, finish_reason: 'error' }],
+          usage: { prompt_tokens: 10, completion_tokens: 2 },
+        }),
+        '[DONE]',
+      ]);
+    }) as unknown as typeof fetch;
+    await expect(
+      run({}, { onTick: (state) => ticks.push(state.content) }, { usage: { feature: 'chat' } }),
+    ).rejects.toThrow('error partway through');
+    expect(ticks.at(-1)).toBe('Half of');
+    expect(reports).toEqual([expect.objectContaining({ outcome: 'failed', outputTokens: 2 })]);
+  });
+
+  test('a whole reply that ended in an error fails too', async () => {
+    globalThis.fetch = (async () =>
+      jsonResponse({
+        choices: [{ message: { content: 'Half of' }, finish_reason: 'error' }],
+      })) as unknown as typeof fetch;
+    await expect(run({})).rejects.toThrow('error partway through');
+  });
+
   test('a finish reason on one alternate cannot hide a truncated other choice', async () => {
     globalThis.fetch = (async () =>
       sseResponse([
