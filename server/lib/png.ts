@@ -139,29 +139,27 @@ export function decodeTextChunk(data: Uint8Array): TextChunk {
     throw new Error('Malformed tEXt chunk: no null separator.');
   }
 
-  let keyword = '';
-  for (let i = 0; i < separator; i++) {
-    keyword += String.fromCharCode(data[i]!);
-  }
+  // Node's 'latin1' maps each byte to the code point of the same value — exactly the PNG
+  // spec's ISO 8859-1. (TextDecoder's 'latin1' is really windows-1252, which is not.) A
+  // byte-at-a-time string build did the same thing some forty times slower, and every card
+  // in the library is decoded each time the character list loads.
+  return {
+    keyword: latin1(data.subarray(0, separator)),
+    text: latin1(data.subarray(separator + 1)),
+  };
+}
 
-  let text = '';
-  for (let i = separator + 1; i < data.length; i++) {
-    text += String.fromCharCode(data[i]!);
-  }
-
-  return { keyword, text };
+function latin1(bytes: Uint8Array): string {
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('latin1');
 }
 
 /** Build a tEXt chunk from a keyword and (Latin-1 safe) text. */
 export function encodeTextChunk(keyword: string, text: string): PngChunk {
+  // 'latin1' keeps the low byte of each code unit, the same as `charCodeAt(i) & 0xff`.
   const data = new Uint8Array(keyword.length + 1 + text.length);
-  for (let i = 0; i < keyword.length; i++) {
-    data[i] = keyword.charCodeAt(i) & 0xff;
-  }
+  data.set(Buffer.from(keyword, 'latin1'), 0);
   data[keyword.length] = 0;
-  for (let i = 0; i < text.length; i++) {
-    data[keyword.length + 1 + i] = text.charCodeAt(i) & 0xff;
-  }
+  data.set(Buffer.from(text, 'latin1'), keyword.length + 1);
   return { name: 'tEXt', data };
 }
 
