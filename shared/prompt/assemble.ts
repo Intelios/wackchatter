@@ -9,7 +9,9 @@
  *    (NOT the prompt object's own `enabled`, which SillyTavern never reads).
  *  - Macros are substituted per prompt object and per message, at materialisation time.
  *  - The token budget is `openai_max_context - openai_max_tokens`. Chat history packs
- *    newest-first and stops hard at the first message that doesn't fit.
+ *    newest-first and stops hard at the first message that doesn't fit. Once anything is
+ *    dropped, the start snaps forward to a stable boundary (`HISTORY_TRIM_SHARE`) so a full
+ *    chat keeps its prompt cache — a divergence from SillyTavern, which drops one at a time.
  *  - `injection_position: ABSOLUTE` prompts leave the ordered walk and splice into the
  *    history at `injection_depth`. Ties at one depth read low→high `injection_order` and,
  *    within an order, assistant→user→system toward the model's last word — SillyTavern's
@@ -416,6 +418,61 @@ function applyContinue(
   }
 
   return nudge ? [...messages, { role: 'system' as const, content: nudge }] : messages;
+}
+
+/**
+ * How far apart, as a share of the prompt budget, a full chat's history may start.
+ *
+ * Every prompt-caching provider reuses a prefix only while it is byte-identical. Dropping
+ * exactly the oldest message that no longer fits moves the start of the history every
+ * single turn once a chat outgrows its context, and with it every cached token after the
+ * card. Starting at the next boundary instead holds the start still until a tenth of the
+ * budget's worth of new messages has arrived: at most that much context goes unused, and
+ * the history is re-read in full once per boundary rather than once per turn.
+ */
+export const HISTORY_TRIM_SHARE = 0.1;
+
+/**
+ * A size for spacing history boundaries: proportional to tokens, and a function of the
+ * message text alone, so the boundaries never move unless the transcript does. Not a token
+ * count — counting a long chat in full on every assembly would cost more than it is worth,
+ * and only stability matters here. Latin script runs about four characters to a token,
+ * other alphabets about two and a half, and CJK about one.
+ */
+function stableSize(text: string): number {
+  let size = 0;
+  for (const char of text) {
+    const code = char.codePointAt(0)!;
+    size += code < 0x80 ? 0.25 : code < 0x3000 ? 0.4 : 1;
+  }
+  return size;
+}
+
+/**
+ * Where a history that does not fit should start: the first boundary at or after `minStart`
+ * (the oldest message the budget can hold), boundaries falling wherever the running size of
+ * the transcript from its first message crosses a multiple of the step. Anchored at the
+ * transcript's start, so a new turn never moves a boundary. Falls back to `minStart` when no
+ * boundary is left, or when the next one would give up more than two steps of context.
+ */
+function stableHistoryStart(
+  visible: readonly ChatMessage[],
+  minStart: number,
+  maxPromptTokens: number,
+): number {
+  const step = Math.max(1, Math.floor(maxPromptTokens * HISTORY_TRIM_SHARE));
+  let running = 0;
+  let previousBand = -1;
+  let unused = 0;
+  for (let index = 0; index < visible.length; index += 1) {
+    const band = Math.floor(running / step);
+    if (band > previousBand && index >= minStart) return unused > 2 * step ? minStart : index;
+    previousBand = band;
+    const size = stableSize(visible[index]!.mes);
+    running += size;
+    if (index >= minStart) unused += size;
+  }
+  return minStart;
 }
 
 export function assemblePrompt(options: AssembleOptions): AssembleResult {
@@ -1117,6 +1174,8 @@ export function assemblePrompt(options: AssembleOptions): AssembleResult {
   const namesBehavior = preset.names_behavior ?? CHARACTER_NAMES_BEHAVIOR.DEFAULT;
   const visible = messages.filter((message) => !message.is_system);
   const packedHistory: ApiMessage[] = [];
+  /** Index in `visible` of each packed message, parallel to `packedHistory`. */
+  const packedFrom: number[] = [];
   let droppedMessages = 0;
 
   // Skipped entirely when there is nothing to run, so a user with no scripts pays nothing.
@@ -1180,6 +1239,20 @@ export function assemblePrompt(options: AssembleOptions): AssembleResult {
       }
       currentPromptTokens += cost;
       packedHistory.unshift(apiMessage);
+      packedFrom.unshift(i);
+    }
+
+    // A history that did not fit starts at a stable boundary rather than one message past
+    // the last turn's start, so the provider's prompt cache survives the turns in between.
+    if (droppedMessages > 0) {
+      const start = stableHistoryStart(visible, droppedMessages, maxPromptTokens);
+      let released = 0;
+      while (packedFrom.length && packedFrom[0]! < start) {
+        packedFrom.shift();
+        released += messageCost(packedHistory.shift()!);
+      }
+      currentPromptTokens -= released;
+      droppedMessages = start;
     }
   }
 

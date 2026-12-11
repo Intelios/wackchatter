@@ -739,6 +739,65 @@ describe('token budget', () => {
     );
   });
 
+  describe('a chat that outgrows its context keeps its start for many turns', () => {
+    // Twelve-token messages and a 2000-token budget: about 165 fit, and a boundary falls
+    // every tenth of the budget, roughly every fourteen messages.
+    const long = (count: number): ChatMessage[] =>
+      makeMessages(count).map((message, i) => ({
+        ...message,
+        mes: `turn ${i} ${'and the forest answered softly '.repeat(2).trim()}`,
+      }));
+    const preset = {
+      ...setPromptOrder(createDefaultPreset(), [
+        { identifier: 'main', enabled: true },
+        { identifier: 'chatHistory', enabled: true },
+      ]),
+      openai_max_context: 2000,
+      openai_max_tokens: 0,
+      openai_max_tokens_unlimited: false,
+      new_chat_prompt: '',
+    };
+    const turns = Array.from({ length: 40 }, (_, k) =>
+      assemble({ preset, messages: long(200 + k) }),
+    );
+    const firstKept = (result: ReturnType<typeof assemble>) =>
+      result.messages.find((m) => m.content.startsWith('turn '))!.content.split(' ')[1];
+
+    test('every turn fits, and the newest message is always there', () => {
+      turns.forEach((result, k) => {
+        expect(result.totalTokens).toBeLessThanOrEqual(2000);
+        expect(result.messages.at(-1)!.content.startsWith(`turn ${199 + k} `)).toBe(true);
+        expect(result.droppedMessages).toBeGreaterThan(0);
+      });
+    });
+
+    test('the start moves in a few jumps, not once per turn', () => {
+      const starts = turns.map(firstKept);
+      const moves = starts.filter((start, k) => k > 0 && start !== starts[k - 1]).length;
+      // Dropping exactly what no longer fits would move it on all 39 of these turns.
+      expect(moves).toBeGreaterThan(0);
+      expect(moves).toBeLessThanOrEqual(5);
+    });
+
+    test('between jumps the prompt grows only at its end, so a cached prefix stays valid', () => {
+      let stableTurns = 0;
+      for (let k = 1; k < turns.length; k += 1) {
+        const before = turns[k - 1]!.messages;
+        const after = turns[k]!.messages;
+        if (firstKept(turns[k - 1]!) !== firstKept(turns[k]!)) continue;
+        expect(after.slice(0, before.length)).toEqual(before);
+        stableTurns += 1;
+      }
+      expect(stableTurns).toBeGreaterThanOrEqual(34);
+    });
+
+    test('at most two tenths of the budget is given up to hold the start still', () => {
+      for (const result of turns) {
+        expect(result.totalTokens).toBeGreaterThan(2000 - 2 * 200 - 12);
+      }
+    });
+  });
+
   test('budget is max_context minus max_tokens', () => {
     const base = {
       ...createDefaultPreset(),

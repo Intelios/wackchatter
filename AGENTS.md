@@ -186,7 +186,10 @@ committed runtime per request**, `greeting.ts` uses a **fresh runtime per call, 
 - Macros substitute **per prompt and per message**, never over a joined string. `{{random}}`
   re-rolls per occurrence; `{{pick}}` is the seeded alternative.
 - Budget is `openai_max_context - responseReserve(preset)` (`openai_max_tokens` when capped);
-  history packs **newest-first** and stops at the first message that doesn't fit.
+  history packs **newest-first** and stops at the first message that doesn't fit. Once anything
+  is dropped, the start snaps forward to the next stable boundary (`HISTORY_TRIM_SHARE`, a tenth
+  of the budget, anchored at the transcript's first message), so a full chat's start holds for
+  many turns and its prompt cache survives. A chat that fits is untouched.
 - **The app never caps a reply on its own** (`shared/providers/responseLength.ts`). Only a
   preset with a cap sends `max_tokens`; new presets start with `openai_max_tokens_unlimited`
   (not in `PRESET_DEFAULTS`, so imports keep their number). Summary, recap, Nexus, the
@@ -307,7 +310,8 @@ message and its alternates. Unsupported World Info positions fold into before/af
 randomness is seeded on `chatId` + last user message id, so a swipe sees identical lore and a
 skipped draw isn't consumed. `use_regex` is written but ignored; a key is regex iff it parses as
 `/…/flags`. The activation engine substitutes no macros; assembly does, once. Only `{{...}}` is an
-unresolved macro. The usage ledger is on by default (explicit false preserved), keeps JSONL in
+unresolved macro. A history that no longer fits drops to a stable boundary, not one message at a
+time, so the prompt cache survives. The usage ledger is on by default (explicit false preserved), keeps JSONL in
 `~/.wackchatter/usage/v2/` (see `docs/tokentrail-integration.md`), and `extra.usage_reported`
 separates provider counts from estimates. Provider-reported usage is opt-in per connection
 (`reportUsage`), off by default for `custom`.
