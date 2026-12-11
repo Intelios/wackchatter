@@ -331,7 +331,17 @@ export function openDatabase(path: string): Database {
    */
   const synced = detectCloudProvider(path) !== null;
   database.exec(`PRAGMA journal_mode = ${synced ? 'DELETE' : 'WAL'}`);
-  database.exec('PRAGMA synchronous = NORMAL');
+  // NORMAL is crash-safe only with WAL. With a rollback journal, SQLite documents a small
+  // chance that a power cut at the wrong moment corrupts the file, so the synced case pays
+  // for the extra sync — chat saves are debounced, so it is a handful per minute at most.
+  database.exec(`PRAGMA synchronous = ${synced ? 'FULL' : 'NORMAL'}`);
+  /*
+   * Wait briefly for a lock instead of failing at once. Another process may read this file —
+   * TokenTrail opens it for history — and without WAL its read lock blocks our commit, which
+   * with SQLite's default of no timeout fails a chat save outright with "database is locked".
+   * Kept short because bun:sqlite is synchronous: a wait here holds up the whole server.
+   */
+  database.exec('PRAGMA busy_timeout = 2000');
 
   try {
     createSchema(database);
