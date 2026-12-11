@@ -488,6 +488,25 @@ describe('runGeneration', () => {
         estimated: false,
       }),
     ]);
+    expect(Object.hasOwn(posted[0] as object, 'costUsd')).toBe(false);
+  });
+
+  test('what the provider billed reaches the ledger as it said it', async () => {
+    const posted: unknown[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (input === '/api/usage') {
+        posted.push(JSON.parse(String(init?.body)));
+        return jsonResponse({ ok: true });
+      }
+      return jsonResponse({
+        choices: [{ message: { content: 'done' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 10, completion_tokens: 2, cost: 0.00042 },
+      });
+    }) as unknown as typeof fetch;
+
+    await run({}, noop, { usage: { feature: 'chat' } });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(posted).toEqual([expect.objectContaining({ costUsd: 0.00042 })]);
   });
 });
 

@@ -16,7 +16,10 @@ retries of delivery and transcript copies preserve it. No prompts, replies, reas
 endpoint URLs, credentials, or character descriptions are exported. A count the provider
 did not report is measured locally from the request or reply rather than left at zero, and
 flags the record `estimated`. `estimated` counts are separate from measured counts and
-never priced. Costs are API-equivalent estimates.
+never priced. Costs are API-equivalent estimates. Optional `cost_usd` is what the provider
+itself billed, in US dollars, when it said so (OpenRouter's `usage.cost`, plus the upstream
+cost for a bring-your-own-key request); it already includes cache-write lifetimes, tiers and
+discounts, so where present it outranks any price computed from the counts.
 
 Recording defaults on when absent and respects explicit false. It does not enable
 provider reporting. Failures do not interrupt generation. Legacy usage.jsonl and its

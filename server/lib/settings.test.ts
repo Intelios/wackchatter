@@ -1278,7 +1278,8 @@ describe('applyConnectionPatch', () => {
     const on = applyConnectionPatch(list(), 'a', { reportUsage: true });
     expect(on?.[0]?.reportUsage).toBe(true);
     const off = applyConnectionPatch(on!, 'a', { reportUsage: false });
-    expect(off?.[0]?.reportUsage).toBeUndefined();
+    // Remembered as a choice: unset would mean the endpoint's own default.
+    expect(off?.[0]?.reportUsage).toBe(false);
   });
 
   test('the id cannot be patched away — it keys the secret store', () => {

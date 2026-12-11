@@ -78,3 +78,40 @@ test('the usage route persists cache reads and writes in the existing v2 columns
     cache_write_tokens: 1000,
   });
 });
+
+test('a provider-billed cost is kept, and a junk one is dropped', async () => {
+  const post = (id: string, costUsd: unknown) =>
+    handleUsageRoute(
+      new Request('http://localhost/api/usage', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          id,
+          ts: new Date().toISOString(),
+          feature: 'chat',
+          connectionId: 'or',
+          model: 'anthropic/claude-haiku-5.5',
+          inputTokens: 10,
+          outputTokens: 2,
+          reasoningTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          costUsd,
+          durationMs: 5,
+          estimated: false,
+          outcome: 'completed',
+          aborted: false,
+        }),
+      }),
+      [],
+      home,
+    );
+  await post('billed', 0.0042);
+  await post('junk', 'lots');
+  const [billed, junk] = readFileSync(usageLogPath(home), 'utf8')
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  expect(billed.cost_usd).toBe(0.0042);
+  expect(Object.hasOwn(junk, 'cost_usd')).toBe(false);
+});

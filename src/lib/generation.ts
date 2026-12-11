@@ -164,6 +164,7 @@ async function reportUsage(
       reasoningTokens: usage?.reasoning_tokens ?? 0,
       cacheReadTokens: cacheRead,
       cacheWriteTokens: cacheWrite,
+      ...(usage?.cost !== undefined ? { costUsd: usage.cost } : {}),
       durationMs: Date.now() - timing.startedAt,
       ...(timing.ttftMs !== undefined ? { ttftMs: timing.ttftMs } : {}),
       estimated: !(reportedInput && reportedOutput),

@@ -21,6 +21,11 @@ function count(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : 0;
 }
 
+/** A billed amount: finite and not negative. Zero is a real answer (a free model). */
+function isDollars(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
 function validate(payload: unknown): UsageReport | null {
   if (!payload || typeof payload !== 'object') return null;
   const report = payload as Partial<UsageReport>;
@@ -82,6 +87,7 @@ export async function handleUsageRoute(
     reasoning_tokens: count(report.reasoningTokens),
     cache_read_tokens: count(report.cacheReadTokens),
     cache_write_tokens: count(report.cacheWriteTokens),
+    ...(isDollars(report.costUsd) ? { cost_usd: report.costUsd } : {}),
     duration_ms: count(report.durationMs),
     ...(report.ttftMs !== undefined ? { ttft_ms: count(report.ttftMs) } : {}),
     estimated: report.estimated === true,

@@ -51,6 +51,35 @@ export function isGoogleAiStudioEndpoint(baseUrl: string): boolean {
   }
 }
 
+/**
+ * First-party APIs that accept `stream_options: {include_usage: true}` and end a stream with
+ * the usage the request was billed for. Anything else could be a strict proxy that rejects
+ * the unknown key, so it waits for the user to switch reporting on.
+ */
+const USAGE_REPORTING_HOSTS = new Set([
+  'api.openai.com',
+  'generativelanguage.googleapis.com',
+  'api.deepseek.com',
+  'api.x.ai',
+  'ollama.com',
+]);
+
+/**
+ * Whether to ask this connection for real usage. The user's own choice always wins; left
+ * unset, the first-party APIs above report and every other endpoint does not. Without it a
+ * streamed reply's tokens are only an estimate, and its cache reads are invisible.
+ */
+export function reportsUsage(
+  connection: Pick<ConnectionSettings, 'baseUrl' | 'reportUsage'>,
+): boolean {
+  if (typeof connection.reportUsage === 'boolean') return connection.reportUsage;
+  try {
+    return USAGE_REPORTING_HOSTS.has(new URL(normalizeBase(connection.baseUrl)).hostname);
+  } catch {
+    return false;
+  }
+}
+
 /** Only OpenCode's own host receives its routing headers, never a lookalike URL. */
 function isOpenCodeEndpoint(baseUrl: string): boolean {
   try {
@@ -346,7 +375,7 @@ export function buildRequestBody(request: GenerationRequest): ChatCompletionBody
 
     body.reasoning = reasoning;
     // OpenRouter's own usage flag. It does not accept OpenAI's stream_options.
-    if (connection.reportUsage) body.usage = { include: true };
+    if (reportsUsage(connection)) body.usage = { include: true };
   } else {
     if (googleGemini) {
       // Google accepts either its custom thinking_config or the compatibility layer's
@@ -365,7 +394,7 @@ export function buildRequestBody(request: GenerationRequest): ChatCompletionBody
       body.reasoning_effort = reasoningEffort;
     }
 
-    if (connection.reportUsage && stream) body.stream_options = { include_usage: true };
+    if (reportsUsage(connection) && stream) body.stream_options = { include_usage: true };
   }
 
   return body;

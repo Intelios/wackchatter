@@ -8,6 +8,7 @@ import {
   completionsUrl,
   modelsUrl,
   parseModelList,
+  reportsUsage,
 } from './request.ts';
 import { CLAUDE_UNCAPPED_REPLY } from './responseLength.ts';
 import type { ConnectionSettings } from './types.ts';
@@ -253,6 +254,25 @@ describe('reasoning and usage', () => {
     expect(Object.hasOwn(build({}, connection()), 'stream_options')).toBe(false);
     const body = build({}, connection({ reportUsage: true }));
     expect(body.stream_options).toEqual({ include_usage: true });
+  });
+
+  test('first-party APIs report usage unless switched off; unknown hosts wait to be asked', () => {
+    const official = (baseUrl: string, reportUsage?: boolean) =>
+      connection({ baseUrl, ...(reportUsage === undefined ? {} : { reportUsage }) });
+    for (const url of [
+      'https://api.openai.com/v1',
+      'https://generativelanguage.googleapis.com/v1beta/openai/',
+      'https://api.deepseek.com',
+      'https://api.x.ai/v1',
+    ]) {
+      expect(reportsUsage(official(url))).toBe(true);
+      expect(reportsUsage(official(url, false))).toBe(false);
+    }
+    expect(reportsUsage(official('https://api.example.com/v1'))).toBe(false);
+    expect(reportsUsage(official('http://localhost:11434/v1'))).toBe(false);
+    // A lookalike host is not the API.
+    expect(reportsUsage(official('https://api.openai.com.example.net/v1'))).toBe(false);
+    expect(reportsUsage(official('not a url'))).toBe(false);
   });
 });
 

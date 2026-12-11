@@ -319,8 +319,10 @@ skipped draw isn't consumed. `use_regex` is written but ignored; a key is regex 
 unresolved macro. A history that no longer fits drops to a stable boundary, not one message at a
 time, so the prompt cache survives. The usage ledger is on by default (explicit false preserved), keeps JSONL in
 `~/.wackchatter/usage/v2/` (see `docs/tokentrail-integration.md`), and `extra.usage_reported`
-separates provider counts from estimates. Provider-reported usage is opt-in per connection
-(`reportUsage`), off by default for `custom`.
+separates provider counts from estimates; `cost_usd` is what the provider billed when it said
+(OpenRouter's `usage.cost`, plus the upstream cost with a user's own key). Provider-reported
+usage is per connection (`reportUsage`): unset means on for the first-party APIs in
+`reportsUsage` and off for any other endpoint, and an explicit false is kept.
 
 ### Replicated ST quirks — do not "fix"
 

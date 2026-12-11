@@ -844,6 +844,32 @@ describe('tool calls and reasoning continuity', () => {
   });
 });
 
+describe('what the provider billed', () => {
+  const usageOf = (usage: Record<string, unknown>) =>
+    parseCompletion({ choices: [{ message: { content: 'x' }, finish_reason: 'stop' }], usage })
+      .usage;
+
+  test("OpenRouter's cost is read as dollars, zero included", () => {
+    expect(usageOf({ prompt_tokens: 10, cost: 0.0012 })?.cost).toBe(0.0012);
+    expect(usageOf({ prompt_tokens: 10, cost: 0 })?.cost).toBe(0);
+  });
+
+  test("with the user's own key, the upstream inference cost is added to OpenRouter's fee", () => {
+    const usage = usageOf({
+      cost: 0.0001,
+      is_byok: true,
+      cost_details: { upstream_inference_cost: 0.002 },
+    });
+    expect(usage?.cost).toBeCloseTo(0.0021, 10);
+  });
+
+  test('anything that is not a real amount is left out', () => {
+    expect(usageOf({ prompt_tokens: 10, cost: -1 })?.cost).toBeUndefined();
+    expect(usageOf({ prompt_tokens: 10, cost: '0.1' })?.cost).toBeUndefined();
+    expect(usageOf({ prompt_tokens: 10 })?.cost).toBeUndefined();
+  });
+});
+
 describe('usage detail and generation identity', () => {
   test('nested cached and reasoning counts are read off a usage-only final chunk', () => {
     const accumulator = createStreamAccumulator();

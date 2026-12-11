@@ -111,6 +111,13 @@ export interface StreamUsage {
   cache_write_tokens?: number;
   /** Thinking tokens. Part of `completion_tokens`, never additional to it. */
   reasoning_tokens?: number;
+  /**
+   * What the provider billed for the request, in US dollars: OpenRouter's `usage.cost`
+   * (its credits are dollars), plus the upstream inference cost when the user brought their
+   * own key and OpenRouter's `cost` is only its fee. Exact where token prices are not:
+   * one-hour cache writes, tiers and discounts are all already in it.
+   */
+  cost?: number;
 }
 
 /** One completion. With `n: 1` — the overwhelming case — there is only ever the first. */
@@ -245,7 +252,23 @@ function readUsage(value: unknown): StreamUsage | undefined {
   if (completionDetails && typeof completionDetails.reasoning_tokens === 'number') {
     result.reasoning_tokens = completionDetails.reasoning_tokens;
   }
+  const cost = readCost(usage);
+  if (cost !== undefined) result.cost = cost;
   return Object.keys(result).length ? result : undefined;
+}
+
+function dollars(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function readCost(usage: Record<string, unknown>): number | undefined {
+  const cost = dollars(usage.cost);
+  if (cost === undefined) return undefined;
+  const upstream =
+    usage.is_byok === true
+      ? dollars(asRecord(usage.cost_details)?.upstream_inference_cost)
+      : undefined;
+  return upstream === undefined ? cost : cost + upstream;
 }
 
 /**
