@@ -27,7 +27,7 @@ import { type Dirent, existsSync, mkdirSync, readdirSync, rmdirSync, statSync } 
 import { rename, unlink } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 import { withFileLocks, withResourceLock } from './fs.ts';
-import { PATHS, safeJoinFolder, sanitizeFilename, sanitizeFolderPath } from './paths.ts';
+import { isInside, PATHS, safeJoinFolder, sanitizeFilename, sanitizeFolderPath } from './paths.ts';
 
 /**
  * Filename allocation and every file move share this lock. Lives here rather than in
@@ -179,7 +179,7 @@ export function renameFolder(from: string, to: string): Promise<string | null> {
     if (!isDirectory(sourcePath)) return null;
     if (sourcePath === targetPath) return target;
 
-    if (targetPath.startsWith(`${sourcePath}/`)) {
+    if (isInside(sourcePath, targetPath)) {
       throw new Error('A folder cannot be moved inside itself.');
     }
     // On a case-insensitive filesystem "Fav" -> "fav" reports the target as existing when it

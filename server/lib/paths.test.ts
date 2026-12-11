@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import {
   DEFAULT_DATA_DIR,
   ensureDataDirs,
+  isInside,
   MARKER_FILENAME,
   PATHS,
   safeJoin,
@@ -151,6 +152,29 @@ describe('sanitizeFilename', () => {
 
   test('caps length', () => {
     expect(sanitizeFilename('a'.repeat(500))?.length).toBe(200);
+  });
+});
+
+describe('isInside', () => {
+  test('contains by whole segment', () => {
+    expect(isInside('/data/presets', '/data/presets/Default.json')).toBe(true);
+    expect(isInside('/data/presets', '/data/presets/Fav/Default.json')).toBe(true);
+    expect(isInside('/data/presets', '/data/presetsX/Default.json')).toBe(false);
+    expect(isInside('/data/presets', '/data/presets')).toBe(false);
+    expect(isInside('/data/presets', '/data')).toBe(false);
+  });
+
+  test('a filesystem root holds what sits directly under it', () => {
+    expect(isInside('/', '/data')).toBe(true);
+  });
+
+  // `resolve` returns backslashes on Windows. A literal '/' in these guards once refused
+  // every preset, persona, lorebook and background there.
+  test('uses the Windows separator on Windows paths', () => {
+    expect(isInside('C:\\lib\\presets', 'C:\\lib\\presets\\Default.json', '\\')).toBe(true);
+    expect(isInside('C:\\lib\\presets', 'C:\\lib\\presetsX\\Default.json', '\\')).toBe(false);
+    expect(isInside('C:\\lib\\presets', 'C:\\lib\\presets', '\\')).toBe(false);
+    expect(isInside('C:\\', 'C:\\lib', '\\')).toBe(true);
   });
 });
 

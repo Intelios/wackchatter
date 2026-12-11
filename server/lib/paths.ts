@@ -12,7 +12,7 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const serverDir = dirname(fileURLToPath(import.meta.url));
@@ -200,9 +200,22 @@ export function safeJoinFolder(dir: string, folder: string): string | null {
   if (!safe) return base;
 
   const full = resolve(base, safe);
-  if (!full.startsWith(`${base}/`)) return null;
+  if (!isInside(base, full)) return null;
   if (!isAbsolute(full)) return null;
   return full;
+}
+
+/**
+ * Whether `child` lies strictly inside `parent`, by whole path segment, so `/data/presets`
+ * never claims `/data/presetsX`. Both must already be resolved.
+ *
+ * The separator is the platform's own, never a literal `/`: `resolve` returns backslashes on
+ * Windows, and a hardcoded slash there refused every path these guards were asked about.
+ * `separator` is a parameter only so the Windows case is testable on any machine.
+ */
+export function isInside(parent: string, child: string, separator: string = sep): boolean {
+  const prefix = parent.endsWith(separator) ? parent : parent + separator;
+  return child.length > prefix.length && child.startsWith(prefix);
 }
 
 /**
@@ -215,7 +228,7 @@ export function safeJoin(dir: string, name: string): string | null {
 
   const base = resolve(dir);
   const full = resolve(base, safe);
-  if (full !== base && !full.startsWith(`${base}/`)) return null;
+  if (full !== base && !isInside(base, full)) return null;
   if (!isAbsolute(full)) return null;
   return full;
 }
