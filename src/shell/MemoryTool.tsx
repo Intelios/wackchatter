@@ -26,6 +26,7 @@ import {
   useState,
 } from 'react';
 import type { AppController } from '../app/useAppController.ts';
+import { placementCacheNote } from '../components/StoryMemoryPlacementFields.tsx';
 import { toChatMessages } from '../features/chat/state/chatReducer.ts';
 import { ModelPicker } from '../features/models/ModelPicker.tsx';
 import { nexusCounts } from '../features/nexus/summaryLine.ts';
@@ -887,7 +888,7 @@ function Placement<T extends StoryMemoryPlacement>({
           }}
         />
       </Group>
-      <Row title="Position">
+      <Row title="Position" hint={placementCacheNote(macro, settings.position)}>
         <Segments
           label="Position"
           value={settings.position}
