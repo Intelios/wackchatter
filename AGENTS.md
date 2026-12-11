@@ -284,6 +284,9 @@ transcript]`, no card, persona, lore, memory or macros, single chat only.
 - `finish_reason: 'error'` is a failure, never a complete reply (OpenRouter sends it without
   an error object). `refusal`, and a filter named only in OpenRouter's
   `native_finish_reason`, are filtered stops (`isFilteredStop`).
+- `total_tokens` beyond prompt plus completion is output the completion count left out
+  (Google's compatibility layer reports Gemini's thinking only there). `readUsage` folds it
+  into `completion_tokens` and `reasoning_tokens`, since it is billed as output.
 
 **World Info** (`shared/worldinfo/`)
 - Embedded `character_book` (`entries` array) and standalone books (`entries` keyed by uid) differ:

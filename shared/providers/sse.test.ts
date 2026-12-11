@@ -844,6 +844,53 @@ describe('tool calls and reasoning continuity', () => {
   });
 });
 
+describe('output the completion count left out', () => {
+  const usageOf = (usage: Record<string, unknown>) =>
+    parseCompletion({ choices: [{ message: { content: 'x' }, finish_reason: 'stop' }], usage })
+      .usage;
+
+  test("Gemini's thinking, shown only in total_tokens, is billed output and reasoning", () => {
+    // Measured on Google AI Studio's OpenAI-compatible endpoint.
+    expect(usageOf({ prompt_tokens: 40, completion_tokens: 4, total_tokens: 248 })).toEqual({
+      prompt_tokens: 40,
+      completion_tokens: 208,
+      total_tokens: 248,
+      reasoning_tokens: 204,
+    });
+  });
+
+  test('reasoning reported beside the completion is folded in once, not twice', () => {
+    const usage = usageOf({
+      prompt_tokens: 40,
+      completion_tokens: 4,
+      total_tokens: 244,
+      completion_tokens_details: { reasoning_tokens: 200 },
+    });
+    expect(usage?.completion_tokens).toBe(204);
+    expect(usage?.reasoning_tokens).toBe(200);
+  });
+
+  test('a total that adds up, or is missing, changes nothing', () => {
+    expect(
+      usageOf({
+        prompt_tokens: 40,
+        completion_tokens: 204,
+        total_tokens: 244,
+        completion_tokens_details: { reasoning_tokens: 200 },
+      }),
+    ).toEqual({
+      prompt_tokens: 40,
+      completion_tokens: 204,
+      total_tokens: 244,
+      reasoning_tokens: 200,
+    });
+    expect(usageOf({ prompt_tokens: 40, completion_tokens: 4 })).toEqual({
+      prompt_tokens: 40,
+      completion_tokens: 4,
+    });
+  });
+});
+
 describe('what the provider billed', () => {
   const usageOf = (usage: Record<string, unknown>) =>
     parseCompletion({ choices: [{ message: { content: 'x' }, finish_reason: 'stop' }], usage })

@@ -252,9 +252,26 @@ function readUsage(value: unknown): StreamUsage | undefined {
   if (completionDetails && typeof completionDetails.reasoning_tokens === 'number') {
     result.reasoning_tokens = completionDetails.reasoning_tokens;
   }
+  foldUnreportedOutput(result);
   const cost = readCost(usage);
   if (cost !== undefined) result.cost = cost;
   return Object.keys(result).length ? result : undefined;
+}
+
+/**
+ * Output a provider billed but left out of `completion_tokens`. `total_tokens` is prompt
+ * plus completion, so any excess is generated tokens the completion count skipped: Google's
+ * OpenAI-compatible layer reports a Gemini model's thinking only there (measured: prompt
+ * 40, completion 4, total 248). It is billed as output, so it joins `completion_tokens` and
+ * is counted as reasoning, keeping reasoning a part of the completion, never beside it.
+ */
+function foldUnreportedOutput(result: StreamUsage): void {
+  const { prompt_tokens: prompt, completion_tokens: completion, total_tokens: total } = result;
+  if (prompt === undefined || completion === undefined || total === undefined) return;
+  const unreported = total - prompt - completion;
+  if (unreported <= 0) return;
+  result.completion_tokens = completion + unreported;
+  result.reasoning_tokens = Math.max(result.reasoning_tokens ?? 0, unreported);
 }
 
 function dollars(value: unknown): number | undefined {
