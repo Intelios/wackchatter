@@ -50,9 +50,12 @@ import {
 } from '../chat/state/chatReducer.ts';
 import { resolveModelContext } from '../models/modelContext.ts';
 import { embed, embedDocument, loadIndex, saveIndex } from './embeddings.ts';
+import { indexDocuments, pendingCount } from './workload.ts';
 
 interface Options {
   state: ChatState;
+  /** The session's projection of `state.messages`, shared rather than rebuilt here. */
+  messages: ChatMessage[];
   stateRef: RefObject<ChatState>;
   dispatch: Dispatch<ChatAction>;
   settings: NexusSettings;
@@ -68,12 +71,10 @@ interface Options {
 }
 const EMPTY = emptyNexus();
 export function useNexus(options: Options) {
-  const { state, enabled, settings } = options;
+  const { state, messages, enabled, settings } = options;
   const opts = useRef(options);
   opts.current = options;
   const nexus = state.metadata.nexus ?? EMPTY;
-  // biome-ignore lint/correctness/useExhaustiveDependencies: projection depends only on immutable messages
-  const messages = useMemo(() => toChatMessages(state), [state.messages]);
   const [open, setOpen] = useState(false);
   const [section, setSection] = useState<'explore' | 'recall' | 'settings'>('explore');
   const [jumpId, setJumpId] = useState<string | null>(null);
@@ -101,13 +102,15 @@ export function useNexus(options: Options) {
   const vectors = useRef(new Map<string, NexusEmbedding>());
   const [indexVersion, setIndexVersion] = useState(0);
   const [loadedChat, setLoadedChat] = useState<string | null>(null);
-  const docs = useMemo(
-    () => [...memoryDocuments(nexus, messages), ...transcriptDocuments(messages)],
-    [nexus, messages],
+  /** The chat whose index `vectors` holds or is loading; null until a Nexus chat asks. */
+  const indexFor = useRef<string | null>(null);
+  // Both are full passes over the transcript's text, so they ride the transcript's identity,
+  // and neither runs for a chat whose memory is not Nexus (see workload.ts).
+  const docs = useMemo(() => indexDocuments(enabled, nexus, messages), [enabled, nexus, messages]);
+  const waiting = useMemo(
+    () => pendingCount(enabled || open, nexus, messages),
+    [enabled, open, nexus, messages],
   );
-  // Fingerprinting the transcript for the pending count reads every message; on each
-  // render of the app that is a full pass over the text, so it rides the docs memo's keys.
-  const pendingCount = useMemo(() => pendingMessages(nexus, messages).length, [nexus, messages]);
   const identity = state.chatId;
 
   const update = useCallback((transform: (current: NexusState) => NexusState) => {
@@ -181,6 +184,7 @@ export function useNexus(options: Options) {
     abort.current?.abort();
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new chat resets everything
   useEffect(() => {
     setOpen(false);
     setFindings([]);
@@ -190,29 +194,42 @@ export function useNexus(options: Options) {
     setLoadedChat(null);
     setRun({ running: false, processed: 0, total: 0, error: null, kind: 'collection' });
     vectors.current = new Map();
+    indexFor.current = null;
     setIndexStatus({ done: 0, total: 0, error: null });
-    let cancelled = false;
-    if (identity)
-      void loadIndex(identity)
-        .then((entries) => {
-          if (!cancelled) vectors.current = new Map(entries.map((e) => [e.documentId, e]));
-        })
-        .catch((error) => {
-          if (!cancelled)
-            setIndexStatus((s) => ({ ...s, error: `Index cache unavailable: ${error.message}` }));
-        })
-        .finally(() => {
-          if (!cancelled) {
-            setLoadedChat(identity);
-            setIndexVersion((v) => v + 1);
-          }
-        });
     return () => {
-      cancelled = true;
       abort.current?.abort();
       abort.current = null;
     };
   }, [identity]);
+
+  // The index cache loads once per chat, and only once the chat uses Nexus: nothing reads
+  // the vectors otherwise. Turning Nexus off keeps a finished load; one cut short by the
+  // switch starts again when Nexus comes back.
+  useEffect(() => {
+    if (!enabled || !identity || indexFor.current === identity) return;
+    indexFor.current = identity;
+    let cancelled = false;
+    let settled = false;
+    void loadIndex(identity)
+      .then((entries) => {
+        if (!cancelled) vectors.current = new Map(entries.map((e) => [e.documentId, e]));
+      })
+      .catch((error) => {
+        if (!cancelled)
+          setIndexStatus((s) => ({ ...s, error: `Index cache unavailable: ${error.message}` }));
+      })
+      .finally(() => {
+        settled = true;
+        if (!cancelled) {
+          setLoadedChat(identity);
+          setIndexVersion((v) => v + 1);
+        }
+      });
+    return () => {
+      cancelled = true;
+      if (!settled && indexFor.current === identity) indexFor.current = null;
+    };
+  }, [identity, enabled]);
 
   useEffect(() => {
     if (!enabled) {
@@ -681,7 +698,7 @@ export function useNexus(options: Options) {
     // (stage, consume, clear, search, chat/mode reset) co-occurs with a setFindings
     // that schedules the render reading it. Mirrors preview's staged-??-live choice.
     armed: (staged.current ?? findings).filter((f) => f.selected).length,
-    pending: pendingCount,
+    pending: waiting,
   };
 }
 export type NexusController = ReturnType<typeof useNexus>;

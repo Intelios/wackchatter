@@ -258,6 +258,8 @@ transcript]`, no card, persona, lore, memory or macros, single chat only.
   Missing configuration pauses paid work; errors stop, never retry automatically, and extraction
   never changes transcript visibility. Embeddings are a disposable local cache
   (`nexus_embeddings`) sharing the library lifecycle; the worker never fetches models remotely.
+- **A chat whose memory is not Nexus costs nothing for it** (`nexus/workload.ts`): no index
+  documents, no pending-count fingerprints (unless the explorer is open), no index load.
 
 **Messages and generation**
 
