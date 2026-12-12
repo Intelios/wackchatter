@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { memoizeCounter } from '@shared/prompt/token-cache.ts';
 import type { ApiMessage } from '@shared/types/chat.ts';
 import { approximateChatTokens, encodingForModel, loadCounter } from './tokenizer.ts';
 
@@ -42,6 +43,12 @@ describe('loadCounter', () => {
       // one message, so both have to hold for budgeting to mean anything.
       expect(counter.countChat([])).toBe(3);
       expect(counter.countChat(CHAT)).toBeGreaterThan(counter.countChat(CHAT.slice(0, 2)));
+    });
+
+    test(`${encoding} prices a chat as the sum of its messages`, async () => {
+      // The memo builds whole-chat counts from single messages, so this has to be exact.
+      const counter = await loadCounter(encoding);
+      expect(memoizeCounter(counter).countChat(CHAT)).toBe(counter.countChat(CHAT));
     });
   }
 
