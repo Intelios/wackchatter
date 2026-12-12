@@ -38,9 +38,9 @@ import {
   type ChatSaveBody,
   type ChatSaveRecord,
 } from '@shared/chat/save.ts';
-import { staleRevisionFrom } from '../../lib/api.ts';
 import type { RevisionSaveQueueEvents } from '../../lib/revisionQueue.ts';
 import { RevisionSaveQueue } from '../../lib/revisionQueue.ts';
+import { UnackedSaves } from '../../lib/unackedSaves.ts';
 
 export type ChatSaveTransport = (
   chatId: string,
@@ -54,17 +54,13 @@ export class ChatSaveQueue extends RevisionSaveQueue<ChatSaveRecord> {
   private readonly bases: Map<string, ChatSaveBase>;
   /** The greatest revision the server is known to hold, base content or not. */
   private readonly acked: Map<string, number>;
-  /**
-   * Per chat, the saves this queue has sent and not seen acknowledged, by `saveId` →
-   * revision. One of them may have landed with its answer lost; nothing else may be
-   * built on unseen.
-   */
-  private readonly unacked: Map<string, Map<string, number>>;
+  /** The saves sent and not acknowledged: the only revisions a stale save may build on. */
+  private readonly unacked: UnackedSaves;
 
   constructor(save: ChatSaveTransport, delayMs: number, events: ChatSaveQueueEvents = {}) {
     const bases = new Map<string, ChatSaveBase>();
     const acked = new Map<string, number>();
-    const unacked = new Map<string, Map<string, number>>();
+    const unacked = new UnackedSaves();
 
     const send = async (
       record: ChatSaveRecord,
@@ -72,10 +68,7 @@ export class ChatSaveQueue extends RevisionSaveQueue<ChatSaveRecord> {
     ): Promise<void> => {
       const chatId = record.chatId;
       const base = bases.get(chatId);
-      // Recorded before sending: the server may apply this save and the answer never come.
-      const sent = unacked.get(chatId) ?? new Map<string, number>();
-      unacked.set(chatId, sent);
-      sent.set(record.saveId, record.revision);
+      unacked.sending(chatId, record.saveId, record.revision);
       try {
         await save(
           chatId,
@@ -85,30 +78,18 @@ export class ChatSaveQueue extends RevisionSaveQueue<ChatSaveRecord> {
           options,
         );
       } catch (error) {
-        const stale = staleRevisionFrom(error);
         /*
          * The server no longer holds the revision this delta was computed against. When
          * the save that wrote what it holds is one of ours whose answer we never saw, the
          * server's document is an earlier state of this transcript: retry once as the
          * whole document on a fresh compare-and-swap, which lands iff nothing else wrote
-         * since. Any other writer is a real conflict, and so is a revision at or past our
-         * own: the server revision never moves backwards, so there is none this record
-         * could still claim.
+         * since. Anything else is a real conflict.
          */
-        if (
-          !stale ||
-          stale.currentRevision >= record.revision ||
-          !stale.currentSaveId ||
-          sent.get(stale.currentSaveId) !== stale.currentRevision
-        ) {
-          throw error;
-        }
+        const onto = unacked.rebaseOnto(chatId, record.revision, error);
+        if (onto === null) throw error;
         await save(
           chatId,
-          buildChatSaveBody(record, undefined, {
-            full: true,
-            baseRevision: stale.currentRevision,
-          }),
+          buildChatSaveBody(record, undefined, { full: true, baseRevision: onto }),
           options,
         );
       }
@@ -126,15 +107,7 @@ export class ChatSaveQueue extends RevisionSaveQueue<ChatSaveRecord> {
           states: record.states,
         });
         acked.set(record.chatId, Math.max(acked.get(record.chatId) ?? 0, record.revision));
-        // The server now holds this revision or a later one, never an earlier one again:
-        // no send at or below it can be what a future stale answer names.
-        const sent = unacked.get(record.chatId);
-        if (sent) {
-          for (const [saveId, revision] of sent) {
-            if (revision <= record.revision) sent.delete(saveId);
-          }
-          if (!sent.size) unacked.delete(record.chatId);
-        }
+        unacked.acknowledged(record.chatId, record.revision);
         events.onSaved?.(record);
       },
     });
@@ -162,7 +135,7 @@ export class ChatSaveQueue extends RevisionSaveQueue<ChatSaveRecord> {
   /** The base is the whole transcript: a released chat must not keep it. */
   protected override forget(key: string): void {
     this.bases.delete(key);
-    this.unacked.delete(key);
+    this.unacked.forget(key);
   }
 
   override holds(key: string): boolean {

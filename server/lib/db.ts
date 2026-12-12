@@ -16,7 +16,7 @@ import { PATHS } from './paths.ts';
  * needs a matching step in upgrade.ts, since `CREATE TABLE IF NOT EXISTS` never evolves an
  * existing table.
  */
-export const SCHEMA_VERSION = 17;
+export const SCHEMA_VERSION = 18;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS chats (
@@ -105,7 +105,11 @@ CREATE TABLE IF NOT EXISTS cocreator_sessions (
   baseline        TEXT,
   target_avatar   TEXT,
   portrait_changed INTEGER NOT NULL DEFAULT 0,
-  publication_id  TEXT
+  publication_id  TEXT,
+  -- Token of the whole-session save that set this revision, as on chats: a redelivery
+  -- acknowledges by it, and a stale answer names it so a client builds only on its own
+  -- lost save. NULL when no such save did (creates, patches, conversions).
+  save_token      TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_cocreator_sessions_modified

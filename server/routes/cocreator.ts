@@ -32,6 +32,10 @@ interface ReplaceBody {
   compaction?: import('../../shared/cocreator/compaction.ts').CompactionState;
   sideChat?: CocreatorSideChat | null;
   revision?: number;
+  /** The revision this save replaces: compare-and-swap. */
+  baseRevision?: number;
+  /** Idempotency token, recorded with the revision and named in a stale answer. */
+  saveId?: string;
   title?: string;
   stash?: CardStash;
   examples?: ExampleSelection;
@@ -196,13 +200,20 @@ export async function handleCocreatorRoute(
       const body = await readJson<ReplaceBody>(request);
       if (!body) return errorResponse('Request body is not valid JSON.');
       if (!Array.isArray(body.messages)) return errorResponse('A messages array is required.');
-      if (badRevision(body.revision)) {
-        return errorResponse('A non-negative revision is required.');
+      if (badRevision(body.revision) || badRevision(body.baseRevision)) {
+        return errorResponse('Non-negative revision and baseRevision are required.');
+      }
+      if (typeof body.saveId !== 'string' || body.saveId.length === 0 || body.saveId.length > 128) {
+        return errorResponse('A saveId is required.');
       }
 
+      // A compare-and-swap on `baseRevision`: a tab that loaded an older revision cannot
+      // replace this session, however many edits it has made since.
       return saveResponse(
         store.replaceSession(id, {
           revision: body.revision as number,
+          baseRevision: body.baseRevision as number,
+          saveId: body.saveId,
           title: body.title,
           stash: body.stash,
           examples: body.examples,

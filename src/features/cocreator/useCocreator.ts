@@ -244,7 +244,7 @@ export function useCocreator(options: UseCocreatorOptions): UseCocreator {
   const persistenceRef = useRef<CocreatorSaveQueue | null>(null);
   if (!persistenceRef.current) {
     persistenceRef.current = new CocreatorSaveQueue(
-      (snapshot, requestOptions) => cocreatorApi.save(snapshot, requestOptions),
+      (body, requestOptions) => cocreatorApi.save(body, requestOptions),
       SAVE_DELAY_MS,
       {
         onSaved: (snapshot) => {
@@ -281,6 +281,9 @@ export function useCocreator(options: UseCocreatorOptions): UseCocreator {
     return {
       sessionId: current.sessionId,
       revision: current.revision,
+      // One per capture: the queue keeps the first snapshot it gets at a revision, so a
+      // redelivery of that save carries the same token.
+      saveId: crypto.randomUUID(),
       title: current.title,
       stash: current.stash,
       examples: current.examples,

@@ -279,6 +279,12 @@ transcript]`, no card, persona, lore, memory or macros, single chat only.
   what it covers (its rewrite still reads those; it never touches a message you hid), older
   stamps are the pre-Nexus system's, and a person hiding or revealing a message clears it.
 - A placeholder starts **empty**, excluding the generating message from its own prompt.
+- **A save replaces only the revision it was made from, and a tab builds only on its own
+  save.** Chat and Co-Creator saves carry `baseRevision` (compare-and-swap) and a `saveId`
+  the row keeps (`save_token`); a stale answer names the save that wrote the server's
+  revision (`currentSaveId`), and the queue retries on top of it only when that is one of
+  its own unacknowledged saves — a lost answer (`src/lib/unackedSaves.ts`). Revision numbers
+  prove nothing across tabs: each counts from what it loaded. Anything else is a conflict.
 - **Regenerate ≠ swipe:** regenerate replaces and drops alternates; overswipe appends and keeps
   them; in-array swiping is cached. A failed generation undoes exactly what starting it did.
   Selection can't move while generating; `dispatch` doesn't update refs synchronously.
