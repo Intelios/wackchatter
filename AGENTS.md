@@ -363,6 +363,10 @@ in `chatRequest.ts` and `summary/request.ts` / `summary/coverage.ts`. Every navi
 generation, flushes saves, and refuses to move if a flush fails.
 
 - Colour, spacing, sizing and motion come from `src/styles/tokens.css`; components hardcode none.
+- **Portraits are fetched at the size they are drawn** (`shared/images/portraits.ts`):
+  `portraitAt(url, 'face' | 'card')` asks the portrait routes for a WebP sized for small faces
+  or card tiles. Large displays (Home's cover, the Studio portrait, the character sheet, the
+  margin's strips), palette extraction and anything read as data keep the original URL.
 - **`Popover` is the only popup mechanism** (`Menu` is its data-driven variant). Focus calls
   inside popups pass `preventScroll: true`.
 - **No blocking modals.** Destructive actions confirm with two clicks in place. Disabled beats

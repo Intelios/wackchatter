@@ -7,6 +7,7 @@
  * rest explicitly, so the draw only changes by the card you clicked.
  */
 
+import { portraitAt } from '@shared/images/portraits.ts';
 import type { ArenaSettings } from '@shared/types/arena.ts';
 import { activeProbes } from '@shared/types/arena.ts';
 import type { CharacterSummary } from '@shared/types/card.ts';
@@ -167,7 +168,11 @@ export function ArenaSetup({
                   title={on ? `Take ${c.name} out of the draw` : `Put ${c.name} in the draw`}
                   onClick={() => toggleCard(c.avatar)}
                 >
-                  <img src={characterApi.imageUrl(c.avatar, c.modified)} alt="" loading="lazy" />
+                  <img
+                    src={portraitAt(characterApi.imageUrl(c.avatar, c.modified), 'card')}
+                    alt=""
+                    loading="lazy"
+                  />
                   <span className="w3-ar-card__tick">
                     <Icon name="check" size="xs" />
                   </span>

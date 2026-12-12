@@ -7,6 +7,7 @@
  * (the merged view), filtered to one character when a face is picked.
  */
 
+import { portraitAt } from '@shared/images/portraits.ts';
 import type { ArenaRound, ArenaSettings } from '@shared/types/arena.ts';
 import type { CharacterSummary } from '@shared/types/card.ts';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
@@ -189,7 +190,7 @@ export function ArenaBoard({
                 >
                   <span aria-hidden="true">{cardName(characters, id).slice(0, 1)}</span>
                   <img
-                    src={characterApi.imageUrl(id)}
+                    src={portraitAt(characterApi.imageUrl(id), 'face')}
                     alt={cardName(characters, id)}
                     onError={(event) => {
                       event.currentTarget.style.display = 'none';
@@ -538,7 +539,7 @@ function RoundSheet({
   return (
     <section ref={ref} className="w3-ar-sheet" aria-label={`Round ${number}`}>
       <header className="w3-ar-sheet__head">
-        <img src={characterApi.imageUrl(round.characterId)} alt="" />
+        <img src={portraitAt(characterApi.imageUrl(round.characterId), 'face')} alt="" />
         <div>
           <b>
             Round {number} · {cardName(characters, round.characterId)}
@@ -699,7 +700,7 @@ function Stats({
                 const [top, next] = card.leaders;
                 return (
                   <div key={card.characterId} className="w3-ar-cardrow">
-                    <img src={characterApi.imageUrl(card.characterId)} alt="" />
+                    <img src={portraitAt(characterApi.imageUrl(card.characterId), 'face')} alt="" />
                     <span>
                       <b>{nameOf(top!.contenderId)}</b>
                       <small>

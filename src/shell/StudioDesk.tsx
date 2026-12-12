@@ -4,6 +4,7 @@
  * aside and everything that matches is laid out the same.
  */
 
+import { portraitAt } from '@shared/images/portraits.ts';
 import type { TokenCounter } from '@shared/prompt/token-cache.ts';
 import type { CharacterSummary } from '@shared/types/card.ts';
 import { useMemo, useRef, useState } from 'react';
@@ -43,7 +44,7 @@ export function StudioDesk({
   const importRef = useRef<HTMLInputElement>(null);
   const now = Date.now();
   const url = (card: CharacterSummary) =>
-    characterApi.imageUrl(card.avatar, versions[card.avatar] ?? card.modified);
+    portraitAt(characterApi.imageUrl(card.avatar, versions[card.avatar] ?? card.modified), 'card');
 
   const byEdit = useMemo(
     () => [...characters].sort((a, b) => b.modified - a.modified),

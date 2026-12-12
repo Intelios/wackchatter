@@ -9,6 +9,7 @@
  * data-location flow are shared components and hooks from `src/features`.
  */
 
+import { portraitAt } from '@shared/images/portraits.ts';
 import type { Connection } from '@shared/providers/types.ts';
 import type { LocationInfo } from '@shared/types/location.ts';
 import { DEFAULT_DIALOGUE_COLORS, type SettingsResponse } from '@shared/types/settings.ts';
@@ -665,7 +666,10 @@ function Library({ controller }: { controller: AppController }) {
               return (
                 <li key={backup.backupId}>
                   {character ? (
-                    <img src={characterApi.imageUrl(backup.characterId)} alt="" />
+                    <img
+                      src={portraitAt(characterApi.imageUrl(backup.characterId), 'face')}
+                      alt=""
+                    />
                   ) : (
                     <i aria-hidden="true" />
                   )}

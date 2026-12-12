@@ -8,6 +8,7 @@
  * `personaPage`, because the margin's heading names what is open.
  */
 
+import { portraitAt } from '@shared/images/portraits.ts';
 import type { TokenCounter } from '@shared/prompt/token-cache.ts';
 import type { ResolvedModel } from '@shared/providers/types.ts';
 import type { CharacterSummary } from '@shared/types/card.ts';
@@ -360,7 +361,7 @@ function PersonaFace({
   return (
     <span className={`${className} w3-pface`}>
       {url ? (
-        <img src={url} alt="" loading="lazy" />
+        <img src={portraitAt(url, 'face')} alt="" loading="lazy" />
       ) : (
         <span aria-hidden="true">{persona.name.slice(0, 1).toUpperCase()}</span>
       )}

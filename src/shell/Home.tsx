@@ -41,6 +41,7 @@ import {
 } from '../features/chat/avatarColor.ts';
 import { ModelsProvider } from '../features/models/ModelsContext.tsx';
 import { characterApi, chatApi, personaApi, type VersionInfo, versionApi } from '../lib/api.ts';
+import { createKeepAlive } from '../lib/keepAlive.ts';
 import type { AuraInput } from './aura.ts';
 import { useArm } from './controls.tsx';
 import {
@@ -847,25 +848,20 @@ function Headline({ text, share, split = true }: { text: string; share: number; 
  * Portraits fetched and decoded ahead of time, kept alive so the browser keeps them decoded:
  * a cover can then fade in the instant a name is settled on, instead of waiting for a large
  * PNG to decode first, which is what made the fade start late.
+ *
+ * Only the stack's: a cover is full size, several megabytes once decoded, and nothing but a
+ * name in the stack can ask for one without warning. A portrait that falls out is decoded
+ * again if asked for, within the cover's wait.
  */
-const decoded = new Map<string, Promise<void>>();
-const DECODED_LIMIT = 40;
-const keepAlive: HTMLImageElement[] = [];
-
-function preloadPortrait(url: string): Promise<void> {
-  const known = decoded.get(url);
-  if (known) return known;
+const portraits = createKeepAlive(STACK_SIZE + 1, (url) => {
   const image = new Image();
   image.decoding = 'async';
   image.src = url;
-  const ready = image.decode().catch(() => {});
-  decoded.set(url, ready);
-  keepAlive.push(image);
-  if (keepAlive.length > DECODED_LIMIT) {
-    const dropped = keepAlive.shift();
-    if (dropped) decoded.delete(dropped.src);
-  }
-  return ready;
+  return { image, ready: image.decode().catch(() => {}) };
+});
+
+function preloadPortrait(url: string): Promise<void> {
+  return portraits.get(url).ready;
 }
 
 /** One cover in the stack of covers that cross-fade into each other. */

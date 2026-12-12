@@ -26,6 +26,7 @@ import { type CocreatorSaveResult, cocreatorStore } from '../lib/cocreator.ts';
 import { atomicWrite } from '../lib/fs.ts';
 import { errorResponse, json, notFound, readJson } from '../lib/http.ts';
 import { PATHS, safeJoin } from '../lib/paths.ts';
+import { portraitResponse } from '../lib/portraits.ts';
 
 interface ReplaceBody {
   compaction?: import('../../shared/cocreator/compaction.ts').CompactionState;
@@ -141,15 +142,10 @@ export async function handleCocreatorRoute(
 
     if (method === 'GET') {
       if (!store.getSession(id)) return notFound('Session not found.');
-      if (!existsSync(path)) return notFound('Session has no avatar.');
-      return new Response(Bun.file(path), {
-        headers: {
-          'content-type': 'image/png',
-          // The filename is stable per session, so the client cache-busts the URL with the
-          // session's modification time rather than us disabling caching outright.
-          'cache-control': 'no-cache',
-        },
-      });
+      // The filename is stable per session, so the client cache-busts the URL with the
+      // session's modification time, and the response is revalidated rather than stored.
+      const served = await portraitResponse(request, path, 'image/png');
+      return served ?? notFound('Session has no avatar.');
     }
 
     if (method === 'PUT') {

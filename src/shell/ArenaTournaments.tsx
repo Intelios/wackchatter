@@ -7,6 +7,7 @@
  * sides once, and after that one of them has to win.
  */
 
+import { portraitAt } from '@shared/images/portraits.ts';
 import {
   activeProbes,
   TOURNAMENT_SIZES,
@@ -403,7 +404,11 @@ function MatchRoom({
     <div className="w3-ar-room w3-ar-room--match">
       <div className="w3-ar-scene">
         {plan ? (
-          <img className="w3-ar-scene__face" src={characterApi.imageUrl(plan.characterId)} alt="" />
+          <img
+            className="w3-ar-scene__face"
+            src={portraitAt(characterApi.imageUrl(plan.characterId), 'face')}
+            alt=""
+          />
         ) : null}
         <div className="w3-ar-scene__cue">
           <small>

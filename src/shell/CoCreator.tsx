@@ -9,6 +9,7 @@
  * The Preset Co-Creator is its own screen (`PresetCoCreator.tsx`).
  */
 
+import { portraitAt } from '@shared/images/portraits.ts';
 import './studio.css';
 import './cocreator.css';
 
@@ -572,7 +573,14 @@ function SessionFace({ session, size }: { session: CocreatorSessionSummary; size
   return (
     <span className={`w3-co-face w3-co-face--${size}`}>
       {session.avatar ? (
-        <img src={cocreatorApi.avatarUrl(session.id, session.modified)} alt="" draggable={false} />
+        <img
+          src={portraitAt(
+            cocreatorApi.avatarUrl(session.id, session.modified),
+            size === 'big' ? 'card' : 'face',
+          )}
+          alt=""
+          draggable={false}
+        />
       ) : (
         initial
       )}
@@ -663,7 +671,7 @@ function Sessions({
                     }}
                   >
                     <img
-                      src={characterApi.imageUrl(c.avatar, c.modified)}
+                      src={portraitAt(characterApi.imageUrl(c.avatar, c.modified), 'face')}
                       alt=""
                       loading="lazy"
                       draggable={false}

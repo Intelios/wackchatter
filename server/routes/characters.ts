@@ -28,8 +28,10 @@ import {
   listFolders,
   moveCharacterToFolder,
   renameFolder,
+  resolveCharacterFile,
 } from '../lib/folders.ts';
 import { contentDisposition, errorResponse, json, notFound, readJson } from '../lib/http.ts';
+import { portraitResponse } from '../lib/portraits.ts';
 import { cascadeCharacterDelete, cascadeCharacterRename } from '../lib/references.ts';
 
 export async function handleCharacterRoute(
@@ -171,17 +173,11 @@ export async function handleCharacterRoute(
     return record ? json(record) : notFound('Character not found.');
   }
 
-  // /api/characters/:avatar/image
+  // /api/characters/:avatar/image[?size=face|card]
   if (segments[1] === 'image' && method === 'GET') {
-    const image = getCharacterImage(avatar);
-    if (!image) return notFound('Character image not found.');
-    return new Response(new Uint8Array(image), {
-      headers: {
-        'content-type': 'image/png',
-        // The filename is stable but contents change on edit, so revalidate.
-        'cache-control': 'no-cache',
-      },
-    });
+    const path = resolveCharacterFile(avatar);
+    const served = path ? await portraitResponse(request, path, 'image/png') : null;
+    return served ?? notFound('Character image not found.');
   }
 
   // /api/characters/:avatar/export?format=png|json

@@ -25,6 +25,7 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
+import { portraitAt } from '@shared/images/portraits.ts';
 import { resolveGreetingMacros } from '@shared/prompt/greeting.ts';
 import type { TokenCounter } from '@shared/prompt/token-cache.ts';
 import type { CardDataV2, CardUpdate, CharacterDetail } from '@shared/types/card.ts';
@@ -477,7 +478,7 @@ function Rail({
   return (
     <nav className="w3-rail" aria-label="Card sections">
       <div className="w3-rail__card">
-        <img src={imageUrl} alt="" draggable={false} />
+        <img src={portraitAt(imageUrl, 'face')} alt="" draggable={false} />
         <div>
           <b>{name || 'Untitled'}</b>
           <small>{folder || 'Top level'}</small>
@@ -880,7 +881,7 @@ function Greetings({
         {reading ? (
           <div className="w3-st-read">
             <div className="w3-st-read__who">
-              <img src={imageUrl} alt="" draggable={false} />
+              <img src={portraitAt(imageUrl, 'face')} alt="" draggable={false} />
               <b>{data.name || 'Untitled'}</b>
               {persona ? (
                 <span className="w3-st-read__you">
