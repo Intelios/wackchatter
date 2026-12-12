@@ -219,4 +219,102 @@ describe('ChatSaveQueue', () => {
     expect(bodies[0]!.title).toBe('chat title');
     expect(bodies[0]!.metadata).toBeDefined();
   });
+  test('browsing many chats retains no transcripts once they are released', async () => {
+    const queue = new ChatSaveQueue(async () => {}, 60_000);
+    const messages = Array.from({ length: 1000 }, (_, i) => state(`m${i}`));
+    for (let i = 0; i < 100; i++) {
+      const chatId = `chat-${i}`;
+      queue.adopt(chatId, 1, { title: 'title', metadata: {}, states: messages });
+      queue.schedule(record(chatId, 2, [...messages, state(`new-${i}`)]));
+      await queue.flush(chatId);
+      queue.release(chatId);
+    }
+    expect(Array.from({ length: 100 }, (_, i) => queue.holds(`chat-${i}`))).not.toContain(true);
+  });
+
+  test('a released chat still has unsaved changes saved, then lets them go', async () => {
+    const bodies: ChatSaveBody[] = [];
+    let fail = true;
+    const queue = new ChatSaveQueue(async (_chatId, body) => {
+      if (fail) throw new Error('offline');
+      bodies.push(body);
+    }, 60_000);
+    queue.adopt('chat', 1, { title: 'chat title', metadata: {}, states: [state('a')] });
+    queue.schedule(record('chat', 2, [state('a'), state('b')]));
+    await expect(queue.flush('chat')).rejects.toThrow('offline');
+
+    queue.release('chat');
+    // Dirty: the record and its base stay until a save lands.
+    expect(queue.holds('chat')).toBe(true);
+
+    fail = false;
+    await queue.retry('chat');
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toMatchObject({ revision: 2, baseRevision: 1 });
+    expect(queue.holds('chat')).toBe(false);
+  });
+
+  test('a release during an in-flight save waits for it to settle', async () => {
+    let finish: () => void = () => {};
+    const queue = new ChatSaveQueue(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+      60_000,
+    );
+    queue.adopt('chat', 1, { title: 'chat title', metadata: {}, states: [] });
+    queue.schedule(record('chat', 2, [state('a')]));
+    const flushing = queue.flush('chat');
+    queue.release('chat');
+    expect(queue.holds('chat')).toBe(true);
+
+    finish();
+    await flushing;
+    expect(queue.holds('chat')).toBe(false);
+  });
+
+  test('reopening a released chat keeps its revision and diffs against the new load', async () => {
+    const bodies: ChatSaveBody[] = [];
+    const queue = new ChatSaveQueue(async (_chatId, body) => {
+      bodies.push(body);
+    }, 60_000);
+    const a = state('a');
+    queue.adopt('chat', 1, { title: 'chat title', metadata: {}, states: [] });
+    queue.schedule(record('chat', 2, [a]));
+    await queue.flush('chat');
+    queue.release('chat');
+
+    // A stale record for the released chat is still refused by revision.
+    queue.schedule(record('chat', 2, [state('stale')]));
+    await queue.flush('chat');
+    expect(bodies).toHaveLength(1);
+
+    queue.adopt('chat', 2, { title: 'chat title', metadata: {}, states: [a] });
+    queue.schedule(record('chat', 3, [a, state('b')]));
+    await queue.flush('chat');
+
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]).toMatchObject({ revision: 3, baseRevision: 2 });
+    expect(bodies[1]!.upsert?.map((m) => m.id)).toEqual(['b']);
+  });
+
+  test('a released chat saved without a reload sends the whole document at its acked revision', async () => {
+    const bodies: ChatSaveBody[] = [];
+    const queue = new ChatSaveQueue(async (_chatId, body) => {
+      bodies.push(body);
+    }, 60_000);
+    queue.adopt('chat', 1, { title: 'chat title', metadata: {}, states: [] });
+    queue.schedule(record('chat', 2, [state('a')]));
+    await queue.flush('chat');
+    queue.release('chat');
+
+    // A background writer (the summary, say) saving the chat after it was left.
+    queue.schedule(record('chat', 3, [state('a'), state('b')]));
+    await queue.flush('chat');
+
+    expect(bodies[1]).toMatchObject({ revision: 3, baseRevision: 2, order: ['a', 'b'] });
+    expect(bodies[1]!.upsert).toHaveLength(2);
+    expect(queue.holds('chat')).toBe(false);
+  });
 });

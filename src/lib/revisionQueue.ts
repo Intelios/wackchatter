@@ -14,7 +14,8 @@
  *  - only *older unsent* revisions are discarded, never a newer one;
  *  - writes for one entity are serialised, so revisions land in order;
  *  - a failure retains the dirty snapshot for a later edit or an explicit retry;
- *  - `flush` drains revisions that arrive mid-write, not just the one it started with.
+ *  - `flush` drains revisions that arrive mid-write, not just the one it started with;
+ *  - a released entity keeps its documents only while it has unsaved changes.
  */
 
 export type RevisionSaveTransport<TSnapshot> = (
@@ -44,6 +45,8 @@ export class RevisionSaveQueue<TSnapshot extends { revision: number }> {
   private readonly latest = new Map<string, TSnapshot>();
   private readonly saved = new Map<string, number>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Entities the caller has left, until adopted again: their documents go once saved. */
+  private readonly releasing = new Set<string>();
   protected readonly running = new Map<string, Promise<void>>();
 
   constructor(
@@ -56,6 +59,8 @@ export class RevisionSaveQueue<TSnapshot extends { revision: number }> {
 
   /** Record the revision received from the server when an entity is loaded. */
   adopt(key: string, revision: number): void {
+    // Loading an entity is opening it again: it is no longer on its way out.
+    this.releasing.delete(key);
     this.saved.set(key, Math.max(this.saved.get(key) ?? 0, revision));
     this.notify();
   }
@@ -66,6 +71,8 @@ export class RevisionSaveQueue<TSnapshot extends { revision: number }> {
     // after scheduling it.
     const owned = this.own(snapshot);
     const key = this.keyOf(owned);
+    // Already saved: nothing to write, and holding it would retain a released document.
+    if (owned.revision <= (this.saved.get(key) ?? 0)) return;
     const existing = this.latest.get(key);
     if (existing && existing.revision >= owned.revision) return;
     this.latest.set(key, owned);
@@ -101,7 +108,26 @@ export class RevisionSaveQueue<TSnapshot extends { revision: number }> {
       }
       await this.writeLatest(key);
     }
+    this.settle(key);
     this.notify();
+  }
+
+  /**
+   * The caller has left this entity: drop the documents held for it once everything is
+   * saved — at once when it is, otherwise when the save that leaves it clean lands. A
+   * failed save keeps them for a retry. Only revision numbers stay, a few bytes each, so
+   * a stale record for the entity is still refused. Adopting it again cancels the release.
+   *
+   * Without this a session that browses a library keeps every transcript it ever opened.
+   */
+  release(key: string): void {
+    this.releasing.add(key);
+    this.settle(key);
+  }
+
+  /** Whether the queue still holds a document for this entity. */
+  holds(key: string): boolean {
+    return this.latest.has(key);
   }
 
   /** Re-attempt the latest dirty revision, normally from the persistence error UI. */
@@ -128,6 +154,9 @@ export class RevisionSaveQueue<TSnapshot extends { revision: number }> {
     return structuredClone(snapshot);
   }
 
+  /** Drop a subclass's own per-entity documents; the revision numbers stay. */
+  protected forget(_key: string): void {}
+
   protected isDirty(key: string): boolean {
     const snapshot = this.latest.get(key);
     return Boolean(snapshot && snapshot.revision > (this.saved.get(key) ?? 0));
@@ -149,12 +178,22 @@ export class RevisionSaveQueue<TSnapshot extends { revision: number }> {
       })
       .finally(() => {
         this.running.delete(key);
+        this.settle(key);
         this.notify();
       });
 
     this.running.set(key, request);
     this.notify();
     await request;
+  }
+
+  private settle(key: string): void {
+    if (!this.releasing.has(key)) return;
+    if (this.isDirty(key) || this.running.has(key) || this.timers.has(key)) return;
+    // The release stands until the entity is adopted again, so a late writer (the
+    // summary finishing on a chat already left) lets go of what it saved too.
+    this.latest.delete(key);
+    this.forget(key);
   }
 
   private notify(): void {

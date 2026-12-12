@@ -296,6 +296,13 @@ export function useCocreator(options: UseCocreatorOptions): UseCocreator {
     };
   }, []);
 
+  // Leaving a session lets the queue drop its last snapshot once it is saved.
+  useEffect(() => {
+    const sessionId = state.sessionId;
+    if (!sessionId) return;
+    return () => persistence.release(sessionId);
+  }, [persistence, state.sessionId]);
+
   useEffect(() => {
     if (!state.sessionId) return;
     persistence.adopt(state.sessionId, state.persistedRevision);

@@ -123,6 +123,15 @@ export class ChatSaveQueue extends RevisionSaveQueue<ChatSaveRecord> {
     super.adopt(key, revision);
   }
 
+  /** The base is the whole transcript: a released chat must not keep it. */
+  protected override forget(key: string): void {
+    this.bases.delete(key);
+  }
+
+  override holds(key: string): boolean {
+    return super.holds(key) || this.bases.has(key);
+  }
+
   /**
    * No copy. The record holds the reducer's own immutable state objects — the same
    * references the UI renders from — so cloning a transcript-sized document on every

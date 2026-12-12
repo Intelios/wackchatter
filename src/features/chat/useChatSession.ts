@@ -326,6 +326,14 @@ export function useChatSession(options: ChatSessionOptions): ChatSession {
 
   // --- Persistence -----------------------------------------------------------
 
+  // Leaving a chat lets the queue drop its transcript once it is saved; anything still
+  // unsaved is kept until it lands. Opening it again adopts it afresh.
+  useEffect(() => {
+    const chatId = state.chatId;
+    if (!chatId) return;
+    return () => persistence.release(chatId);
+  }, [persistence, state.chatId]);
+
   useEffect(() => {
     if (!state.chatId) return;
     persistence.adopt(
