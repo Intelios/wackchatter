@@ -1,6 +1,6 @@
 import { reportNexusAssembly } from '@shared/nexus/report.ts';
 import type { NexusRecall, NexusSettings } from '@shared/nexus/types.ts';
-import { type AssembleResult, assemblePrompt } from '@shared/prompt/assemble.ts';
+import type { AssembleResult } from '@shared/prompt/assemble.ts';
 import type { TokenCounter } from '@shared/prompt/token-cache.ts';
 import type { CardDataV2 } from '@shared/types/card.ts';
 import type { ChatMessage, ChatMetadata, MacroVariableMap, Persona } from '@shared/types/chat.ts';
@@ -12,6 +12,7 @@ import type { ActivationResult, WorldInfoSource } from '@shared/worldinfo/activa
 import { useEffect, useState } from 'react';
 import { worldInfoForChat } from '../lore/worldInfoForChat.ts';
 import type { NexusController } from '../nexus/useNexus.ts';
+import { assemblePreview } from './chatRequest.ts';
 
 const DEBOUNCE_MS = 200;
 
@@ -62,7 +63,8 @@ export type PromptPreview = AssembleResult & {
  * otherwise re-run assembly on every keystroke for numbers that cannot change.
  *
  * World Info runs through the same `worldInfoForChat` the send uses, seeded the same way,
- * so the preview and the send agree about which entries fire.
+ * so the preview and the send agree about which entries fire; assembly runs through the
+ * send's own options (`assemblePreview`), so they agree about where a `{{pick}}` lands.
  */
 export function usePromptPreview(input: PromptPreviewInput | null): PromptPreview | null {
   const [result, setResult] = useState<PromptPreview | null>(null);
@@ -112,25 +114,19 @@ export function usePromptPreview(input: PromptPreviewInput | null): PromptPrevie
             ? await prepareNexus?.(messages, nexusSettings.budgetTokens, countTokens)
             : undefined;
         if (cancelled) return;
-        const assembled = assemblePrompt({
+        const assembled = assemblePreview({
           preset,
           character,
-          persona,
+          persona: persona ?? null,
           messages,
-          worldInfoBefore: lore?.before,
-          worldInfoAfter: lore?.after,
-          worldInfoDepth: lore?.depth,
+          chatId,
+          metadata: chatMetadata,
+          lore,
+          nexusRecall,
           memoryMode,
-          memoryText: nexusRecall?.text,
-          memorySettings: nexusSettings,
-          scenarioOverride:
-            typeof chatMetadata?.scenario === 'string' ? chatMetadata.scenario : undefined,
-          authorNote: chatMetadata?.authorNote,
-          summary: chatMetadata?.summary,
+          nexusSettings,
           summarySettings,
-          guides: chatMetadata?.guides,
           guidanceSettings,
-          localVariables: chatMetadata?.variables ?? {},
           globalVariables: globalVariables ?? {},
           countTokens,
           regexScripts,

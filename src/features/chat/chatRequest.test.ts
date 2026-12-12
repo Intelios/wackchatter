@@ -9,6 +9,7 @@ import type { CardDataV2 } from '@shared/types/card.ts';
 import type { ApiMessage } from '@shared/types/chat.ts';
 import type { Preset } from '@shared/types/preset.ts';
 import {
+  assemblePreview,
   type ChatRequestInput,
   completionsFor,
   continueSeed,
@@ -20,6 +21,7 @@ import {
   chatReducer,
   type GenMode,
   initialChatState,
+  toChatMessages,
 } from './state/chatReducer.ts';
 
 const countText = (text: string) => (text.trim() ? text.trim().split(/\s+/).length : 0);
@@ -54,9 +56,9 @@ const character: CardDataV2 = {
   extensions: {},
 };
 
-/** A greeting and user turn, plus a reply when the mode needs one, ready to generate. */
-function started(mode: GenMode = 'send'): ChatState {
-  const loaded = chatReducer(initialChatState, {
+/** A greeting and user turn, plus a reply when the mode needs one. */
+function loaded(mode: GenMode = 'send'): ChatState {
+  return chatReducer(initialChatState, {
     type: 'chat/loaded',
     chat: {
       id: 'c1',
@@ -98,7 +100,11 @@ function started(mode: GenMode = 'send'): ChatState {
       ],
     },
   });
-  return chatReducer(loaded, { type: 'gen/started', mode, newId: 'p', name: 'Seraphina' });
+}
+
+/** The same chat, ready to generate: the placeholder folded in. */
+function started(mode: GenMode = 'send'): ChatState {
+  return chatReducer(loaded(mode), { type: 'gen/started', mode, newId: 'p', name: 'Seraphina' });
 }
 
 function input(overrides: Partial<ChatRequestInput> = {}): ChatRequestInput {
@@ -185,6 +191,60 @@ function marks(messages: unknown): Array<[number, unknown]> {
       : [],
   );
 }
+
+describe('the prompt preview', () => {
+  /**
+   * A main prompt whose `{{pick}}` choices differ in length, so where it lands shows in the
+   * token counts as well as the text.
+   */
+  function picking(): Preset {
+    const preset = createDefaultPreset();
+    const choices = Array.from({ length: 8 }, (_, i) => 'gust '.repeat(i + 1).trim());
+    const main = preset.prompts!.find((prompt) => prompt.identifier === 'main')!;
+    main.content = `The wind: {{pick::${choices.join('::')}}}.`;
+    return preset;
+  }
+
+  /** The preview of the chat as it stands before the send, as the Prompt Manager reads it. */
+  function preview(preset: Preset, chat: ChatState = loaded()) {
+    return assemblePreview({
+      preset,
+      character,
+      persona: null,
+      messages: toChatMessages(chat),
+      chatId: chat.chatId,
+      metadata: chat.metadata,
+      lore: null,
+      nexusRecall: undefined,
+      memoryMode: 'off',
+      nexusSettings: DEFAULT_NEXUS,
+      globalVariables: {},
+      countTokens,
+    });
+  }
+
+  const wind = (messages: readonly ApiMessage[]) =>
+    messages.find((message) => String(message.content).startsWith('The wind:'))?.content;
+
+  test('a {{pick}} lands where the send puts it, so the counts are the ones it pays', () => {
+    const preset = picking();
+    const sent = prepareChatRequest(input({ preset }));
+    if (!sent.ok) throw new Error(sent.message);
+    const shown = preview(preset);
+
+    expect(wind(shown.messages)).toBe(wind(sent.assembled.messages));
+    expect(shown.tokenCounts.main).toBe(sent.assembled.tokenCounts.main!);
+    expect(shown.totalTokens).toBe(sent.assembled.totalTokens);
+    expect(shown.droppedMessages).toBe(sent.assembled.droppedMessages);
+  });
+
+  test('the pick is the chat’s own: another chat may land elsewhere', () => {
+    // Guards the test above: were the chat id not part of the seed, both would agree by luck.
+    const preset = picking();
+    const elsewhere = { ...loaded(), chatId: 'c2' };
+    expect(wind(preview(preset, elsewhere).messages)).not.toBe(wind(preview(preset).messages));
+  });
+});
 
 describe('Claude prompt caching', () => {
   const claude: ResolvedModel = {
