@@ -18,6 +18,7 @@ import { resolveOutgoingMacros } from '@shared/prompt/outgoing.ts';
 import type { TokenCounter } from '@shared/prompt/token-cache.ts';
 import {
   chatCachePoints,
+  marksPromptEnd,
   usesExplicitCaching,
   withCachePoints,
 } from '@shared/providers/promptCache.ts';
@@ -196,8 +197,14 @@ export function preparePresetTestRequest(options: {
       })
     : null;
   // The chat's marks, so a Rerun — the same prompt again — reads what the first run cached.
+  // A send marks its end only once this test's replies show they are usually rerun.
   if (body && usesExplicitCaching(options.connection)) {
-    body.messages = withCachePoints(assembled.messages, chatCachePoints(assembled.origins), '5m');
+    const end = marksPromptEnd(options.kind === 'send' ? 'turn' : 'resend', prepared.messages);
+    body.messages = withCachePoints(
+      assembled.messages,
+      chatCachePoints(assembled.origins, { end }),
+      '5m',
+    );
   }
   return {
     ...prepared,

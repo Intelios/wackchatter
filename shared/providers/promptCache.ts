@@ -15,6 +15,10 @@
  *    sit somewhere else next turn — dearer than not caching at all;
  *  - marks where the prompt is stable (below): turn two read 80% of its prompt, and a swipe,
  *    which resends the identical request, read all of it.
+ *
+ * That last read is the one thing the end mark buys, so a chat marks its end only when a
+ * resend is likely (`marksPromptEnd`): a user who never swipes would otherwise pay the write
+ * premium on the changing tail of every turn for nothing.
  */
 
 import { isAnthropicModel } from './request.ts';
@@ -109,16 +113,93 @@ function isTranscript(origin: readonly string[] | undefined): boolean {
  *     Note at depth, lore at depth, post-history instructions). Next turn the injections sit
  *     further on and everything up to here is unchanged, so this is the read that carries a
  *     long chat;
- *  3. the end of the prompt, so a swipe or regenerate — the identical request again — reads
- *     the whole thing.
+ *  3. with `end`, the end of the prompt, so a swipe or regenerate — the identical request
+ *     again — reads the whole thing. Nothing else ever reads it: next turn the prompt
+ *     differs right after mark 2. Without `end` the tail after mark 2 is ordinary input.
  *
- * A prompt with no transcript is all fixed content and gets the one mark at its end.
+ * When nothing is injected after the transcript, mark 2 is the end and is always there. A
+ * prompt with no transcript is all fixed content and gets the one mark at its end.
  */
-export function chatCachePoints(origins: readonly (readonly string[])[]): number[] {
+export function chatCachePoints(
+  origins: readonly (readonly string[])[],
+  options: { end: boolean },
+): number[] {
   if (!origins.length) return [];
   const first = origins.findIndex(isTranscript);
   if (first === -1) return [origins.length - 1];
   let stable = first;
   while (isTranscript(origins[stable + 1])) stable += 1;
-  return [...new Set([...(first > 0 ? [first - 1] : []), stable, origins.length - 1])];
+  return [
+    ...new Set([
+      ...(first > 0 ? [first - 1] : []),
+      stable,
+      ...(options.end ? [origins.length - 1] : []),
+    ]),
+  ];
+}
+
+/** What a reply records about how often it was asked for: one generation id per request. */
+export interface ReplyAttempts {
+  is_user: boolean;
+  swipe_info?: readonly { extra?: { generation_id?: string } }[];
+}
+
+/** How many of a chat's latest replies its swipe habit is read from. */
+export const REROLL_WINDOW = 10;
+
+/**
+ * The share of replies that must have been asked for again before a new turn marks its end.
+ *
+ * Marking the end writes the tail after the history mark at 1.25× the input price instead
+ * of paying 1× for it. A resend marks its end whatever the history says, so the choice for a
+ * new turn is between paying that premium now, or leaving the write to the first resend,
+ * which then pays 1.25× where it would have read at 0.1×. Marking now wins when
+ * P(resent) × (1.25 − 0.1) > 0.25 — about one reply in five. The tail's size scales both
+ * sides alike, so it never moves the line. 0.1× is the dearest read any Claude charges;
+ * cheaper reads lower the line only a little (0.2 at 0.025×).
+ */
+export const PROMPT_END_BREAK_EVEN = (1.25 - 1) / (1.25 - 0.1);
+
+/**
+ * The share of a chat's latest replies that were asked for more than once, read off the
+ * generation ids their swipes record — a request's alternates carry none, so `n > 1` is not
+ * mistaken for swiping. Replies with no id (greetings, imports, older libraries) say nothing
+ * and are skipped; null when no reply says anything. A regenerate replaces its reply and
+ * leaves no trace, so this counts swipes; the regenerate itself still marks its end.
+ */
+export function rerollShare(messages: readonly ReplyAttempts[]): number | null {
+  let replies = 0;
+  let rerolled = 0;
+  for (let index = messages.length - 1; index >= 0 && replies < REROLL_WINDOW; index -= 1) {
+    const message = messages[index]!;
+    if (message.is_user) continue;
+    const requests = new Set(
+      (message.swipe_info ?? []).flatMap((info) => {
+        const id = info.extra?.generation_id;
+        return id ? [id] : [];
+      }),
+    );
+    if (!requests.size) continue;
+    replies += 1;
+    if (requests.size > 1) rerolled += 1;
+  }
+  return replies ? rerolled / replies : null;
+}
+
+/**
+ * What a chat request is to the end mark: a new `turn`, whose reply may be asked for again;
+ * a `resend` of a prompt already sent (a swipe, regenerate or Rerun); or a request `once`,
+ * whose prompt nothing sends again (continue, impersonate).
+ */
+export type PromptEndKind = 'turn' | 'resend' | 'once';
+
+/**
+ * Whether a chat request marks the end of its prompt. A resend always does: another may
+ * follow, and when the first request marked its end this mark is a read, not a write. A new
+ * turn does only when the chat's own history says its reply is likely to be asked for again,
+ * so a chat with no history to go by starts unmarked.
+ */
+export function marksPromptEnd(kind: PromptEndKind, messages: readonly ReplyAttempts[]): boolean {
+  if (kind !== 'turn') return kind === 'resend';
+  return (rerollShare(messages) ?? 0) > PROMPT_END_BREAK_EVEN;
 }

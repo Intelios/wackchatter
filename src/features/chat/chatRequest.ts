@@ -21,6 +21,8 @@ import { DEFAULT_IMPERSONATION_PROMPT } from '@shared/prompt/defaults.ts';
 import type { TokenCounter } from '@shared/prompt/token-cache.ts';
 import {
   chatCachePoints,
+  marksPromptEnd,
+  type PromptEndKind,
   usesExplicitCaching,
   withCachePoints,
 } from '@shared/providers/promptCache.ts';
@@ -47,6 +49,20 @@ export const MODE_TO_GENERATION_TYPE: Record<GenMode, GenerationType> = {
   swipe: 'swipe',
   continue: 'continue',
   impersonate: 'impersonate',
+};
+
+/**
+ * Which requests resend a prompt already sent. A swipe and a regenerate repeat the request
+ * that made the reply. A continue's prompt ends in the reply it grows, so nothing sends it
+ * again; an impersonation goes to the composer and leaves no record of being asked for
+ * twice, so there is nothing to judge a repeat by.
+ */
+const PROMPT_END_KIND: Record<GenMode, PromptEndKind> = {
+  send: 'turn',
+  regenerate: 'resend',
+  swipe: 'resend',
+  continue: 'once',
+  impersonate: 'once',
 };
 
 /**
@@ -199,9 +215,15 @@ export function prepareChatRequest(input: ChatRequestInput): ChatRequest {
     completions,
   });
   // Claude caches only what is marked, and only where the next turn's prompt is unchanged.
-  // Five minutes: chat turns come close together, and every read restarts the clock.
+  // Five minutes: chat turns come close together, and every read restarts the clock. The end
+  // is marked only where a swipe or regenerate is likely to read it back.
   if (usesExplicitCaching(input.model)) {
-    body.messages = withCachePoints(assembled.messages, chatCachePoints(assembled.origins), '5m');
+    const end = marksPromptEnd(PROMPT_END_KIND[mode], started.messages);
+    body.messages = withCachePoints(
+      assembled.messages,
+      chatCachePoints(assembled.origins, { end }),
+      '5m',
+    );
   }
 
   return {

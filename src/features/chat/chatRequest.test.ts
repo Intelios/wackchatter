@@ -228,6 +228,89 @@ describe('Claude prompt caching', () => {
     expect(found).not.toContain(note);
   });
 
+  /** A started generation whose Author's Note leaves a changing tail after the history. */
+  function withTail(state: ChatState): ChatState {
+    return {
+      ...state,
+      metadata: {
+        ...state.metadata,
+        authorNote: { text: 'Keep it slow.', position: 'atDepth', depth: 1, interval: 1 },
+      },
+    };
+  }
+
+  /** Whether the request marked its last message, and the mark before the Author's Note. */
+  function tail(mode: GenMode, state: ChatState) {
+    const prepared = prepareChatRequest(input({ mode, model: claude, started: state, preset }));
+    if (!prepared.ok) throw new Error(prepared.message);
+    const sent = prepared.body.messages as Array<{ content: unknown }>;
+    const note = unmarked(sent).findIndex((m) => m.content.includes('Keep it slow.'));
+    const found = marks(sent).map(([index]) => index);
+    expect(note).toBeLessThan(sent.length - 1);
+    expect(found).toContain(note - 1);
+    return found.includes(sent.length - 1);
+  }
+
+  test('a new turn leaves the changing tail unmarked, since only a resend would read it', () => {
+    expect(tail('send', withTail(started('send')))).toBe(false);
+  });
+
+  test('a swipe or regenerate marks the end, so the next one reads all of it', () => {
+    expect(tail('swipe', withTail(started('swipe')))).toBe(true);
+    expect(tail('regenerate', withTail(started('regenerate')))).toBe(true);
+  });
+
+  test('continue and impersonate never mark the end: nothing sends their prompt again', () => {
+    expect(tail('continue', withTail(started('continue')))).toBe(false);
+    expect(tail('impersonate', withTail(started('impersonate')))).toBe(false);
+  });
+
+  test('a chat whose replies are often swiped marks a new turn’s end', () => {
+    const swiped = (id: string, ...generations: string[]) => ({
+      id,
+      name: 'Seraphina',
+      is_user: false,
+      is_system: false,
+      mes: generations[0]!,
+      send_date: '',
+      swipes: generations,
+      swipe_id: 0,
+      swipe_info: generations.map((generation) => ({
+        send_date: '',
+        extra: { generation_id: generation },
+      })),
+    });
+    const said = (id: string) => ({
+      id,
+      name: 'User',
+      is_user: true,
+      is_system: false,
+      mes: 'Go on.',
+      send_date: '',
+    });
+    const chat = (replies: ReturnType<typeof swiped>[]) =>
+      chatReducer(
+        chatReducer(initialChatState, {
+          type: 'chat/loaded',
+          chat: {
+            id: 'c1',
+            characterId: 'Seraphina.png',
+            title: 'T',
+            created: 0,
+            modified: 0,
+            revision: 0,
+            metadata: { persona: null },
+            messages: replies
+              .flatMap((reply, index) => [said(`u${index}`), reply])
+              .concat(said('u')),
+          },
+        }),
+        { type: 'gen/started', mode: 'send', newId: 'p', name: 'Seraphina' },
+      );
+    expect(tail('send', withTail(chat([swiped('a', 'g1'), swiped('b', 'g2')])))).toBe(false);
+    expect(tail('send', withTail(chat([swiped('a', 'g1', 'g2'), swiped('b', 'g3')])))).toBe(true);
+  });
+
   test('every other model sends plain string content and no marks', () => {
     for (const target of [
       model,

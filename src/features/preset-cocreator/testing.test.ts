@@ -4,7 +4,7 @@ import { createDefaultPreset } from '@shared/prompt/defaults.ts';
 import type { TokenCounter } from '@shared/prompt/token-cache.ts';
 import type { ResolvedModel } from '@shared/providers/types.ts';
 import type { CardDataV2 } from '@shared/types/card.ts';
-import type { Persona } from '@shared/types/chat.ts';
+import type { ChatMessage, Persona } from '@shared/types/chat.ts';
 import type { Preset } from '@shared/types/preset.ts';
 import type { PresetTestEvidence } from '@shared/types/preset-cocreator.ts';
 import type { RegexScript } from '@shared/types/regex.ts';
@@ -883,6 +883,77 @@ describe('a test with no character card', () => {
       preset,
     )!;
     expect(withCard.assembled.messages.length).toBeGreaterThan(contents.length);
+  });
+});
+
+describe('bench prompt caching', () => {
+  const claude: ResolvedModel = {
+    ...connection,
+    provider: 'openrouter',
+    model: 'anthropic/claude-haiku-5.5',
+  };
+  const preset = createDefaultPreset();
+  // The card's post-history instructions leave a tail after the transcript.
+  const bench = appendPresetTestUserMessage(
+    createPresetTest(
+      scenario({ character: makeCharacter({ post_history_instructions: 'Stay in the glade.' }) }),
+    ),
+    'hello',
+    preset,
+  )!;
+
+  /** Whether the request marked its last message. */
+  function endMarked(prepared: PreparedPresetTestRequest | null) {
+    const sent = prepared?.body?.messages as Array<{ content: unknown }>;
+    expect(JSON.stringify(sent.at(-1))).toContain('Stay in the glade.');
+    expect(JSON.stringify(sent)).toContain('cache_control');
+    return Array.isArray(sent.at(-1)!.content);
+  }
+
+  test('a send leaves the tail unmarked; a Rerun or regenerate marks it for the next one', () => {
+    const sent = prepareSend(bench, preset, { connection: claude });
+    expect(endMarked(sent)).toBe(false);
+    const settled = settlePresetTestGeneration({
+      test: bench,
+      prepared: sent!,
+      evidence: [],
+      text: 'first reply',
+      reasoning: '',
+    });
+    for (const kind of ['swipe', 'regenerate'] as const) {
+      expect(
+        endMarked(
+          preparePresetTestRequest({
+            test: settled,
+            kind,
+            preset,
+            connection: claude,
+            countTokens,
+          }),
+        ),
+      ).toBe(true);
+    }
+  });
+
+  test('a send marks its end once this test’s replies are usually rerun', () => {
+    const [greeting, hello] = bench.messages;
+    const rerun: ChatMessage = {
+      id: 'r1',
+      name: 'Seraphina',
+      is_user: false,
+      is_system: false,
+      mes: 'one',
+      send_date: '',
+      swipes: ['one', 'two'],
+      swipe_id: 0,
+      swipe_info: [
+        { send_date: '', extra: { generation_id: 'g1' } },
+        { send_date: '', extra: { generation_id: 'g2' } },
+      ],
+    };
+    const earlier: ChatMessage = { ...hello!, id: 'u0', mes: 'earlier' };
+    const history = { ...bench, messages: [greeting!, earlier, rerun, hello!] };
+    expect(endMarked(prepareSend(history, preset, { connection: claude }))).toBe(true);
   });
 });
 

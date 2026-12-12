@@ -102,9 +102,13 @@ every other provider caches a byte-identical prefix by itself. So the rules are 
 keep what changes last, and mark (Claude on OpenRouter only — `usesExplicitCaching`) only where
 the next request's prompt is unchanged. **Never use OpenRouter's automatic "mark the end" mode
 for a chat:** the Author's Note and post-history prompt move every turn, so it writes every turn
-and reads nothing — measured dearer than no caching. The chat (and the bench) mark three points,
-five minutes (`chatCachePoints`): the end of the fixed prompt, the last transcript message before
-the first injection, and the end (a swipe reads it all). Both Co-Creators mark for one hour,
+and reads nothing — measured dearer than no caching. The chat (and the bench) mark for five
+minutes (`chatCachePoints`): the end of the fixed prompt, the last transcript message before the
+first injection, and — only where a resend is likely — the end. Only a swipe or regenerate ever
+reads the end, so marking it on every turn charges a non-swiper 1.25× for the changing tail:
+`marksPromptEnd` marks it on swipes, regenerates and Reruns, and on a new turn only when more than
+about one recent reply in five was asked for twice (`rerollShare`, read off the swipes'
+generation ids). Both Co-Creators mark for one hour,
 because their users pause to read. At most four marks per request, all one lifetime. Measured:
 OpenRouter keeps system messages inside the chat in place on Haiku 5.5, but lifts them to the top
 on Haiku 4.5, a model that takes none there — so on such older models an injection that changes
