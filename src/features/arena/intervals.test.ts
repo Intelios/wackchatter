@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { ArenaRound, Verdict } from '@shared/types/arena.ts';
 import { replayRatings, START_RATING } from './elo.ts';
-import { ratingIntervals } from './intervals.ts';
+import { intervalSample, ratingIntervals } from './intervals.ts';
 
 let clock = 0;
 
@@ -141,5 +141,84 @@ describe('ratingIntervals', () => {
     // Integer rounding of a half-integer pair can miss the exact mirror by one.
     expect(Math.abs(a.low + b.high - START_RATING * 2)).toBeLessThanOrEqual(1);
     expect(Math.abs(a.high + b.low - START_RATING * 2)).toBeLessThanOrEqual(1);
+  });
+});
+
+describe('intervalSample', () => {
+  test('gives the bootstrap exactly what the whole rounds give it', () => {
+    // The worker is sent the sample, never the rounds: if stripping lost anything the
+    // bootstrap reads, the board's bands would quietly differ from this function's.
+    const history = [...dominantHistory(6), round('a', 'b', 'bad'), round('b', 'c', 'tie')];
+
+    expect(ratingIntervals(intervalSample(history).rounds)).toEqual(ratingIntervals(history));
+  });
+
+  test('carries no reply text and no rejected rounds', () => {
+    // Copying both replies of every round into the worker would cost the main thread more
+    // than the bootstrap it moves off.
+    const history = [round('a', 'b', 'left'), round('a', 'b', 'bad')];
+    history[0]!.left.text = 'a long reply';
+
+    const sample = intervalSample(history);
+
+    expect(sample.rounds).toEqual([
+      {
+        created: history[0]!.created,
+        verdict: 'left',
+        left: { contenderId: 'a' },
+        right: { contenderId: 'b' },
+      },
+    ]);
+  });
+
+  test('keys on content, so a rebuilt array of the same rounds finds the same answer', () => {
+    const history = dominantHistory(2);
+    const copy = history.map((entry) => ({
+      ...entry,
+      left: { ...entry.left },
+      right: { ...entry.right },
+    }));
+
+    expect(intervalSample(copy).key).toBe(intervalSample(history).key);
+    // Rejected rounds change nothing the bootstrap reads, so they leave the key alone.
+    expect(intervalSample([...history, round('a', 'b', 'bad')]).key).toBe(
+      intervalSample(history).key,
+    );
+  });
+
+  test('any change the bootstrap reads changes the key', () => {
+    const history = [round('a', 'b', 'left'), round('b', 'c', 'right')];
+    const key = intervalSample(history).key;
+    const edited = (change: (rounds: ArenaRound[]) => void) => {
+      const copy = history.map((entry) => ({
+        ...entry,
+        left: { ...entry.left },
+        right: { ...entry.right },
+      }));
+      change(copy);
+      return intervalSample(copy).key;
+    };
+
+    expect(
+      edited((rounds) => {
+        rounds[0]!.verdict = 'tie';
+      }),
+    ).not.toBe(key);
+    expect(
+      edited((rounds) => {
+        rounds[1]!.left.contenderId = 'd';
+      }),
+    ).not.toBe(key);
+    expect(
+      edited((rounds) => {
+        rounds[0]!.created = 99;
+      }),
+    ).not.toBe(key);
+    // Equal times keep their given order through the sort, so order is part of the key.
+    expect(edited((rounds) => rounds.reverse())).not.toBe(key);
+    // A separator inside an id cannot pass for a boundary between two fields.
+    expect(intervalSample([round('a","b', 'c', 'left')]).key).not.toBe(
+      intervalSample([round('a', 'b","c', 'left')]).key,
+    );
   });
 });

@@ -403,6 +403,9 @@ the island). Each blind round records its sides' tokens, time and connection in
 `arena_round_usage` (schema 15, from 3.0 on; older rounds have none, nothing estimates them),
 priced at the catalogue when shown. The leaderboard's stats (`src/shell/arenaStats.ts`) and
 "this sitting" (rounds with no pause over 45 minutes) are read off the rounds, never stored.
+The rating bands' bootstrap (`intervals.ts`, 300 full replays) never runs on the main thread:
+`useRatingIntervals` sends `intervals.worker.ts` only the fields it reads (`intervalSample`,
+never the reply text) and remembers answers by content key.
 Removing a model from the pool never touches its rounds. Cards and cues have their own Setup
 page; a cue with `enabled: false` sits out of new rounds without being deleted (`activeProbes`).
 

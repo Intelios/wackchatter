@@ -12,9 +12,9 @@ import type { ArenaRound, ArenaSettings } from '@shared/types/arena.ts';
 import type { CharacterSummary } from '@shared/types/card.ts';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { type RatingSeries, replay } from '../features/arena/elo.ts';
-import { ratingIntervals } from '../features/arena/intervals.ts';
 import { headToHead, matchupOf, winRate } from '../features/arena/matchups.ts';
 import type { ArenaController } from '../features/arena/useArena.ts';
+import { useRatingIntervals } from '../features/arena/useRatingIntervals.ts';
 import { Markdown } from '../features/chat/Markdown.tsx';
 import { characterApi } from '../lib/api.ts';
 import {
@@ -88,7 +88,8 @@ export function ArenaBoard({
     [merged.rounds, face],
   );
   const view = useMemo(() => replay(rounds, merged.contenders), [rounds, merged.contenders]);
-  const intervals = useMemo(() => ratingIntervals(rounds), [rounds]);
+  // Computed in a worker; `null` until the first answer, when the plot waits for it.
+  const intervals = useRatingIntervals(rounds);
 
   const pool = new Set(arena.resolved.map((r) => r.contender.id));
   // Played first, in the replay's order; pool models with no rounds yet wait at the bottom.
@@ -124,7 +125,7 @@ export function ArenaBoard({
     let lo = 1500;
     let hi = 1500;
     for (const row of rows) {
-      const band = intervals.get(row.contenderId);
+      const band = intervals?.get(row.contenderId);
       lo = Math.min(lo, band?.low ?? row.rating);
       hi = Math.max(hi, band?.high ?? row.rating);
     }
@@ -245,7 +246,7 @@ export function ArenaBoard({
               <span className="w3-ar-num">Sitting</span>
             </div>
             {rows.map((row, index) => {
-              const band = intervals.get(row.contenderId);
+              const band = intervals?.get(row.contenderId);
               const gone = !pool.has(row.contenderId);
               const move = sitting?.moves.get(row.contenderId);
               const tone = row.provisional ? 'prov' : row.rating < 1500 ? 'lo' : 'hi';
@@ -276,20 +277,27 @@ export function ArenaBoard({
                     tone={tone}
                   />
                   <span className="w3-ar-band" aria-hidden="true">
-                    <span className="w3-ar-band__mid" style={{ left: `${x(1500)}%` }} />
-                    {band && row.rounds > 0 ? (
-                      <span
-                        className="w3-ar-band__ci"
-                        data-tone={tone}
-                        style={{ left: `${x(band.low)}%`, width: `${x(band.high) - x(band.low)}%` }}
-                      />
-                    ) : null}
-                    {row.rounds > 0 ? (
-                      <span
-                        className="w3-ar-band__dot"
-                        data-tone={tone}
-                        style={{ left: `${x(row.rating)}%` }}
-                      />
+                    {intervals ? (
+                      <>
+                        <span className="w3-ar-band__mid" style={{ left: `${x(1500)}%` }} />
+                        {band && row.rounds > 0 ? (
+                          <span
+                            className="w3-ar-band__ci"
+                            data-tone={tone}
+                            style={{
+                              left: `${x(band.low)}%`,
+                              width: `${x(band.high) - x(band.low)}%`,
+                            }}
+                          />
+                        ) : null}
+                        {row.rounds > 0 ? (
+                          <span
+                            className="w3-ar-band__dot"
+                            data-tone={tone}
+                            style={{ left: `${x(row.rating)}%` }}
+                          />
+                        ) : null}
+                      </>
                     ) : null}
                   </span>
                   <span
