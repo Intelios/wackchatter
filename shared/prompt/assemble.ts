@@ -12,6 +12,7 @@
  *    newest-first and stops hard at the first message that doesn't fit. Once anything is
  *    dropped, the start snaps forward to a stable boundary (`HISTORY_TRIM_SHARE`) so a full
  *    chat keeps its prompt cache — a divergence from SillyTavern, which drops one at a time.
+ *    It never snaps past the latest user message that fit: that is the turn being answered.
  *  - `injection_position: ABSOLUTE` prompts leave the ordered walk and splice into the
  *    history at `injection_depth`. Ties at one depth read low→high `injection_order` and,
  *    within an order, assistant→user→system toward the model's last word — SillyTavern's
@@ -453,18 +454,25 @@ function stableSize(text: string): number {
  * (the oldest message the budget can hold), boundaries falling wherever the running size of
  * the transcript from its first message crosses a multiple of the step. Anchored at the
  * transcript's start, so a new turn never moves a boundary. Falls back to `minStart` when no
- * boundary is left, or when the next one would give up more than two steps of context.
+ * boundary is left by `maxStart`, or when the next one would give up more than two steps of
+ * context.
+ *
+ * `maxStart` is the turn being answered, which holding the start still must never give up:
+ * a boundary can fall on the reply's own empty placeholder, or on the partial reply a
+ * continue extends, and starting there would send the request without the message it
+ * answers — or with no history at all.
  */
 function stableHistoryStart(
   visible: readonly ChatMessage[],
   minStart: number,
+  maxStart: number,
   maxPromptTokens: number,
 ): number {
   const step = Math.max(1, Math.floor(maxPromptTokens * HISTORY_TRIM_SHARE));
   let running = 0;
   let previousBand = -1;
   let unused = 0;
-  for (let index = 0; index < visible.length; index += 1) {
+  for (let index = 0; index <= maxStart; index += 1) {
     const band = Math.floor(running / step);
     if (band > previousBand && index >= minStart) return unused > 2 * step ? minStart : index;
     previousBand = band;
@@ -1244,8 +1252,11 @@ export function assemblePrompt(options: AssembleOptions): AssembleResult {
 
     // A history that did not fit starts at a stable boundary rather than one message past
     // the last turn's start, so the provider's prompt cache survives the turns in between.
-    if (droppedMessages > 0) {
-      const start = stableHistoryStart(visible, droppedMessages, maxPromptTokens);
+    // It never starts past the latest user message that fit (or, with none, the newest
+    // message that did): that is the turn the reply answers.
+    const maxStart = packedFrom.findLast((index) => visible[index]!.is_user) ?? packedFrom.at(-1);
+    if (droppedMessages > 0 && maxStart !== undefined) {
+      const start = stableHistoryStart(visible, droppedMessages, maxStart, maxPromptTokens);
       let released = 0;
       while (packedFrom.length && packedFrom[0]! < start) {
         packedFrom.shift();

@@ -200,7 +200,8 @@ committed runtime per request**, `greeting.ts` uses a **fresh runtime per call, 
   history packs **newest-first** and stops at the first message that doesn't fit. Once anything
   is dropped, the start snaps forward to the next stable boundary (`HISTORY_TRIM_SHARE`, a tenth
   of the budget, anchored at the transcript's first message), so a full chat's start holds for
-  many turns and its prompt cache survives. A chat that fits is untouched.
+  many turns and its prompt cache survives. The snap never passes the latest user message that
+  fit — a boundary can fall on the reply's own empty placeholder. A chat that fits is untouched.
 - **The app never caps a reply on its own** (`shared/providers/responseLength.ts`). Only a
   preset with a cap sends `max_tokens`; new presets start with `openai_max_tokens_unlimited`
   (not in `PRESET_DEFAULTS`, so imports keep their number). Summary, recap, Nexus, the

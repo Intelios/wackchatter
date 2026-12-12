@@ -798,6 +798,61 @@ describe('token budget', () => {
     });
   });
 
+  describe('holding the start still never gives up the turn being answered', () => {
+    // A 1000-token budget puts a boundary every 100 "stable size" units (about four
+    // characters each). A 930-word description leaves room for the user's 40 words but not
+    // the greeting's 60, and the greeting plus the user's message cross the first boundary,
+    // so it falls on the message after the user's: the reply being generated.
+    const preset = {
+      ...setPromptOrder(createDefaultPreset(), [
+        { identifier: 'charDescription', enabled: true },
+        { identifier: 'chatHistory', enabled: true },
+      ]),
+      openai_max_context: 1000,
+      openai_max_tokens: 0,
+      openai_max_tokens_unlimited: false,
+      new_chat_prompt: '',
+    };
+    const character = makeCharacter({ description: 'leaf '.repeat(930).trim() });
+    const say = (id: string, is_user: boolean, mes: string): ChatMessage => ({
+      id,
+      name: is_user ? 'User' : 'Seraphina',
+      is_user,
+      is_system: false,
+      mes,
+      send_date: new Date().toISOString(),
+    });
+    const greeting = say('greeting', false, 'bark '.repeat(60).trim());
+    const question = say('question', true, 'please answer me now '.repeat(10).trim());
+
+    test("a boundary on the reply's empty placeholder keeps the user's message", () => {
+      const result = assemble({
+        preset,
+        character,
+        messages: [greeting, question, say('reply', false, '')],
+      });
+
+      expect(result.messages.at(-1)).toEqual({ role: 'user', content: question.mes });
+      expect(result.droppedMessages).toBe(1);
+      expect(result.tokenCounts.chatHistory).toBe(40);
+    });
+
+    test('continuing a reply keeps the message it answers', () => {
+      const result = assemble({
+        preset,
+        character,
+        messages: [greeting, question, say('reply', false, 'the answer is')],
+        generationType: 'continue',
+      });
+
+      expect(result.messages.filter((m) => m.role !== 'system')).toEqual([
+        { role: 'user', content: question.mes },
+        { role: 'assistant', content: 'the answer is' },
+      ]);
+      expect(result.droppedMessages).toBe(1);
+    });
+  });
+
   test('budget is max_context minus max_tokens', () => {
     const base = {
       ...createDefaultPreset(),
