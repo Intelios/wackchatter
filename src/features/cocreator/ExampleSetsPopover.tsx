@@ -1,3 +1,4 @@
+import { portraitAt } from '@shared/images/portraits.ts';
 import type { CharacterSummary } from '@shared/types/card.ts';
 import type { ExampleFields, ExampleSet } from '@shared/types/cocreator.ts';
 import { useMemo, useState } from 'react';
@@ -209,7 +210,10 @@ export function ExampleSetsPopover({
                             <img
                               key={avatar}
                               className="example-set-item__thumb"
-                              src={characterApi.imageUrl(avatar, summary?.modified)}
+                              src={portraitAt(
+                                characterApi.imageUrl(avatar, summary?.modified),
+                                'face',
+                              )}
                               alt={summary?.name ?? avatar}
                               title={summary?.name ?? avatar}
                             />

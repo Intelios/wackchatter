@@ -8,6 +8,7 @@
  * and the keys never leave the screen.
  */
 
+import { portraitAt } from '@shared/images/portraits.ts';
 import type { Verdict } from '@shared/types/arena.ts';
 import type { CharacterSummary } from '@shared/types/card.ts';
 import { type ReactNode, useState, useSyncExternalStore } from 'react';
@@ -204,7 +205,7 @@ function BlindRoom({
           <>
             <img
               className="w3-ar-scene__face"
-              src={characterApi.imageUrl(current.characterId)}
+              src={portraitAt(characterApi.imageUrl(current.characterId), 'face')}
               alt=""
             />
             <div className="w3-ar-scene__cue">
@@ -628,7 +629,11 @@ export function CardPicker({
       renderTrigger={(trigger) => (
         <button {...trigger} type="button" className="w3-ar-cardbtn" onClick={() => setOpen(!open)}>
           {value ? (
-            <img className="w3-ar-scene__face" src={characterApi.imageUrl(value)} alt="" />
+            <img
+              className="w3-ar-scene__face"
+              src={portraitAt(characterApi.imageUrl(value), 'face')}
+              alt=""
+            />
           ) : (
             <span className="w3-ar-scene__face w3-ar-scene__face--empty">
               <Icon name="users" size="sm" />
@@ -659,7 +664,7 @@ export function CardPicker({
                 setOpen(false);
               }}
             >
-              <img src={characterApi.imageUrl(c.avatar)} alt="" />
+              <img src={portraitAt(characterApi.imageUrl(c.avatar), 'face')} alt="" />
               {c.name}
             </button>
           ))}

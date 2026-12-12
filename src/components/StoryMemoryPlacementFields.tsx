@@ -7,6 +7,19 @@ const MACRO_NOUN: Record<Macro, string> = {
   memories: 'the recalled story knowledge',
 };
 
+/**
+ * Nexus recall changes nearly every turn. Placed before or after the main prompt it sits
+ * ahead of the card and the whole history, so every turn re-sends all of it uncached on
+ * every provider that caches prompts. The default is in chat; a saved placement is the
+ * user's and is never rewritten, so the cost is said where they chose it. The summary
+ * changes rarely and gets no note.
+ */
+export function placementCacheNote(macro: Macro, position: SummaryPosition): string | undefined {
+  return macro === 'memories' && (position === 'beforeMain' || position === 'afterMain')
+    ? 'Re-sends the whole chat uncached each turn'
+    : undefined;
+}
+
 interface StoryMemoryPlacementFieldsProps {
   settings: StoryMemoryPlacement;
   onSettingsChange: (patch: Partial<StoryMemoryPlacement>) => void;
@@ -56,6 +69,7 @@ export function StoryMemoryPlacementFields({
           { label: 'In chat at depth', value: 'atDepth' },
         ]}
         onChange={(position) => onSettingsChange({ position })}
+        hint={placementCacheNote(macro, settings.position)}
         disabled={disabled}
       />
       {settings.position === 'atDepth' ? (

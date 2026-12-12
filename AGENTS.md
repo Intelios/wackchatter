@@ -70,7 +70,10 @@ including side-chat provenance.
 **The Character Co-Creator** sizes every request, main and side, from its model's catalogue
 context (`models/modelContext.ts`), never a setting. Filing never overwrites blind: a block into
 a field that already holds something goes through the compare first. **Existing-card sessions have a durable full-card baseline and their own inherited portrait.**
-The accepted working card is pinned in every main request (also for new cards); side chat
+The accepted working card is pinned in every main request (also for new cards), last, as
+user-role application data closing the latest user turn (a turn of its own only when the
+conversation ends on a reply, so roles always alternate) — instructions and examples are the
+one system message, so filing never invalidates the cached conversation; side chat
 freezes it when opened/reset. Suggestions still require filing and replacements require
 compare. Alternate scenarios are Alternate Greetings. Finish primarily updates the current
 `targetAvatar`, with Create a new character available separately; a copy becomes the new
@@ -88,10 +91,32 @@ click, and makes a swipe beside the old reply so before and after read side by s
 counts (assistant `usage`, test evidence) at the catalogue's prices, never an estimate.
 Main assistant requests keep instructions and retained history in a stable prefix, with the full
 current preset pinned as synthetic trailing user data. Anthropic through OpenRouter uses
-explicit five-minute cache breakpoints on the stable system and latest retained content, never the
-changing preset, plus the session's `x-session-id` for sticky routing. `read_preset` and
+explicit one-hour cache breakpoints on the stable system and latest retained content, never the
+changing preset, plus the session's `x-session-id` for sticky routing. Those writes are recorded
+with `cacheWriteTtl: '1h'` and priced at twice the input price, apart from the bench's
+five-minute ones. `read_preset` and
 `patch_preset` return compact confirmations; full before/after diffs stay on draft revisions. Cache
 reads and writes are separate from ordinary input in both session pricing and the usage ledger.
+
+**Prompt caching** (`shared/providers/promptCache.ts`). Claude caches only what a request marks;
+every other provider caches a byte-identical prefix by itself. So the rules are the same for all:
+keep what changes last, and mark (Claude on OpenRouter only — `usesExplicitCaching`) only where
+the next request's prompt is unchanged. **Never use OpenRouter's automatic "mark the end" mode
+for a chat:** the Author's Note and post-history prompt move every turn, so it writes every turn
+and reads nothing — measured dearer than no caching. The chat (and the bench) mark for five
+minutes (`chatCachePoints`): the end of the fixed prompt, the last transcript message before the
+first injection, and — only where a resend is likely — the end. Only a swipe or regenerate ever
+reads the end, so marking it on every turn charges a non-swiper 1.25× for the changing tail:
+`marksPromptEnd` marks it on swipes, regenerates and Reruns, and on a new turn only when more than
+about one recent reply in five was asked for twice (`rerollShare`, read off the swipes'
+generation ids). Both Co-Creators mark for one hour,
+because their users pause to read. At most four marks per request, all one lifetime. Measured:
+OpenRouter keeps system messages inside the chat in place on Haiku 5.5, but lifts them to the top
+on Haiku 4.5, a model that takes none there — so on such older models an injection that changes
+voids the cached history. How it is going shows in the chat's model pane on the island (last
+reply, last ten) and in both Co-Creators' context rings (last reply, session), read from the
+provider's counts (`src/lib/cacheShare.ts`): a reply whose provider said nothing about caching
+is unknown, never a 0% miss, so `extra.cached_tokens` keeps a reported zero.
 
 ## The data directory moves
 
@@ -134,6 +159,7 @@ Verified against SillyTavern where it applies, and pinned by tests. Breaking one
 libraries or silently changes behaviour; the code next to each test holds the detail.
 
 **Character cards** (`server/lib/card.ts`)
+
 - A PNG carries `chara` (V2) and `ccv3` (V3) `tEXt` chunks, keyword-matched case-insensitively.
   **Read `ccv3` first; write both.**
 - Fields live at top level and under `data.*`, kept in step by `syncLegacyMirror`. **Unknown keys
@@ -147,6 +173,7 @@ libraries or silently changes behaviour; the code next to each test holds the de
   creator-facing metadata only: no macro, nothing in the prompt, no Co-Creator slot.
 
 **Presets** (`shared/prompt/preset-io.ts`)
+
 - `enabled` lives on the **prompt order entry**, never on the prompt. The live order is
   `character_id: 100001`; a `100000` entry is legacy — preserve it, never read it. Array order is
   UI order.
@@ -159,6 +186,7 @@ libraries or silently changes behaviour; the code next to each test holds the de
 **Macros** (`shared/prompt/`) — three entry points, three runtimes: `assemble.ts` runs **one
 committed runtime per request**, `greeting.ts` uses a **fresh runtime per call, thrown away**,
 `outgoing.ts` is **one pass committed by the caller**.
+
 - **User text resolves once, in `useChat.resolveDraft`** — never on edit, so `{{char}}` survives in
   edited text. Fold `{{setvar}}` writes into the state handed to `generate`.
 - `{{roll}}` is droll's `NdM±K` grammar (`dice.ts`); caps on dice count and sides are mandatory.
@@ -166,10 +194,18 @@ committed runtime per request**, `greeting.ts` uses a **fresh runtime per call, 
   `KNOWN_MACROS` name is documented.
 
 **Assembly** (`shared/prompt/assemble.ts`)
+
 - Macros substitute **per prompt and per message**, never over a joined string. `{{random}}`
   re-rolls per occurrence; `{{pick}}` is the seeded alternative.
 - Budget is `openai_max_context - responseReserve(preset)` (`openai_max_tokens` when capped);
-  history packs **newest-first** and stops at the first message that doesn't fit.
+  history packs **newest-first** and stops at the first message that doesn't fit. Once anything
+  is dropped, the start snaps forward to the next stable boundary, anchored at the transcript's
+  first message, so a full chat's start holds for many turns and its prompt cache survives.
+  Boundaries are about a tenth of the history's own room apart (`historyTrimStep`: the
+  budget's tenth, halved until within √2 of that), never of the whole budget, so a big card
+  cannot cost most of the history; halving keeps the step still as lore and recall change
+  size. The snap never passes the latest user message that fit — a boundary can fall on the
+  partial reply a continue extends. A chat that fits is untouched.
 - **The app never caps a reply on its own** (`shared/providers/responseLength.ts`). Only a
   preset with a cap sends `max_tokens`; new presets start with `openai_max_tokens_unlimited`
   (not in `PRESET_DEFAULTS`, so imports keep their number). Summary, recap, Nexus, the
@@ -183,6 +219,7 @@ committed runtime per request**, `greeting.ts` uses a **fresh runtime per call, 
   otherwise `continue_nudge_prompt` is appended; `continue_postfix` is the join.
 
 **Regex scripts** (`shared/regex/`) — ST's format, imported scripts round-trip byte-identically.
+
 - `markdownOnly` / `promptOnly` mean "runs during transcript / outgoing prompt"; both → both,
   neither → inert.
 - **A bare pattern gets no flags**: `foo` replaces the first match; write `/foo/g`. Invalid flags
@@ -203,6 +240,7 @@ composer, `n` forced to 1. Recap bypasses `assemblePrompt`: `createDefaultPreset
 transcript]`, no card, persona, lore, memory or macros, single chat only.
 
 **Story memory** (`shared/nexus/`, `src/features/{nexus,summary}/`)
+
 - **One slot per chat:** `ChatMetadata.memoryMode` is `classic`, `nexus` or `off`; app settings
   only set the default for new chats. Summary and Nexus never inject together.
 - **The classic summary is its own request** (`summary/request.ts`): its instructions, the card
@@ -220,14 +258,20 @@ transcript]`, no card, persona, lore, memory or macros, single chat only.
   abandoned swipes excluded, manual corrections never regenerated; branching clamps sources to
   the copied prefix and remaps ids. Reviewed findings are one-request context, consumed on
   dispatch, never transcript messages.
+- **Recall goes in the chat by default** (`DEFAULT_NEXUS`, depth 2). It is re-picked every turn,
+  so ahead of the card it would make every turn re-send the whole chat uncached. Saved
+  placements are the user's and are never rewritten.
 - **The memory model is independent:** its own `nexus` slot and samplers, fixed JSON contract.
   Like the summary, each run packs to its model's own context (`NexusRun.contextTokens`), never
   a setting.
   Missing configuration pauses paid work; errors stop, never retry automatically, and extraction
   never changes transcript visibility. Embeddings are a disposable local cache
   (`nexus_embeddings`) sharing the library lifecycle; the worker never fetches models remotely.
+- **A chat whose memory is not Nexus costs nothing for it** (`nexus/workload.ts`): no index
+  documents, no pending-count fingerprints (unless the explorer is open), no index load.
 
 **Messages and generation**
+
 - **Group chats were removed in 3.0.** Every chat-store read filters `kind = 'direct'`, so a
   2.x library's group rows (and their backups) stay on disk, never listed, opened or deleted.
 - **`mes` is derived, never stored** — text from `swipes[swipe_id]`, metadata from
@@ -240,6 +284,12 @@ transcript]`, no card, persona, lore, memory or macros, single chat only.
   what it covers (its rewrite still reads those; it never touches a message you hid), older
   stamps are the pre-Nexus system's, and a person hiding or revealing a message clears it.
 - A placeholder starts **empty**, excluding the generating message from its own prompt.
+- **A save replaces only the revision it was made from, and a tab builds only on its own
+  save.** Chat and Co-Creator saves carry `baseRevision` (compare-and-swap) and a `saveId`
+  the row keeps (`save_token`); a stale answer names the save that wrote the server's
+  revision (`currentSaveId`), and the queue retries on top of it only when that is one of
+  its own unacknowledged saves — a lost answer (`src/lib/unackedSaves.ts`). Revision numbers
+  prove nothing across tabs: each counts from what it loaded. Anything else is a conflict.
 - **Regenerate ≠ swipe:** regenerate replaces and drops alternates; overswipe appends and keeps
   them; in-array swiping is cached. A failed generation undoes exactly what starting it did.
   Selection can't move while generating; `dispatch` doesn't update refs synchronously.
@@ -247,6 +297,7 @@ transcript]`, no card, persona, lore, memory or macros, single chat only.
   `useSyncExternalStore`, and the accumulator returns the full text every frame.
 
 **Providers** (`shared/providers/`)
+
 - `stop` must be **absent**, not `undefined` or `[]`; `seed` only when `>= 0` — zero is a seed.
   A null key means **no `Authorization` header**.
 - `top_k`, `min_p`, `top_a` and `repetition_penalty` are **OpenRouter-only**.
@@ -255,8 +306,18 @@ transcript]`, no card, persona, lore, memory or macros, single chat only.
   OpenRouter needs explicit `reasoning.max_tokens` and rejects `temperature` / `top_p` / `top_k`
   while thinking.
 - The server pipes `upstream.body` through untouched and forwards the client's `AbortSignal`.
+  A model can think for minutes before its first byte, so `/api/generate` lifts Bun's 255 s
+  idle limit (`server.timeout(request, 0)`) and the upstream fetch idles up to
+  `UPSTREAM_IDLE_TIMEOUT_MS` (30 min), not Bun's 5. Stop still aborts at once.
+- `finish_reason: 'error'` is a failure, never a complete reply (OpenRouter sends it without
+  an error object). `refusal`, and a filter named only in OpenRouter's
+  `native_finish_reason`, are filtered stops (`isFilteredStop`).
+- `total_tokens` beyond prompt plus completion is output the completion count left out
+  (Google's compatibility layer reports Gemini's thinking only there). `readUsage` folds it
+  into `completion_tokens` and `reasoning_tokens`, since it is billed as output.
 
 **World Info** (`shared/worldinfo/`)
+
 - Embedded `character_book` (`entries` array) and standalone books (`entries` keyed by uid) differ:
   `key`↔`keys`, `keysecondary`↔`secondary_keys`, `order`↔`insertion_order`, `disable`↔`!enabled`.
   **Everything else lives in `entries[i].extensions`**, `useProbability` and `selectiveLogic`
@@ -271,8 +332,9 @@ transcript]`, no card, persona, lore, memory or macros, single chat only.
   `character_book` — `mergeCardData` spreads, so a stale tab would mass-delete.
 
 **Personas** (`server/lib/personas.ts`)
+
 - The filename is an **opaque id**; `ChatMetadata.persona` stores it, so renaming must not orphan
-  chats. (A lorebook's filename *is* its name.)
+  chats. (A lorebook's filename _is_ its name.)
 - **One current persona, and the chat wins:** a pick sets `AppSettings.personaId` and the chat's
   `ChatMetadata.persona`; opening a chat adopts its recorded persona.
 - Names may collide; the id is identity. `matchPersonaByName` is exact → prefix → substring,
@@ -287,10 +349,13 @@ message and its alternates. Unsupported World Info positions fold into before/af
 randomness is seeded on `chatId` + last user message id, so a swipe sees identical lore and a
 skipped draw isn't consumed. `use_regex` is written but ignored; a key is regex iff it parses as
 `/…/flags`. The activation engine substitutes no macros; assembly does, once. Only `{{...}}` is an
-unresolved macro. The usage ledger is on by default (explicit false preserved), keeps JSONL in
+unresolved macro. A history that no longer fits drops to a stable boundary, not one message at a
+time, so the prompt cache survives. The usage ledger is on by default (explicit false preserved), keeps JSONL in
 `~/.wackchatter/usage/v2/` (see `docs/tokentrail-integration.md`), and `extra.usage_reported`
-separates provider counts from estimates. Provider-reported usage is opt-in per connection
-(`reportUsage`), off by default for `custom`.
+separates provider counts from estimates; `cost_usd` is what the provider billed when it said
+(OpenRouter's `usage.cost`, plus the upstream cost with a user's own key). Provider-reported
+usage is per connection (`reportUsage`): unset means on for the first-party APIs in
+`reportsUsage` and off for any other endpoint, and an explicit false is kept.
 
 ### Replicated ST quirks — do not "fix"
 
@@ -312,8 +377,11 @@ popovers) stay in `src/features` with their base CSS beside them, and `.wc3` rul
 in `chatRequest.ts` and `summary/request.ts` / `summary/coverage.ts`. Every navigation that leaves the chat stops
 generation, flushes saves, and refuses to move if a flush fails.
 
-
 - Colour, spacing, sizing and motion come from `src/styles/tokens.css`; components hardcode none.
+- **Portraits are fetched at the size they are drawn** (`shared/images/portraits.ts`):
+  `portraitAt(url, 'face' | 'card')` asks the portrait routes for a WebP sized for small faces
+  or card tiles. Large displays (Home's cover, the Studio portrait, the character sheet, the
+  margin's strips), palette extraction and anything read as data keep the original URL.
 - **`Popover` is the only popup mechanism** (`Menu` is its data-driven variant). Focus calls
   inside popups pass `preventScroll: true`.
 - **No blocking modals.** Destructive actions confirm with two clicks in place. Disabled beats
@@ -350,6 +418,9 @@ the island). Each blind round records its sides' tokens, time and connection in
 `arena_round_usage` (schema 15, from 3.0 on; older rounds have none, nothing estimates them),
 priced at the catalogue when shown. The leaderboard's stats (`src/shell/arenaStats.ts`) and
 "this sitting" (rounds with no pause over 45 minutes) are read off the rounds, never stored.
+The rating bands' bootstrap (`intervals.ts`, 300 full replays) never runs on the main thread:
+`useRatingIntervals` sends `intervals.worker.ts` only the fields it reads (`intervalSample`,
+never the reply text) and remembers answers by content key.
 Removing a model from the pool never touches its rounds. Cards and cues have their own Setup
 page; a cue with `enabled: false` sits out of new rounds without being deleted (`activeProbes`).
 

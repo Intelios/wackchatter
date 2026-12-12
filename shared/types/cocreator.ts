@@ -291,6 +291,12 @@ export interface CocreatorSaveSnapshot {
   compaction?: CompactionState;
   sessionId: string;
   revision: number;
+  /**
+   * Idempotency token for this exact save, minted when the snapshot is captured so every
+   * redelivery (a retry, a pagehide keepalive racing a flush) carries the same one. The
+   * server records it with the revision it writes and names it in a stale answer.
+   */
+  saveId: string;
   title: string;
   stash: CardStash;
   examples: ExampleSelection;
@@ -305,4 +311,15 @@ export interface CocreatorSaveSnapshot {
   publication?: CocreatorPublication | null;
   messages: ChatMessage[];
   sideChat: CocreatorSideChat | null;
+}
+
+/**
+ * The PUT /api/cocreator/:id body: the snapshot plus the server revision it replaces.
+ *
+ * `baseRevision` is a compare-and-swap: the save lands only while the server still holds
+ * that revision, so a tab can never replace a session another tab saved since it loaded —
+ * however many edits it has made. The queue sets it at send time.
+ */
+export interface CocreatorSaveBody extends CocreatorSaveSnapshot {
+  baseRevision: number;
 }

@@ -67,9 +67,10 @@ export interface ConnectionSettings {
   /** Extra headers the user configured. Merged last, so they can override ours. */
   headers?: Record<string, string>;
   /**
-   * Ask the provider to report real token usage. Off by default for `custom`: some
-   * OpenAI-compatible proxies reject unknown top-level keys, the same way they reject
-   * an empty `stop` array.
+   * Ask the provider to report real token usage. An explicit value is the user's choice;
+   * unset means on for the first-party APIs known to accept it and off for every other
+   * endpoint (`reportsUsage`), because some OpenAI-compatible proxies reject unknown
+   * top-level keys, the same way they reject an empty `stop` array.
    */
   reportUsage?: boolean;
   /** Request reasoning/thinking text from models that produce it. */

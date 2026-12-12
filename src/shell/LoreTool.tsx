@@ -27,6 +27,7 @@ import {
   verticalListSortingStrategy,
 } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
+import { portraitAt } from '@shared/images/portraits.ts';
 import type { TokenCounter } from '@shared/prompt/token-cache.ts';
 import type { CharacterSummary } from '@shared/types/card.ts';
 import {
@@ -102,7 +103,13 @@ export function LoreTool(props: LoreToolProps) {
   });
 
   const faceUrl = (card: CharacterSummary) =>
-    characterApi.imageUrl(card.avatar, props.characterAvatarVersions[card.avatar] ?? card.modified);
+    portraitAt(
+      characterApi.imageUrl(
+        card.avatar,
+        props.characterAvatarVersions[card.avatar] ?? card.modified,
+      ),
+      'face',
+    );
 
   if (page) {
     const isCard = page.book === CARD_BOOK;

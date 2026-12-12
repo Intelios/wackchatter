@@ -5,7 +5,8 @@ import {
 } from '@shared/cocreator/compaction.ts';
 import { cocreatorBudget } from '@shared/cocreator/generation.ts';
 import { createDefaultPreset } from '@shared/prompt/defaults.ts';
-import { buildRequestBody, isAnthropicModel } from '@shared/providers/request.ts';
+import { usesExplicitCaching, withCachePoints } from '@shared/providers/promptCache.ts';
+import { buildRequestBody } from '@shared/providers/request.ts';
 import type { ChatCompletionBody, ResolvedModel } from '@shared/providers/types.ts';
 import type { ReasoningEffort } from '@shared/types/preset.ts';
 import type {
@@ -69,27 +70,22 @@ export function presetCompactionSources(
   });
 }
 
-function markCacheBreakpoint(message: AssistantWireMessage): CacheableAssistantWireMessage {
-  if (typeof message.content !== 'string' || !message.content) return message;
-  return {
-    ...message,
-    content: [{ type: 'text', text: message.content, cache_control: { type: 'ephemeral' } }],
-  } as CacheableAssistantWireMessage;
-}
-
+/**
+ * Marks on the instructions and on the latest retained message, never on the changing draft
+ * that follows them. An hour, not five minutes: between asks the user reads, tests and
+ * thinks, and a pause past five minutes would otherwise rewrite the whole conversation.
+ */
 function cacheablePrefix(
   messages: AssistantWireMessage[],
   model: ResolvedModel,
 ): CacheableAssistantWireMessage[] {
-  if (model.provider !== 'openrouter' || !isAnthropicModel(model.model)) return messages;
+  if (!usesExplicitCaching(model)) return messages;
   let latest = 0;
   for (let index = 1; index < messages.length; index += 1) {
     const content = messages[index]!.content;
     if (typeof content === 'string' && content) latest = index;
   }
-  return messages.map((message, index) =>
-    index === 0 || index === latest ? markCacheBreakpoint(message) : message,
-  );
+  return withCachePoints(messages, [0, latest], '1h') as CacheableAssistantWireMessage[];
 }
 
 export function buildAssistantRequest(options: {

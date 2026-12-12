@@ -419,6 +419,18 @@ const STEPS: ReadonlyArray<(database: Database) => boolean> = [
     })();
     return false;
   },
+  // Schema 18: Co-Creator saves record their token, as chat saves do. A nullable column
+  // and no content change, so no revision moves: every row reads as "no queued save wrote
+  // this revision", which a client may never build on unseen.
+  (database) => {
+    const columns = database
+      .query<{ name: string }, []>('PRAGMA table_info(cocreator_sessions)')
+      .all();
+    if (!columns.some((column) => column.name === 'save_token')) {
+      database.exec('ALTER TABLE cocreator_sessions ADD COLUMN save_token TEXT');
+    }
+    return false;
+  },
 ];
 
 /**

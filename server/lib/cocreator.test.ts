@@ -302,7 +302,102 @@ describe('the revision race', () => {
     const result = store.replaceSession(created.id, { revision: 2, messages: [] });
     expect(result).toEqual({
       kind: 'stale',
-      conflict: { code: 'stale_revision', currentRevision: 3 },
+      conflict: { code: 'stale_revision', currentRevision: 3, currentSaveId: null },
+    });
+  });
+
+  test('a save made from an older revision is stale however far ahead it counts', () => {
+    const created = store.createSession({});
+    // Another tab saved revision 1.
+    saved(
+      store.replaceSession(created.id, {
+        revision: 1,
+        baseRevision: 0,
+        saveId: 'tab-a-1',
+        messages: [message({ id: 'from-a', mes: 'A.' })],
+      }),
+    );
+
+    // This tab loaded revision 0 and made two edits.
+    const result = store.replaceSession(created.id, {
+      revision: 2,
+      baseRevision: 0,
+      saveId: 'tab-b-2',
+      messages: [message({ id: 'from-b', mes: 'B.' })],
+    });
+
+    // The answer names the save that wrote revision 1, and nothing is written.
+    expect(result).toEqual({
+      kind: 'stale',
+      conflict: { code: 'stale_revision', currentRevision: 1, currentSaveId: 'tab-a-1' },
+    });
+    const session = store.getSession(created.id)!;
+    expect(session.revision).toBe(1);
+    expect(session.messages.map((entry) => entry.id)).toEqual(['from-a']);
+  });
+
+  test('a redelivery of the save that wrote the revision acknowledges by its token', () => {
+    const created = store.createSession({});
+    // As the client sends it: the stored row keeps neither this name nor the persona, so
+    // the content comparison alone would call this resend a different save.
+    const input = {
+      revision: 1,
+      baseRevision: 0,
+      saveId: 's1',
+      messages: [message({ id: 'm1', name: 'User', is_user: true, persona_id: 'p1' })],
+    };
+    const first = saved(store.replaceSession(created.id, input));
+
+    const again = saved(store.replaceSession(created.id, input));
+    expect(again.revision).toBe(first.revision);
+    // The same content under another save's token is not this save.
+    expect(store.replaceSession(created.id, { ...input, saveId: 's2' }).kind).toBe('stale');
+  });
+
+  test('a save made from the stored revision lands and records its token', () => {
+    const created = store.createSession({});
+    saved(
+      store.replaceSession(created.id, {
+        revision: 1,
+        baseRevision: 0,
+        saveId: 's1',
+        messages: [],
+      }),
+    );
+    saved(
+      store.replaceSession(created.id, {
+        revision: 3,
+        baseRevision: 1,
+        saveId: 's3',
+        messages: [],
+      }),
+    );
+
+    expect(
+      store.replaceSession(created.id, { revision: 4, baseRevision: 1, messages: [] }),
+    ).toEqual({
+      kind: 'stale',
+      conflict: { code: 'stale_revision', currentRevision: 3, currentSaveId: 's3' },
+    });
+  });
+
+  test('a metadata patch clears the token: no queued save wrote its revision', () => {
+    const created = store.createSession({});
+    saved(
+      store.replaceSession(created.id, {
+        revision: 1,
+        baseRevision: 0,
+        saveId: 's1',
+        messages: [],
+      }),
+    );
+    saved(store.patchSession(created.id, { revision: 2, title: 'Renamed' }));
+
+    expect(
+      store.replaceSession(created.id, { revision: 3, baseRevision: 1, messages: [] }),
+    ).toEqual({
+      kind: 'stale',
+      conflict: { code: 'stale_revision', currentRevision: 2, currentSaveId: null },
     });
   });
 

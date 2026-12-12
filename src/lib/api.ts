@@ -34,7 +34,7 @@ import type {
 } from '@shared/types/chat.ts';
 import type {
   CardStash,
-  CocreatorSaveSnapshot,
+  CocreatorSaveBody,
   CocreatorSession,
   CocreatorSessionSummary,
   ExampleSelection,
@@ -86,9 +86,12 @@ export function staleRevisionFrom(error: unknown): StaleChatRevision | null {
     return null;
   }
   const body = error.body as Partial<StaleChatRevision>;
-  return body.code === 'stale_revision' && typeof body.currentRevision === 'number'
-    ? { code: 'stale_revision', currentRevision: body.currentRevision }
-    : null;
+  if (body.code !== 'stale_revision' || typeof body.currentRevision !== 'number') return null;
+  return {
+    code: 'stale_revision',
+    currentRevision: body.currentRevision,
+    currentSaveId: typeof body.currentSaveId === 'string' ? body.currentSaveId : null,
+  };
 }
 
 async function requestResult<T>(
@@ -521,12 +524,15 @@ export const cocreatorApi = {
       body: JSON.stringify({ title, seedAvatar: seedAvatar ?? null, ...initial }),
     }),
 
-  /** Whole-session write — the only path that changes messages. */
-  save: (snapshot: CocreatorSaveSnapshot, options?: Pick<RequestInit, 'keepalive'>) =>
-    request<CocreatorSession>(`/cocreator/${encodeURIComponent(snapshot.sessionId)}`, {
+  /**
+   * Whole-session write — the only path that changes messages. `CocreatorSaveQueue` builds
+   * the body; it lands only while the server holds `baseRevision`.
+   */
+  save: (body: CocreatorSaveBody, options?: Pick<RequestInit, 'keepalive'>) =>
+    request<CocreatorSession>(`/cocreator/${encodeURIComponent(body.sessionId)}`, {
       method: 'PUT',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(snapshot),
+      body: JSON.stringify(body),
       ...options,
     }),
 

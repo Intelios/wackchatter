@@ -8,6 +8,7 @@
  * leaves no persona behind, which is what makes it safe to hand a model the pen at all.
  */
 
+import { portraitAt } from '@shared/images/portraits.ts';
 import type { TokenCounter } from '@shared/prompt/token-cache.ts';
 import type { ResolvedModel } from '@shared/providers/types.ts';
 import type { CharacterSummary } from '@shared/types/card.ts';
@@ -182,7 +183,11 @@ export function PersonaConverter({
 
       <div className="persona-convert__source">
         <span className="persona-convert__face">
-          <img src={characterApi.imageUrl(card.avatar, card.modified)} alt="" loading="lazy" />
+          <img
+            src={portraitAt(characterApi.imageUrl(card.avatar, card.modified), 'face')}
+            alt=""
+            loading="lazy"
+          />
         </span>
         <span className="persona-convert__source-text">
           <span className="persona-convert__source-kicker">Made from</span>
@@ -373,7 +378,10 @@ function PickerStep({ characters, hiddenTags, query, onQuery, onPick, onClose }:
               >
                 <span className="persona-convert__face">
                   <img
-                    src={characterApi.imageUrl(character.avatar, character.modified)}
+                    src={portraitAt(
+                      characterApi.imageUrl(character.avatar, character.modified),
+                      'face',
+                    )}
                     alt=""
                     loading="lazy"
                   />

@@ -13,6 +13,7 @@ import { currentInfo, currentText, timestamp } from '@shared/chat/message.ts';
 import type { DraftChoices } from '@shared/cocreator/draft.ts';
 import { quoteForSideChat } from '@shared/cocreator/sideChat.ts';
 import { isSlotFilled } from '@shared/cocreator/stash.ts';
+import { portraitAt } from '@shared/images/portraits.ts';
 import type { CoCreatorReasoningEfforts } from '@shared/models/reasoning.ts';
 import type { ModelRef, ModelSlot, ModelSlots } from '@shared/models/slots.ts';
 import type { Connection } from '@shared/providers/types.ts';
@@ -304,7 +305,8 @@ function Examples({
       .filter((c) => !needle || c.name.toLowerCase().includes(needle))
       .slice(0, 40);
   }, [characters, selection.cards, query]);
-  const url = (avatar: string) => characterApi.imageUrl(avatar, byAvatar.get(avatar)?.modified);
+  const url = (avatar: string) =>
+    portraitAt(characterApi.imageUrl(avatar, byAvatar.get(avatar)?.modified), 'face');
   const names = selection.cards.map((a) => byAvatar.get(a)?.name ?? a);
   const fields = EXAMPLE_FIELD_ORDER.filter((f) => selection.fields[f]).map((f) =>
     EXAMPLE_FIELD_LABELS[f].toLowerCase(),
@@ -392,7 +394,7 @@ function Examples({
                   }}
                 >
                   <img
-                    src={characterApi.imageUrl(c.avatar, c.modified)}
+                    src={portraitAt(characterApi.imageUrl(c.avatar, c.modified), 'face')}
                     alt=""
                     loading="lazy"
                     draggable={false}

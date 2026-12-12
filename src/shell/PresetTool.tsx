@@ -42,6 +42,7 @@ import {
   claudeReplyTokens,
   claudeThinkingBudget,
   isAnthropicModel,
+  reportsUsage,
 } from '@shared/providers/request.ts';
 import { isResponseUnlimited, responseCap } from '@shared/providers/responseLength.ts';
 import type { Connection, ResolvedModel } from '@shared/providers/types.ts';
@@ -1174,8 +1175,8 @@ function HowItsSent({
                 type="button"
                 role="switch"
                 className="w3-switch"
-                aria-checked={Boolean(connection.reportUsage)}
-                onClick={() => onConnectionPatch({ reportUsage: !connection.reportUsage })}
+                aria-checked={reportsUsage(connection)}
+                onClick={() => onConnectionPatch({ reportUsage: !reportsUsage(connection) })}
               />
             </label>
           </div>

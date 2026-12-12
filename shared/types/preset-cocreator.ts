@@ -50,6 +50,12 @@ export interface PresetCocreatorMessage {
     outputTokens: number;
     cacheReadTokens?: number;
     cacheWriteTokens?: number;
+    /**
+     * Set when the writes went to the one-hour cache, which costs twice the input price
+     * rather than the catalogue's five-minute write price. Absent means five minutes —
+     * every reply recorded before the Co-Creator moved to an hour.
+     */
+    cacheWriteTtl?: '1h';
   };
 }
 

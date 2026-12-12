@@ -10,6 +10,7 @@ import {
   coCreatorReasoningEffort,
 } from '@shared/models/reasoning.ts';
 import type { ModelRef } from '@shared/models/slots.ts';
+import { isAnthropicModel } from '@shared/providers/request.ts';
 import type { Connection } from '@shared/providers/types.ts';
 import type { CharacterSummary } from '@shared/types/card.ts';
 import type { MacroVariableMap, Persona } from '@shared/types/chat.ts';
@@ -223,6 +224,8 @@ export function PresetSession(props: PresetSessionProps) {
                 ...(typeof found.cacheWritePrice === 'number'
                   ? { cacheWrite: found.cacheWritePrice }
                   : {}),
+                // Anthropic's one-hour write price is a fixed twice the input price.
+                ...(isAnthropicModel(entry.model) ? { cacheWriteLong: found.promptPrice * 2 } : {}),
               }
             : null;
         setPrices((current) => ({ ...current, [key]: price }));

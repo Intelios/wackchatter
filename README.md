@@ -10,10 +10,10 @@ Your existing character cards and presets from [SillyTavern](https://github.com/
 
 You'll need [Bun](https://bun.sh) installed — it takes a few seconds:
 
-| | |
-|---|---|
+|                   |                                                                               |
+| ----------------- | ----------------------------------------------------------------------------- |
 | **macOS / Linux** | `curl -fsSL https://bun.sh/install \| bash` or `brew install oven-sh/bun/bun` |
-| **Windows** | `winget install Oven-sh.Bun` |
+| **Windows**       | `winget install Oven-sh.Bun`                                                  |
 
 Then:
 
@@ -88,6 +88,7 @@ Documentation blocks are a WackChatter preset extension saved as `role: "documen
 Everything lives in the `data/` folder by default. You can move it from **User Settings → Data location** — the app follows it with no restart needed.
 
 If you put it in a cloud-synced folder (Dropbox, iCloud, OneDrive, etc.), just be aware:
+
 - Run the app on **one machine at a time** to avoid database conflicts
 - Your API keys travel with the library — they'll be in whatever service syncs the folder
 
@@ -95,15 +96,15 @@ If you put it in a cloud-synced folder (Dropbox, iCloud, OneDrive, etc.), just b
 
 **User Settings → Backup** zips your entire library — characters, folders, chats, presets, personas, lorebooks, backgrounds, and deleted chats. API keys are left out by default (the zip won't have the same file permissions as the original), but you can include them if you want.
 
-There's no restore button because there's nothing for it to do. The unzipped folder *is* a library — point the app at it and you're back.
+There's no restore button because there's nothing for it to do. The unzipped folder _is_ a library — point the app at it and you're back.
 
 ## Environment variables
 
-| Variable | What it does |
-|---|---|
-| `WC_PORT` | Override the port (default 8787) |
-| `WC_DATA_DIR` | Pin the data folder and lock the in-app setting; the published library pointer is left alone |
-| `WC_NO_OPEN=1` | Don't open the browser on launch |
+| Variable       | What it does                                                                                 |
+| -------------- | -------------------------------------------------------------------------------------------- |
+| `WC_PORT`      | Override the port (default 8787)                                                             |
+| `WC_DATA_DIR`  | Pin the data folder and lock the in-app setting; the published library pointer is left alone |
+| `WC_NO_OPEN=1` | Don't open the browser on launch                                                             |
 
 ---
 

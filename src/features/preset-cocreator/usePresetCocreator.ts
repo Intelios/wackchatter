@@ -9,8 +9,9 @@ import {
   coCreatorReasoningEffort,
 } from '@shared/models/reasoning.ts';
 import { resolveModelRef } from '@shared/models/slots.ts';
+import { usesExplicitCaching } from '@shared/providers/promptCache.ts';
 import type { StreamState } from '@shared/providers/sse.ts';
-import type { Connection } from '@shared/providers/types.ts';
+import type { Connection, ProviderId } from '@shared/providers/types.ts';
 import type { Preset, ReasoningEffort } from '@shared/types/preset.ts';
 import type {
   PresetCocreatorDocument,
@@ -24,6 +25,7 @@ import type {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, presetCocreatorApi, referencePresetApi } from '../../lib/api.ts';
 import { AutosaveQueue, type PersistenceControls } from '../../lib/autosave.ts';
+import { cacheShare, readingFromUsage } from '../../lib/cacheShare.ts';
 import { runGeneration } from '../../lib/generation.ts';
 import { useTokenizer } from '../../lib/useTokenizer.ts';
 import { createStreamStore } from '../chat/state/streamStore.ts';
@@ -52,7 +54,7 @@ import { executePresetToolBatch } from './toolExecution.ts';
 /** What a reply used, for the session's cost: the provider's count when it gave one. */
 function messageUsage(
   state: StreamState,
-  model: { id: string; model: string },
+  model: { id: string; model: string; provider: ProviderId },
 ): Pick<PresetCocreatorMessage, 'usage'> {
   const input = state.usage?.prompt_tokens;
   const output = state.usage?.completion_tokens;
@@ -67,6 +69,8 @@ function messageUsage(
       outputTokens: output ?? 0,
       ...(cacheRead !== undefined ? { cacheReadTokens: cacheRead } : {}),
       ...(cacheWrite !== undefined ? { cacheWriteTokens: cacheWrite } : {}),
+      // The assistant's marks are one-hour ones (assistantRequest.ts), priced differently.
+      ...(cacheWrite && usesExplicitCaching(model) ? { cacheWriteTtl: '1h' as const } : {}),
     },
   };
 }
@@ -335,6 +339,12 @@ export function usePresetCocreator({
       countText: countTokens.countText,
       kind: 'preset',
       blocked,
+      cache: cacheShare(
+        session.document.messages.flatMap((message) => {
+          const reading = readingFromUsage(message.usage);
+          return reading ? [reading] : [];
+        }),
+      ),
     });
   }, [
     session,

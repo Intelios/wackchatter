@@ -229,6 +229,7 @@ export function useChat(options: UseChatOptions): UseChat {
 
   const nexus = useNexus({
     state,
+    messages: session.messages,
     stateRef,
     dispatch,
     settings: nexusSettings,

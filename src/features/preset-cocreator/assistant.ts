@@ -1,5 +1,6 @@
 import type { JsonPatchOperation } from '@shared/preset-cocreator/patch.ts';
 import { getPromptOrder } from '@shared/prompt/preset-io.ts';
+import type { CachedTextPart } from '@shared/providers/promptCache.ts';
 import { normalizeBase } from '@shared/providers/request.ts';
 import { isFilteredStop, isLengthCutoff, type StreamState } from '@shared/providers/sse.ts';
 import type { ProviderToolCall, ResolvedModel } from '@shared/providers/types.ts';
@@ -367,12 +368,6 @@ export function referencePresetView(name: string, version: string, preset: Prese
   return { name, version, preset, order: presetOrderOverview(preset) };
 }
 
-export interface AssistantCacheBreakpoint {
-  type: 'text';
-  text: string;
-  cache_control: { type: 'ephemeral' };
-}
-
 export type AssistantWireMessage =
   | { role: 'system' | 'user'; content: string }
   | ({
@@ -382,7 +377,7 @@ export type AssistantWireMessage =
   | { role: 'tool'; content: string; tool_call_id: string; name?: string };
 
 type WithCacheBreakpoint<T> = T extends { content: infer Content }
-  ? Omit<T, 'content'> & { content: Content | [AssistantCacheBreakpoint] }
+  ? Omit<T, 'content'> & { content: Content | CachedTextPart[] }
   : never;
 
 export type CacheableAssistantWireMessage = WithCacheBreakpoint<AssistantWireMessage>;

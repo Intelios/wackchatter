@@ -111,6 +111,13 @@ export interface StreamUsage {
   cache_write_tokens?: number;
   /** Thinking tokens. Part of `completion_tokens`, never additional to it. */
   reasoning_tokens?: number;
+  /**
+   * What the provider billed for the request, in US dollars: OpenRouter's `usage.cost`
+   * (its credits are dollars), plus the upstream inference cost when the user brought their
+   * own key and OpenRouter's `cost` is only its fee. Exact where token prices are not:
+   * one-hour cache writes, tiers and discounts are all already in it.
+   */
+  cost?: number;
 }
 
 /** One completion. With `n: 1` — the overwhelming case — there is only ever the first. */
@@ -245,7 +252,40 @@ function readUsage(value: unknown): StreamUsage | undefined {
   if (completionDetails && typeof completionDetails.reasoning_tokens === 'number') {
     result.reasoning_tokens = completionDetails.reasoning_tokens;
   }
+  foldUnreportedOutput(result);
+  const cost = readCost(usage);
+  if (cost !== undefined) result.cost = cost;
   return Object.keys(result).length ? result : undefined;
+}
+
+/**
+ * Output a provider billed but left out of `completion_tokens`. `total_tokens` is prompt
+ * plus completion, so any excess is generated tokens the completion count skipped: Google's
+ * OpenAI-compatible layer reports a Gemini model's thinking only there (measured: prompt
+ * 40, completion 4, total 248). It is billed as output, so it joins `completion_tokens` and
+ * is counted as reasoning, keeping reasoning a part of the completion, never beside it.
+ */
+function foldUnreportedOutput(result: StreamUsage): void {
+  const { prompt_tokens: prompt, completion_tokens: completion, total_tokens: total } = result;
+  if (prompt === undefined || completion === undefined || total === undefined) return;
+  const unreported = total - prompt - completion;
+  if (unreported <= 0) return;
+  result.completion_tokens = completion + unreported;
+  result.reasoning_tokens = Math.max(result.reasoning_tokens ?? 0, unreported);
+}
+
+function dollars(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function readCost(usage: Record<string, unknown>): number | undefined {
+  const cost = dollars(usage.cost);
+  if (cost === undefined) return undefined;
+  const upstream =
+    usage.is_byok === true
+      ? dollars(asRecord(usage.cost_details)?.upstream_inference_cost)
+      : undefined;
+  return upstream === undefined ? cost : cost + upstream;
 }
 
 /**
@@ -602,8 +642,9 @@ export function createStreamAccumulator(seed = ''): StreamAccumulator {
         if (source && appendReasoningDetails(target, source.reasoning_details)) changed = true;
         if (source && appendExtraContent(target, source.extra_content)) changed = true;
 
-        if (typeof choice.finish_reason === 'string') {
-          target.finishReason = choice.finish_reason;
+        const finishReason = readFinishReason(choice);
+        if (finishReason !== null) {
+          target.finishReason = finishReason;
           changed = true;
         }
       }
@@ -642,12 +683,39 @@ export function isFilteredStop(finishReason: string | null | undefined): boolean
   const reason = finishReason.trim().toLowerCase();
   return (
     reason.startsWith('content_filter') ||
+    // Anthropic's stop reason when its safety classifiers end a reply.
+    reason === 'refusal' ||
     reason === 'safety' ||
     reason === 'prohibited_content' ||
     reason === 'blocklist' ||
     reason === 'spii' ||
     reason === 'recitation'
   );
+}
+
+/**
+ * Whether the provider ended the reply because something failed upstream. OpenRouter turns a
+ * provider failure partway through a reply into `finish_reason: 'error'`, sometimes with no
+ * error object, and the text before it is all there is: never a complete answer.
+ */
+export function isErrorStop(finishReason: string | null | undefined): boolean {
+  return finishReason?.trim().toLowerCase() === 'error';
+}
+
+/** What the reader is told when a reply ends in `isErrorStop`. */
+export const ERROR_STOP_MESSAGE = 'The provider hit an error partway through the reply.';
+
+/**
+ * A choice's finish reason. OpenRouter normalises the provider's own reason and keeps the
+ * original as `native_finish_reason`; when only the native one names a filter (a Claude
+ * refusal can arrive as a plain stop), the native one is what the reader needs to see.
+ */
+function readFinishReason(choice: Record<string, unknown>): string | null {
+  const reason = typeof choice.finish_reason === 'string' ? choice.finish_reason : null;
+  const native =
+    typeof choice.native_finish_reason === 'string' ? choice.native_finish_reason : null;
+  if (native && isFilteredStop(native) && !isFilteredStop(reason)) return native;
+  return reason;
 }
 
 /** Turn a non-streamed completion body into the same shape. */
@@ -691,7 +759,8 @@ export function parseCompletion(body: unknown, seed = ''): StreamState {
       appendReasoningDetails(result, message.reasoning_details);
       appendExtraContent(result, message.extra_content);
     }
-    if (typeof choice.finish_reason === 'string') result.finishReason = choice.finish_reason;
+    const finishReason = readFinishReason(choice);
+    if (finishReason !== null) result.finishReason = finishReason;
     return result;
   });
 

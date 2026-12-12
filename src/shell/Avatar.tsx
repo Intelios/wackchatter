@@ -1,9 +1,14 @@
 /**
  * A portrait, or the person's initial on a soft orb when there is no image.
  *
+ * Every size here is small, so a portrait is asked for at its `face` size, never the
+ * original painting (`shared/images/portraits.ts`).
+ *
  * The fallback orb takes its colour from the shell's tokens (the character's for a
  * character, yours for a persona), so it never needs a colour of its own.
  */
+
+import { portraitAt } from '@shared/images/portraits.ts';
 
 export type AvatarSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 
@@ -20,7 +25,11 @@ export function Avatar({
 }) {
   return (
     <span className={`w3-av w3-av--${size}`} data-who={who} aria-hidden="true">
-      {url ? <img src={url} alt="" draggable={false} /> : <span>{initial(name)}</span>}
+      {url ? (
+        <img src={portraitAt(url, 'face')} alt="" draggable={false} />
+      ) : (
+        <span>{initial(name)}</span>
+      )}
     </span>
   );
 }

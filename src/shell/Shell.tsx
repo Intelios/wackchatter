@@ -31,6 +31,7 @@ import { useChatSurface } from '../features/chat/useChatSurface.ts';
 import { ModelsProvider } from '../features/models/ModelsContext.tsx';
 import { NexusExplorer } from '../features/nexus/NexusExplorer.tsx';
 import { characterApi, chatApi, personaApi } from '../lib/api.ts';
+import { cacheShare, readingsFromMessages } from '../lib/cacheShare.ts';
 import { downloadUrl } from '../lib/download.ts';
 import { Arena } from './Arena.tsx';
 import { CardMargin } from './CardViews.tsx';
@@ -60,7 +61,7 @@ import {
   ToolHeading,
   toolSubtitle,
 } from './MarginTools.tsx';
-import { ChatModelPane } from './ModelPane.tsx';
+import { CHAT_CACHE_WINDOW, ChatModelPane } from './ModelPane.tsx';
 import { PresetCoCreator } from './PresetCoCreator.tsx';
 import { Stats } from './Stats.tsx';
 import { Studio } from './Studio.tsx';
@@ -111,6 +112,11 @@ function ChatShell({
   const { app, library, backups, chat } = controller;
   const { settings, view: prefs, models } = app;
   const { state } = chat;
+  // Read off the saved replies, so it changes only when a reply settles, never per token.
+  const chatCache = useMemo(
+    () => cacheShare(readingsFromMessages(state.messages), CHAT_CACHE_WINDOW),
+    [state.messages],
+  );
 
   const rootRef = useRef<HTMLDivElement>(null);
   const washRef = useRef<HTMLDivElement>(null);
@@ -678,6 +684,7 @@ function ChatShell({
                 presetEffort={library.preset?.reasoning_effort ?? 'auto'}
                 saving={app.chatModelSaving}
                 disabledReason={models.chat.blockedReason}
+                cache={chatCache}
                 onPick={app.pickChatModel}
                 onEffort={(effort) => {
                   if (models.slots.chat) void app.setChatReasoningEffort(models.slots.chat, effort);

@@ -225,7 +225,10 @@ export interface Spend {
   inputTokens: number;
   outputTokens: number;
   cacheReadTokens: number;
+  /** Writes to the five-minute cache: the bench, and assistant replies recorded before. */
   cacheWriteTokens: number;
+  /** Writes to the one-hour cache: the assistant's own requests on Claude. */
+  cacheWriteLongTokens: number;
 }
 
 /** Every recorded reply, the Co-Creator's and the bench's, summed per model. */
@@ -238,6 +241,7 @@ export function sessionSpend(document: PresetCocreatorDocument): Spend[] {
     output: number,
     cacheRead = 0,
     cacheWrite = 0,
+    longWrites = false,
   ) => {
     const key = `${connectionId}\u0000${model}`;
     const entry = totals.get(key) ?? {
@@ -247,11 +251,13 @@ export function sessionSpend(document: PresetCocreatorDocument): Spend[] {
       outputTokens: 0,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
+      cacheWriteLongTokens: 0,
     };
     entry.inputTokens += Math.max(0, input - cacheRead - cacheWrite);
     entry.outputTokens += output;
     entry.cacheReadTokens += cacheRead;
-    entry.cacheWriteTokens += cacheWrite;
+    if (longWrites) entry.cacheWriteLongTokens += cacheWrite;
+    else entry.cacheWriteTokens += cacheWrite;
     totals.set(key, entry);
   };
   for (const message of document.messages) {
@@ -263,6 +269,7 @@ export function sessionSpend(document: PresetCocreatorDocument): Spend[] {
         message.usage.outputTokens,
         message.usage.cacheReadTokens,
         message.usage.cacheWriteTokens,
+        message.usage.cacheWriteTtl === '1h',
       );
     }
   }
@@ -297,7 +304,10 @@ export interface Price {
   prompt: number;
   completion: number;
   cacheRead?: number;
+  /** The catalogue's write price, which is the five-minute one. */
   cacheWrite?: number;
+  /** One-hour writes. No catalogue states it; for Claude it is twice the input price. */
+  cacheWriteLong?: number;
 }
 
 /** Dollars, from the catalogue's per-token prices; null when no recorded model has a price. */
@@ -323,6 +333,10 @@ export function spendCost(
     if (entry.cacheWriteTokens) {
       if (price.cacheWrite === undefined) complete = false;
       else usd += entry.cacheWriteTokens * price.cacheWrite;
+    }
+    if (entry.cacheWriteLongTokens) {
+      if (price.cacheWriteLong === undefined) complete = false;
+      else usd += entry.cacheWriteLongTokens * price.cacheWriteLong;
     }
   }
   return priced ? { usd, complete } : null;

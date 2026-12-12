@@ -6,6 +6,7 @@
  */
 
 import type { MessageState } from '@shared/chat/message.ts';
+import { portraitAt } from '@shared/images/portraits.ts';
 import type { ApiMessage } from '@shared/types/chat.ts';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import type { PromptInspection } from '../features/chat/state/chatReducer.ts';
@@ -384,7 +385,9 @@ function Reply({
     <section className="w3-ins__reply" aria-label="This reply">
       <header className="w3-ins__head">
         <span className="w3-ins__kicker">
-          {avatarUrl && attempt.kind === 'reply' ? <img src={avatarUrl} alt="" /> : null}
+          {avatarUrl && attempt.kind === 'reply' ? (
+            <img src={portraitAt(avatarUrl, 'face')} alt="" />
+          ) : null}
           {who}
           {attempt.at ? <time>{clock(attempt.at)}</time> : null}
         </span>

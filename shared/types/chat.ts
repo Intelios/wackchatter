@@ -47,6 +47,12 @@ export interface MessageExtra {
    */
   prompt_tokens?: number;
   /**
+   * How many of `prompt_tokens` the provider read from its cache, as it reported them; zero
+   * is a reported miss. Absent when the provider said nothing about caching, which is not
+   * the same claim as zero.
+   */
+  cached_tokens?: number;
+  /**
    * True when `token_count` (and `prompt_tokens`, when present) came from the provider's
    * own usage report. Absent means `token_count` is our local estimate — the two must stay
    * distinguishable, because a tokenizer guess and a billed number are not the same claim.
@@ -259,6 +265,13 @@ export interface Chat {
 export interface StaleChatRevision {
   code: 'stale_revision';
   currentRevision: number;
+  /**
+   * The token of the queued save that wrote `currentRevision`; null when none did (a
+   * create, a conversion step, a whole-chat or metadata write). A writer may build on a
+   * revision it has not seen acknowledged only when this names one of its own saves.
+   * Sent by chat and Co-Creator session saves.
+   */
+  currentSaveId?: string | null;
 }
 
 /**

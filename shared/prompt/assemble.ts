@@ -9,7 +9,10 @@
  *    (NOT the prompt object's own `enabled`, which SillyTavern never reads).
  *  - Macros are substituted per prompt object and per message, at materialisation time.
  *  - The token budget is `openai_max_context - openai_max_tokens`. Chat history packs
- *    newest-first and stops hard at the first message that doesn't fit.
+ *    newest-first and stops hard at the first message that doesn't fit. Once anything is
+ *    dropped, the start snaps forward to a stable boundary (`HISTORY_TRIM_SHARE`) so a full
+ *    chat keeps its prompt cache — a divergence from SillyTavern, which drops one at a time.
+ *    It never snaps past the latest user message that fit: that is the turn being answered.
  *  - `injection_position: ABSOLUTE` prompts leave the ordered walk and splice into the
  *    history at `injection_depth`. Ties at one depth read low→high `injection_order` and,
  *    within an order, assistant→user→system toward the model's last word — SillyTavern's
@@ -416,6 +419,88 @@ function applyContinue(
   }
 
   return nudge ? [...messages, { role: 'system' as const, content: nudge }] : messages;
+}
+
+/**
+ * How far apart, as a share of the room the history has, a full chat's history may start.
+ *
+ * Every prompt-caching provider reuses a prefix only while it is byte-identical. Dropping
+ * exactly the oldest message that no longer fits moves the start of the history every
+ * single turn once a chat outgrows its context, and with it every cached token after the
+ * card. Starting at the next boundary instead holds the start still until about a tenth of
+ * the history's room in new messages has arrived: at most that much context goes unused,
+ * and the history is re-read in full once per boundary rather than once per turn.
+ */
+export const HISTORY_TRIM_SHARE = 0.1;
+
+/**
+ * The spacing of history boundaries for a prompt budget and the room its history has.
+ *
+ * A tenth of the history's room, not of the budget: when the card and lore fill most of
+ * the budget, a tenth of the budget is most of the history, and holding the start still
+ * would give up most of the context the model has left. Such a history is small, so
+ * re-reading it at each boundary costs little; the fixed prompt before it stays cached
+ * whatever the history does.
+ *
+ * The room moves a little every turn (lore and recall change size), and a step that
+ * followed it would shift every boundary with it. So the step is a tenth of the budget,
+ * halved until it is within a factor of √2 of a tenth of the room: it changes only when the
+ * room crosses one of those lines, and halving keeps the old boundaries among the new ones.
+ */
+export function historyTrimStep(maxPromptTokens: number, historyRoom: number): number {
+  const base = maxPromptTokens * HISTORY_TRIM_SHARE;
+  if (historyRoom <= 0 || base <= 1) return 1;
+  const halvings = Math.max(0, Math.round(Math.log2(maxPromptTokens / historyRoom)));
+  return Math.max(1, base / 2 ** halvings);
+}
+
+/**
+ * A size for spacing history boundaries: proportional to tokens, and a function of the
+ * message text alone, so the boundaries never move unless the transcript does. Not a token
+ * count — counting a long chat in full on every assembly would cost more than it is worth,
+ * and only stability matters here. Latin script runs about four characters to a token,
+ * other alphabets about two and a half, and CJK about one.
+ */
+function stableSize(text: string): number {
+  let size = 0;
+  for (const char of text) {
+    const code = char.codePointAt(0)!;
+    size += code < 0x80 ? 0.25 : code < 0x3000 ? 0.4 : 1;
+  }
+  return size;
+}
+
+/**
+ * Where a history that does not fit should start: the first boundary at or after `minStart`
+ * (the oldest message the budget can hold), boundaries falling wherever the running size of
+ * the transcript from its first message crosses a multiple of the step (`historyTrimStep`). Anchored at the
+ * transcript's start, so a new turn never moves a boundary. Falls back to `minStart` when no
+ * boundary is left by `maxStart`, or when the next one would give up more than two steps of
+ * context.
+ *
+ * `maxStart` is the turn being answered, which holding the start still must never give up:
+ * a boundary can fall on the reply's own empty placeholder, or on the partial reply a
+ * continue extends, and starting there would send the request without the message it
+ * answers — or with no history at all.
+ */
+function stableHistoryStart(
+  visible: readonly ChatMessage[],
+  minStart: number,
+  maxStart: number,
+  step: number,
+): number {
+  let running = 0;
+  let previousBand = -1;
+  let unused = 0;
+  for (let index = 0; index <= maxStart; index += 1) {
+    const band = Math.floor(running / step);
+    if (band > previousBand && index >= minStart) return unused > 2 * step ? minStart : index;
+    previousBand = band;
+    const size = stableSize(visible[index]!.mes);
+    running += size;
+    if (index >= minStart) unused += size;
+  }
+  return minStart;
 }
 
 export function assemblePrompt(options: AssembleOptions): AssembleResult {
@@ -1117,6 +1202,8 @@ export function assemblePrompt(options: AssembleOptions): AssembleResult {
   const namesBehavior = preset.names_behavior ?? CHARACTER_NAMES_BEHAVIOR.DEFAULT;
   const visible = messages.filter((message) => !message.is_system);
   const packedHistory: ApiMessage[] = [];
+  /** Index in `visible` of each packed message, parallel to `packedHistory`. */
+  const packedFrom: number[] = [];
   let droppedMessages = 0;
 
   // Skipped entirely when there is nothing to run, so a user with no scripts pays nothing.
@@ -1129,6 +1216,8 @@ export function assemblePrompt(options: AssembleOptions): AssembleResult {
   const regexCache = createRegexCompileCache();
 
   if (historySlotIndex !== -1) {
+    // What the history may fill: the budget less the fixed prompt and the examples.
+    const historyRoom = maxPromptTokens - currentPromptTokens;
     for (let i = visible.length - 1; i >= 0; i--) {
       const message = visible[i]!;
       const substituted = substitute(message.mes, `message:${message.id}`);
@@ -1180,6 +1269,28 @@ export function assemblePrompt(options: AssembleOptions): AssembleResult {
       }
       currentPromptTokens += cost;
       packedHistory.unshift(apiMessage);
+      packedFrom.unshift(i);
+    }
+
+    // A history that did not fit starts at a stable boundary rather than one message past
+    // the last turn's start, so the provider's prompt cache survives the turns in between.
+    // It never starts past the latest user message that fit (or, with none, the newest
+    // message that did): that is the turn the reply answers.
+    const maxStart = packedFrom.findLast((index) => visible[index]!.is_user) ?? packedFrom.at(-1);
+    if (droppedMessages > 0 && maxStart !== undefined) {
+      const start = stableHistoryStart(
+        visible,
+        droppedMessages,
+        maxStart,
+        historyTrimStep(maxPromptTokens, historyRoom),
+      );
+      let released = 0;
+      while (packedFrom.length && packedFrom[0]! < start) {
+        packedFrom.shift();
+        released += messageCost(packedHistory.shift()!);
+      }
+      currentPromptTokens -= released;
+      droppedMessages = start;
     }
   }
 

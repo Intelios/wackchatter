@@ -5,6 +5,7 @@
  * glance was.
  */
 
+import { portraitAt } from '@shared/images/portraits.ts';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { Popover } from '../components/Popover.tsx';
 import type { CardReaderInit } from '../features/chat/CardReader.tsx';
@@ -113,7 +114,9 @@ function GlanceBody({
   return (
     <>
       <div className="w3-glance__top">
-        {avatarUrl ? <img className="w3-glance__img" src={avatarUrl} alt="" /> : null}
+        {avatarUrl ? (
+          <img className="w3-glance__img" src={portraitAt(avatarUrl, 'face')} alt="" />
+        ) : null}
         <div className="w3-glance__who">
           <span className="w3-glance__kicker">Card</span>
           <b className="w3-glance__name">{snapshot.card?.name || name}</b>
@@ -195,7 +198,9 @@ export function CardMargin({
       </header>
       <div className="w3-margin__body">
         <div className="w3-reader__head">
-          {avatarUrl ? <img className="w3-reader__img" src={avatarUrl} alt="" /> : null}
+          {avatarUrl ? (
+            <img className="w3-reader__img" src={portraitAt(avatarUrl, 'face')} alt="" />
+          ) : null}
           <div>
             <b className="w3-reader__name">{name}</b>
             {line ? <p className="w3-reader__line">{line}</p> : null}

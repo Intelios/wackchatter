@@ -16,6 +16,8 @@ import type { StreamState } from '@shared/providers/sse.ts';
 import {
   createSseParser,
   createStreamAccumulator,
+  ERROR_STOP_MESSAGE,
+  isErrorStop,
   parseCompletion,
 } from '@shared/providers/sse.ts';
 import type { ChatCompletionBody, ResolvedModel } from '@shared/providers/types.ts';
@@ -162,6 +164,7 @@ async function reportUsage(
       reasoningTokens: usage?.reasoning_tokens ?? 0,
       cacheReadTokens: cacheRead,
       cacheWriteTokens: cacheWrite,
+      ...(usage?.cost !== undefined ? { costUsd: usage.cost } : {}),
       durationMs: Date.now() - timing.startedAt,
       ...(timing.ttftMs !== undefined ? { ttftMs: timing.ttftMs } : {}),
       estimated: !(reportedInput && reportedOutput),
@@ -249,8 +252,12 @@ async function streamGenerate(
   // The server mirrors the upstream content-type, so this is how we learn which we got.
   if (!response.headers.get('content-type')?.includes('text/event-stream')) {
     const state = identify(parseCompletion(await response.json(), seed));
+    if (!state.error && isErrorStop(state.finishReason)) state.error = ERROR_STOP_MESSAGE;
     // A provider can report a failure inside an otherwise-200 body, same as a stream.
-    if (state.error) throw new Error(state.error);
+    if (state.error) {
+      report(state, false);
+      throw new Error(state.error);
+    }
     ttftMs = Date.now() - startedAt;
     handlers.onFirstToken?.();
     handlers.onTick(state);
@@ -322,6 +329,7 @@ async function streamGenerate(
   ) {
     final.error = 'The provider closed the stream before confirming the reply was complete.';
   }
+  if (!final.error && isErrorStop(final.finishReason)) final.error = ERROR_STOP_MESSAGE;
   report(final, false);
   // A provider can report a failure inside an otherwise-successful stream.
   if (final.error) throw new Error(final.error);

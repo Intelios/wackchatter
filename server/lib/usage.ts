@@ -2,13 +2,7 @@
  * generation. TokenTrail reads these files but never writes to this library.
  * See docs/tokentrail-integration.md for the versioned cross-app contract. */
 
-import {
-  appendFileSync,
-  mkdirSync,
-  writeFileSync,
-  readFileSync,
-  renameSync,
-} from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -29,9 +23,12 @@ export function usageLogPath(home?: string, now = new Date()): string {
 }
 
 export function libraryIdentity(): string {
-  try { const marker = JSON.parse(readFileSync(join(PATHS.root, '.wackchatter'), 'utf8'));
+  try {
+    const marker = JSON.parse(readFileSync(join(PATHS.root, '.wackchatter'), 'utf8'));
     if (typeof marker.created === 'string') return marker.created;
-  } catch { /* legacy library */ }
+  } catch {
+    /* legacy library */
+  }
   return PATHS.root;
 }
 
@@ -45,12 +42,15 @@ export function configureRuntime(apiUrl: string, frontendUrl: string, home?: str
 }
 export function publishRuntime(home?: string): void {
   if (process.env.WC_DATA_DIR?.trim() || !runtimeAddresses) return;
-  try { mkdirSync(usageDir(home), { recursive: true, mode: 0o700 });
+  try {
+    mkdirSync(usageDir(home), { recursive: true, mode: 0o700 });
     const target = join(usageDir(home), 'runtime.json');
     const temporary = `${target}.${writerId}.tmp`;
     writeFileSync(temporary, JSON.stringify(runtimeDescriptor()) + '\n', { mode: 0o600 });
     renameSync(temporary, target);
-  } catch (error) { warnOnce(error); }
+  } catch (error) {
+    warnOnce(error);
+  }
 }
 
 export function libraryPointerPath(home?: string): string {
@@ -114,10 +114,15 @@ export function publishLibraryPointer(home?: string): void {
       dataDir: PATHS.root,
       updated: new Date().toISOString(),
     };
-    writeFileSync(join(dir, LIBRARY_POINTER_NAME), `${JSON.stringify(pointer, null, 2)}\n`, {
+    // Through a temporary sibling, like runtime.json: TokenTrail may read this at any moment,
+    // and a half-written pointer would lose it the library.
+    const target = join(dir, LIBRARY_POINTER_NAME);
+    const temporary = `${target}.${writerId}.tmp`;
+    writeFileSync(temporary, `${JSON.stringify(pointer, null, 2)}\n`, {
       encoding: 'utf8',
       mode: 0o600,
     });
+    renameSync(temporary, target);
   } catch (error) {
     warnOnce(error);
   }

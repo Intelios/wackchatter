@@ -33,6 +33,7 @@ import type { CoCreatorSettings } from '@shared/types/settings.ts';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { cocreatorApi, presetApi } from '../../lib/api.ts';
 import type { PersistenceControls } from '../../lib/autosave.ts';
+import { cacheShare, readingsFromMessages } from '../../lib/cacheShare.ts';
 import { runGeneration } from '../../lib/generation.ts';
 import { useTokenizer } from '../../lib/useTokenizer.ts';
 import type { StreamStore } from '../chat/state/streamStore.ts';
@@ -243,7 +244,7 @@ export function useCocreator(options: UseCocreatorOptions): UseCocreator {
   const persistenceRef = useRef<CocreatorSaveQueue | null>(null);
   if (!persistenceRef.current) {
     persistenceRef.current = new CocreatorSaveQueue(
-      (snapshot, requestOptions) => cocreatorApi.save(snapshot, requestOptions),
+      (body, requestOptions) => cocreatorApi.save(body, requestOptions),
       SAVE_DELAY_MS,
       {
         onSaved: (snapshot) => {
@@ -280,6 +281,9 @@ export function useCocreator(options: UseCocreatorOptions): UseCocreator {
     return {
       sessionId: current.sessionId,
       revision: current.revision,
+      // One per capture: the queue keeps the first snapshot it gets at a revision, so a
+      // redelivery of that save carries the same token.
+      saveId: crypto.randomUUID(),
       title: current.title,
       stash: current.stash,
       examples: current.examples,
@@ -294,6 +298,13 @@ export function useCocreator(options: UseCocreatorOptions): UseCocreator {
       sideChat: toPersistedSideChat(current),
     };
   }, []);
+
+  // Leaving a session lets the queue drop its last snapshot once it is saved.
+  useEffect(() => {
+    const sessionId = state.sessionId;
+    if (!sessionId) return;
+    return () => persistence.release(sessionId);
+  }, [persistence, state.sessionId]);
 
   useEffect(() => {
     if (!state.sessionId) return;
@@ -649,6 +660,11 @@ export function useCocreator(options: UseCocreatorOptions): UseCocreator {
         compacting: compacting === target,
         countText: (target === 'side' ? sideCountTokens : countTokens).countText,
         kind: target === 'side' ? 'side' : 'character',
+        cache: cacheShare(
+          readingsFromMessages(
+            target === 'side' ? (state.sideChat?.messages ?? []) : state.messages,
+          ),
+        ),
         blocked:
           (modelSaving ? 'Saving model settings…' : null) ??
           failure ??
@@ -877,6 +893,13 @@ export function useCocreator(options: UseCocreatorOptions): UseCocreator {
             model: final.model ?? requestConnection.model,
             ...(final.reasoning ? { reasoning: final.reasoning } : {}),
             token_count: final.usage?.completion_tokens ?? counter.countText(final.content),
+            // The provider's own counts, for the context ring's cache readout.
+            ...(typeof final.usage?.prompt_tokens === 'number'
+              ? { prompt_tokens: final.usage.prompt_tokens }
+              : {}),
+            ...(typeof final.usage?.cached_tokens === 'number'
+              ? { cached_tokens: final.usage.cached_tokens }
+              : {}),
             generation_id: generationId,
             ...(typeof final.usage?.completion_tokens === 'number' ? { usage_reported: true } : {}),
           },

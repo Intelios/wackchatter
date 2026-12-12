@@ -71,6 +71,9 @@ export function buildSidePrompt(input: {
   const messages = [...fixed, ...packedMain, boundary, ...packedSide];
   return {
     messages,
+    // Everything here is frozen or append-only, so the end of this request is where the next
+    // one picks up. The system block is marked too, in case the side history is repacked.
+    cachePoints: [...new Set([0, messages.length - 1])],
     totalTokens: countTokens.countChat(messages),
     fixedOverflow,
     droppedMainMessages: snapshot.messages.length - coveredMain - packedMain.length,

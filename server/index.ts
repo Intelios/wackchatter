@@ -185,8 +185,12 @@ function startServer() {
       port: PORT,
       // Generation can be slow; the default 10s idle timeout would cut streams off.
       idleTimeout: 255,
-      fetch(request) {
+      fetch(request, server) {
         const url = new URL(request.url);
+        // 255s is Bun's ceiling, and a reply asked for whole sends the browser nothing
+        // until the model has finished thinking, which can take longer. A closed tab still
+        // aborts at once; the upstream call keeps its own idle limit.
+        if (url.pathname === '/api/generate') server.timeout(request, 0);
         return handle(() => {
           if (url.pathname.startsWith('/api')) {
             if (forbiddenOrigin(request)) {

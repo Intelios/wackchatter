@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { activeGenerations } from '../lib/generate.ts';
+import { activeGenerations, UPSTREAM_IDLE_TIMEOUT_MS } from '../lib/generate.ts';
 import { PATHS, setDataDir } from '../lib/paths.ts';
 import { resetSettingsCache } from '../lib/settings.ts';
 import { handleGenerateRoute } from './generate.ts';
@@ -11,7 +11,13 @@ const realFetch = globalThis.fetch;
 let originalDir: string;
 let directory: string;
 let quietDebug: ReturnType<typeof spyOn>;
-const calls: { url: string; headers: Headers; body: unknown; signal: AbortSignal | null }[] = [];
+const calls: {
+  url: string;
+  headers: Headers;
+  body: unknown;
+  signal: AbortSignal | null;
+  timeout: unknown;
+}[] = [];
 
 beforeEach(() => {
   originalDir = PATHS.root;
@@ -41,6 +47,7 @@ beforeEach(() => {
       headers: new Headers(init?.headers),
       body: JSON.parse(String(init?.body)),
       signal: init?.signal ?? null,
+      timeout: (init as { timeout?: unknown } | undefined)?.timeout,
     });
     return new Response(JSON.stringify({ choices: [{ message: { content: 'hello' } }] }), {
       headers: { 'content-type': 'application/json' },
@@ -108,5 +115,13 @@ describe('OpenCode generation proxy', () => {
       error: expect.stringContaining('connectionId'),
     });
     expect(calls).toEqual([]);
+  });
+
+  test('a model that thinks for minutes before its first byte is not cut off', async () => {
+    const body = { model: 'test-model', stream: false, messages: [] };
+    await handleGenerateRoute(request({ body, connectionId: 'go' }), []);
+    // Longer than Bun's five-minute default, and still finite.
+    expect(calls.at(-1)?.timeout).toBe(UPSTREAM_IDLE_TIMEOUT_MS);
+    expect(UPSTREAM_IDLE_TIMEOUT_MS).toBeGreaterThan(5 * 60 * 1000);
   });
 });

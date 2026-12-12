@@ -25,6 +25,11 @@
  * contender retains real endpoint spread, and the whisker reports it. (LMSYS's intervals
  * tighten because they bootstrap an MLE fit; this leaderboard is an online Elo, and lying
  * about its noise would lend false precision to a thirty-point gap.)
+ *
+ * The board never runs it on the main thread. Every draw replays a full-length history
+ * through the real Elo update, two `10 **` apiece, so 300 replicates of three thousand
+ * rounds cost tens of milliseconds and that arithmetic is the floor. `useRatingIntervals`
+ * hands an `intervalSample` to `intervals.worker.ts` instead, which calls this same function.
  */
 
 import type { ArenaRound } from '@shared/types/arena.ts';
@@ -34,9 +39,8 @@ import { applyVerdict, START_RATING } from './elo.ts';
 /**
  * Bootstrap replicates per call.
  *
- * Enough draws that the percentiles are stable round-to-render; cheap enough that the
- * whole walk is single-digit milliseconds for a history in the hundreds of rounds, which
- * is the scale this arena is designed for.
+ * Enough draws that the percentiles are stable round-to-render. The cost is linear in the
+ * history — ten to twenty milliseconds per thousand rounds — which is why it runs in a worker.
  */
 export const BOOTSTRAP_REPS = 300;
 
@@ -57,13 +61,58 @@ export interface RatingInterval {
   high: number;
 }
 
+/** All of a round the bootstrap reads. `ArenaRound` is one; so is what a worker is sent. */
+export interface IntervalRound {
+  created: number;
+  verdict: ArenaRound['verdict'];
+  left: { contenderId: string };
+  right: { contenderId: string };
+}
+
+/** What the worker is sent, and the content key its answer is remembered under. */
+export interface IntervalSample {
+  /** Rated rounds only, stripped to `IntervalRound`, in the order given. */
+  rounds: IntervalRound[];
+  /**
+   * Everything `ratingIntervals` reads, in order — equal keys mean equal intervals.
+   * Order is in it because equal `created` times keep their given order through the sort.
+   */
+  key: string;
+}
+
+/**
+ * Strip a history to what the bootstrap reads.
+ *
+ * Rounds carry both replies' full text, and copying three thousand of those into a worker
+ * would cost the main thread more than the bootstrap it moves off. Rejected rounds are
+ * dropped here too: `ratingIntervals` never resamples them, so they change nothing.
+ */
+export function intervalSample(rounds: readonly ArenaRound[]): IntervalSample {
+  const kept: IntervalRound[] = [];
+  const parts: string[] = [];
+  for (const round of rounds) {
+    if (round.verdict === 'bad') continue;
+    const left = round.left.contenderId;
+    const right = round.right.contenderId;
+    kept.push({
+      created: round.created,
+      verdict: round.verdict,
+      left: { contenderId: left },
+      right: { contenderId: right },
+    });
+    // JSON quoting keeps an id that contains the separator from colliding with another.
+    parts.push(JSON.stringify([round.created, round.verdict, left, right]));
+  }
+  return { rounds: kept, key: parts.join('\n') };
+}
+
 /**
  * A 95% rating interval for every contender that played a rated round.
  *
  * Contenders absent from the map have not been measured — mirroring the table's rule that
  * an entrant with no rated rounds draws no bar at all.
  */
-export function ratingIntervals(rounds: readonly ArenaRound[]): Map<string, RatingInterval> {
+export function ratingIntervals(rounds: readonly IntervalRound[]): Map<string, RatingInterval> {
   // Chronological, like `replay`'s walk, so a caller that assembled the list itself cannot
   // get a different draw sequence by handing it over in another order.
   const rated = rounds

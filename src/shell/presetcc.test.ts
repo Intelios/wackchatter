@@ -279,6 +279,7 @@ describe('what it cost', () => {
         outputTokens: 220,
         cacheReadTokens: 0,
         cacheWriteTokens: 0,
+        cacheWriteLongTokens: 0,
       },
     ]);
   });
@@ -324,6 +325,7 @@ describe('what it cost', () => {
         outputTokens: 150,
         cacheReadTokens: 0,
         cacheWriteTokens: 0,
+        cacheWriteLongTokens: 0,
       },
       {
         connectionId: 'c2',
@@ -332,6 +334,7 @@ describe('what it cost', () => {
         outputTokens: 200,
         cacheReadTokens: 0,
         cacheWriteTokens: 0,
+        cacheWriteLongTokens: 0,
       },
     ]);
     const cost = spendCost(spend, (entry) =>
@@ -340,6 +343,65 @@ describe('what it cost', () => {
     expect(cost?.usd).toBeCloseTo(0.018);
     expect(cost?.complete).toBe(false);
     expect(spendCost(spend, () => null)).toBeNull();
+  });
+
+  test('one-hour assistant writes are priced apart from the bench’s five-minute ones', () => {
+    const document = {
+      messages: [
+        {
+          id: 'a',
+          role: 'assistant',
+          content: '',
+          created: 0,
+          usage: {
+            connectionId: 'c',
+            model: 'claude',
+            inputTokens: 10000,
+            outputTokens: 100,
+            cacheReadTokens: 6000,
+            cacheWriteTokens: 1000,
+            cacheWriteTtl: '1h',
+          },
+        },
+      ],
+      tests: [
+        testWith(
+          [],
+          [
+            evidence({
+              connectionId: 'c',
+              model: 'claude',
+              promptTokens: 4000,
+              completionTokens: 100,
+              cacheWriteTokens: 2000,
+            }),
+          ],
+        ),
+      ],
+    } as unknown as PresetCocreatorDocument;
+    const spend = sessionSpend(document);
+    expect(spend).toEqual([
+      {
+        connectionId: 'c',
+        model: 'claude',
+        inputTokens: 5000,
+        outputTokens: 200,
+        cacheReadTokens: 6000,
+        cacheWriteTokens: 2000,
+        cacheWriteLongTokens: 1000,
+      },
+    ]);
+    const price = {
+      prompt: 0.000002,
+      completion: 0.00001,
+      cacheRead: 0.0000001,
+      cacheWrite: 0.0000025,
+    };
+    // Without an hour price the total is a floor, never a quiet under-count at the wrong rate.
+    expect(spendCost(spend, () => price)?.complete).toBe(false);
+    const priced = spendCost(spend, () => ({ ...price, cacheWriteLong: price.prompt * 2 }));
+    expect(priced?.complete).toBe(true);
+    expect(priced?.usd).toBeCloseTo(0.01 + 0.002 + 0.0006 + 0.005 + 0.004);
   });
 
   test('separates ordinary input, cache reads and cache writes across assistant, compaction and bench', () => {
@@ -399,6 +461,7 @@ describe('what it cost', () => {
         outputTokens: 350,
         cacheReadTokens: 17000,
         cacheWriteTokens: 3500,
+        cacheWriteLongTokens: 0,
       },
     ]);
     const price = {

@@ -3,6 +3,11 @@ import type { CompactionState } from '@shared/cocreator/compaction.ts';
 import { CONTINUE_DESIGN_REPLY, cocreatorBudget } from '@shared/cocreator/generation.ts';
 import { withReasoningEffort } from '@shared/models/reasoning.ts';
 import type { TokenCounter } from '@shared/prompt/token-cache.ts';
+import {
+  type CacheableMessage,
+  usesExplicitCaching,
+  withCachePoints,
+} from '@shared/providers/promptCache.ts';
 import { buildRequestBody } from '@shared/providers/request.ts';
 import type { ChatCompletionBody, ResolvedModel } from '@shared/providers/types.ts';
 import type { ApiMessage } from '@shared/types/chat.ts';
@@ -26,7 +31,7 @@ export function buildDesignGeneration(input: {
   streaming: boolean;
   sideSnapshot?: SideChatSnapshot;
   compaction?: CompactionState;
-}): { prefix: string; body: ChatCompletionBody & { messages: ApiMessage[] } } {
+}): { prefix: string; body: ChatCompletionBody & { messages: CacheableMessage<ApiMessage>[] } } {
   const { mode, messages, preset, connection, settings, streaming } = input;
   const effectivePreset = withReasoningEffort(preset, input.reasoningEffort);
   const prefix = mode === 'continue' ? currentText(messages.at(-1)!) : '';
@@ -96,7 +101,10 @@ export function buildDesignGeneration(input: {
         // No cap: the budget above only reserves room. A cap cut long cards off.
         maxTokens: null,
       }),
-      messages: prompt.messages,
+      // An hour, not five minutes: a design session pauses while the user reads and decides.
+      messages: usesExplicitCaching(connection)
+        ? withCachePoints(prompt.messages, prompt.cachePoints, '1h')
+        : prompt.messages,
     },
   };
 }

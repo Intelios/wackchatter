@@ -124,7 +124,9 @@ function normalizeConnectionEntry(value: unknown): Connection | null {
     }
     connection.headers = headers;
   }
-  if (value.reportUsage === true) connection.reportUsage = true;
+  // Kept either way: unset means the endpoint's default (`reportsUsage`), so switching it
+  // off on an endpoint that reports by default has to be remembered as a choice.
+  if (typeof value.reportUsage === 'boolean') connection.reportUsage = value.reportUsage;
 
   return connection;
 }

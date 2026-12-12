@@ -68,6 +68,8 @@ interface SessionRow {
   target_avatar: string | null;
   portrait_changed: number;
   publication_id: string | null;
+  /** Token of the whole-session save that wrote this revision; see db.ts. */
+  save_token: string | null;
 }
 
 interface MessageRow {
@@ -115,11 +117,21 @@ export interface CocreatorStore {
     baseline?: CocreatorCardBaseline | null;
     avatar?: string | null;
   }): CocreatorSession;
-  /** Whole-session write: the only path that changes messages. */
+  /**
+   * Whole-session write: the only path that changes messages.
+   *
+   * With `baseRevision` it is a compare-and-swap: a save above the stored revision lands
+   * only while the row still holds `baseRevision`, so a tab cannot replace a session
+   * another tab saved since it loaded. `saveId` is recorded with the revision it writes:
+   * a redelivery carrying it acknowledges, and a stale answer names it. The route always
+   * sends both; callers that own the row outright (tests) may omit them.
+   */
   replaceSession(
     id: string,
     input: {
       revision: number;
+      baseRevision?: number;
+      saveId?: string;
       title?: string;
       stash?: CardStash;
       examples?: ExampleSelection;
@@ -291,6 +303,9 @@ export function createCocreatorStore(database: Database): CocreatorStore {
     selectSession: database.query<SessionRow, [string]>(
       'SELECT * FROM cocreator_sessions WHERE id = ?',
     ),
+    selectSaveToken: database.query<Pick<SessionRow, 'save_token'>, [string]>(
+      'SELECT save_token FROM cocreator_sessions WHERE id = ?',
+    ),
     // seed_avatar is deliberately absent: whole-session writes preserve it by omission, so
     // the column stays whatever creation and the reference cascade last made it.
     updateSession: database.query(
@@ -299,7 +314,8 @@ export function createCocreatorStore(database: Database): CocreatorStore {
               avatar = $avatar, finished_avatar = $finishedAvatar,
               modified = $modified, revision = $revision, side_chat = $sideChat,
               baseline = $baseline, target_avatar = $targetAvatar,
-              portrait_changed = $portraitChanged, publication_id = $publicationId
+              portrait_changed = $portraitChanged, publication_id = $publicationId,
+              save_token = $saveToken
         WHERE id = $id`,
     ),
     deleteSession: database.query('DELETE FROM cocreator_sessions WHERE id = ?'),
@@ -396,12 +412,17 @@ export function createCocreatorStore(database: Database): CocreatorStore {
     return messages.map((message) => toChatMessage(fromChatMessage(message)));
   }
 
-  /** Write the merged session row. Callers have already resolved the revision race. */
+  /**
+   * Write the merged session row. Callers have already resolved the revision race.
+   * `saveToken` is the whole-session save writing this revision, or null for any other
+   * write, so the column only ever names the save that set the current revision.
+   */
   function commit(
     id: string,
     // seedAvatar is omitted on purpose: it is write-once at creation and never part of a
     // whole-session save — the UPDATE statement preserves the column by not naming it.
     next: Omit<CocreatorSession, 'messages' | 'created' | 'modified' | 'seedAvatar'>,
+    saveToken: string | null,
   ): void {
     statements.updateSession.run({
       $id: id,
@@ -419,34 +440,44 @@ export function createCocreatorStore(database: Database): CocreatorStore {
       $targetAvatar: next.targetAvatar,
       $portraitChanged: Number(next.portraitChanged),
       $publicationId: next.publication?.id ?? null,
+      $saveToken: saveToken,
     });
   }
 
   /**
    * The revision race, resolved identically for both write paths.
    *
-   * Three branches, matching the chat store: below the stored revision is always stale; at it
-   * is stale unless the content is byte-identical, which makes a duplicate retry idempotent
-   * rather than an error; above it wins.
+   * Below the stored revision is always stale. At it, a redelivery of the save that wrote
+   * it (same `saveId`) or byte-identical content acknowledges, so a duplicate retry is
+   * idempotent rather than an error; anything else is stale. Above it, the save wins only
+   * if it was made from the stored revision (`baseRevision`, when given): a higher number
+   * proves nothing, since every tab counts revisions from the session it loaded.
+   *
+   * A stale answer names the save that wrote the stored revision, so a client can tell its
+   * own lost save from another tab's.
    */
   function checkRevision(
     existing: CocreatorSession,
-    revision: number,
+    input: { revision: number; baseRevision?: number; saveId?: string },
     identical: () => boolean,
   ): CocreatorSaveResult | null {
-    if (revision < existing.revision) {
-      return {
-        kind: 'stale',
-        conflict: { code: 'stale_revision', currentRevision: existing.revision },
-      };
+    const token = statements.selectSaveToken.get(existing.id)?.save_token ?? null;
+    const stale: CocreatorSaveResult = {
+      kind: 'stale',
+      conflict: {
+        code: 'stale_revision',
+        currentRevision: existing.revision,
+        currentSaveId: token,
+      },
+    };
+    if (input.revision < existing.revision) return stale;
+    if (input.revision === existing.revision) {
+      if ((token !== null && token === input.saveId) || identical()) {
+        return { kind: 'saved', session: existing };
+      }
+      return stale;
     }
-    if (revision === existing.revision) {
-      if (identical()) return { kind: 'saved', session: existing };
-      return {
-        kind: 'stale',
-        conflict: { code: 'stale_revision', currentRevision: existing.revision },
-      };
-    }
+    if (input.baseRevision !== undefined && input.baseRevision !== existing.revision) return stale;
     return null;
   }
 
@@ -455,6 +486,8 @@ export function createCocreatorStore(database: Database): CocreatorStore {
       id: string,
       input: {
         revision: number;
+        baseRevision?: number;
+        saveId?: string;
         title?: string;
         stash?: CardStash;
         examples?: ExampleSelection;
@@ -500,7 +533,7 @@ export function createCocreatorStore(database: Database): CocreatorStore {
 
       const conflict = checkRevision(
         existing,
-        input.revision,
+        input,
         () =>
           title === existing.title &&
           finishedAvatar === existing.finishedAvatar &&
@@ -515,22 +548,26 @@ export function createCocreatorStore(database: Database): CocreatorStore {
       );
       if (conflict) return conflict;
 
-      commit(id, {
+      commit(
         id,
-        title,
-        revision: input.revision,
-        stash,
-        examples,
-        settings,
-        avatar: existing.avatar,
-        finishedAvatar,
-        baseline,
-        targetAvatar,
-        publication,
-        portraitChanged: newPublication ? false : existing.portraitChanged,
-        sideChat,
-        compaction,
-      });
+        {
+          id,
+          title,
+          revision: input.revision,
+          stash,
+          examples,
+          settings,
+          avatar: existing.avatar,
+          finishedAvatar,
+          baseline,
+          targetAvatar,
+          publication,
+          portraitChanged: newPublication ? false : existing.portraitChanged,
+          sideChat,
+          compaction,
+        },
+        input.saveId ?? null,
+      );
       writeMessages(id, messages);
       return { kind: 'saved', session: readSession(id)! };
     },
@@ -556,7 +593,7 @@ export function createCocreatorStore(database: Database): CocreatorStore {
 
       const conflict = checkRevision(
         existing,
-        patch.revision,
+        { revision: patch.revision },
         () =>
           title === existing.title &&
           avatar === existing.avatar &&
@@ -568,22 +605,26 @@ export function createCocreatorStore(database: Database): CocreatorStore {
       );
       if (conflict) return conflict;
 
-      commit(id, {
+      commit(
         id,
-        title,
-        revision: patch.revision,
-        sideChat: existing.sideChat,
-        compaction: existing.compaction,
-        stash,
-        examples,
-        settings,
-        avatar,
-        finishedAvatar,
-        baseline,
-        targetAvatar: existing.targetAvatar,
-        publication: existing.publication,
-        portraitChanged: existing.portraitChanged,
-      });
+        {
+          id,
+          title,
+          revision: patch.revision,
+          sideChat: existing.sideChat,
+          compaction: existing.compaction,
+          stash,
+          examples,
+          settings,
+          avatar,
+          finishedAvatar,
+          baseline,
+          targetAvatar: existing.targetAvatar,
+          publication: existing.publication,
+          portraitChanged: existing.portraitChanged,
+        },
+        null,
+      );
       return { kind: 'saved', session: readSession(id)! };
     },
   );

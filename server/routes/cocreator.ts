@@ -26,11 +26,16 @@ import { type CocreatorSaveResult, cocreatorStore } from '../lib/cocreator.ts';
 import { atomicWrite } from '../lib/fs.ts';
 import { errorResponse, json, notFound, readJson } from '../lib/http.ts';
 import { PATHS, safeJoin } from '../lib/paths.ts';
+import { portraitResponse } from '../lib/portraits.ts';
 
 interface ReplaceBody {
   compaction?: import('../../shared/cocreator/compaction.ts').CompactionState;
   sideChat?: CocreatorSideChat | null;
   revision?: number;
+  /** The revision this save replaces: compare-and-swap. */
+  baseRevision?: number;
+  /** Idempotency token, recorded with the revision and named in a stale answer. */
+  saveId?: string;
   title?: string;
   stash?: CardStash;
   examples?: ExampleSelection;
@@ -141,15 +146,10 @@ export async function handleCocreatorRoute(
 
     if (method === 'GET') {
       if (!store.getSession(id)) return notFound('Session not found.');
-      if (!existsSync(path)) return notFound('Session has no avatar.');
-      return new Response(Bun.file(path), {
-        headers: {
-          'content-type': 'image/png',
-          // The filename is stable per session, so the client cache-busts the URL with the
-          // session's modification time rather than us disabling caching outright.
-          'cache-control': 'no-cache',
-        },
-      });
+      // The filename is stable per session, so the client cache-busts the URL with the
+      // session's modification time, and the response is revalidated rather than stored.
+      const served = await portraitResponse(request, path, 'image/png');
+      return served ?? notFound('Session has no avatar.');
     }
 
     if (method === 'PUT') {
@@ -200,13 +200,20 @@ export async function handleCocreatorRoute(
       const body = await readJson<ReplaceBody>(request);
       if (!body) return errorResponse('Request body is not valid JSON.');
       if (!Array.isArray(body.messages)) return errorResponse('A messages array is required.');
-      if (badRevision(body.revision)) {
-        return errorResponse('A non-negative revision is required.');
+      if (badRevision(body.revision) || badRevision(body.baseRevision)) {
+        return errorResponse('Non-negative revision and baseRevision are required.');
+      }
+      if (typeof body.saveId !== 'string' || body.saveId.length === 0 || body.saveId.length > 128) {
+        return errorResponse('A saveId is required.');
       }
 
+      // A compare-and-swap on `baseRevision`: a tab that loaded an older revision cannot
+      // replace this session, however many edits it has made since.
       return saveResponse(
         store.replaceSession(id, {
           revision: body.revision as number,
+          baseRevision: body.baseRevision as number,
+          saveId: body.saveId,
           title: body.title,
           stash: body.stash,
           examples: body.examples,

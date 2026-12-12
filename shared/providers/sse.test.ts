@@ -3,6 +3,7 @@ import {
   createSseParser,
   createStreamAccumulator,
   extractError,
+  isErrorStop,
   isFilteredStop,
   isLengthCutoff,
   parseCompletion,
@@ -35,6 +36,32 @@ describe('how a reply ended', () => {
     expect(isFilteredStop('length')).toBe(false);
     expect(isFilteredStop(null)).toBe(false);
     expect(isFilteredStop(undefined)).toBe(false);
+  });
+
+  test("Claude's refusal is a filter stop, and an upstream error is its own kind", () => {
+    expect(isFilteredStop('refusal')).toBe(true);
+    expect(isErrorStop('error')).toBe(true);
+    expect(isErrorStop('stop')).toBe(false);
+    expect(isFilteredStop('error')).toBe(false);
+    expect(isErrorStop(null)).toBe(false);
+  });
+
+  test('a refusal OpenRouter reports only natively is still named, streamed or whole', () => {
+    const choice = { finish_reason: 'stop', native_finish_reason: 'refusal' };
+    const accumulator = createStreamAccumulator();
+    const streamed = accumulator.push(
+      frame(JSON.stringify({ choices: [{ index: 0, delta: { content: 'I' }, ...choice }] })),
+    );
+    expect(streamed?.finishReason).toBe('refusal');
+    const whole = parseCompletion({ choices: [{ message: { content: 'I' }, ...choice }] });
+    expect(whole.finishReason).toBe('refusal');
+    // An ordinary native reason never replaces the normalised one.
+    const plain = parseCompletion({
+      choices: [
+        { message: { content: 'I' }, finish_reason: 'stop', native_finish_reason: 'end_turn' },
+      ],
+    });
+    expect(plain.finishReason).toBe('stop');
   });
 });
 
@@ -814,6 +841,79 @@ describe('tool calls and reasoning continuity', () => {
 
     expect(state.toolCalls?.[0]?.function.name).toBe('read_preset');
     expect(state.reasoningDetails).toEqual([{ type: 'reasoning.summary', summary: 'Plan' }]);
+  });
+});
+
+describe('output the completion count left out', () => {
+  const usageOf = (usage: Record<string, unknown>) =>
+    parseCompletion({ choices: [{ message: { content: 'x' }, finish_reason: 'stop' }], usage })
+      .usage;
+
+  test("Gemini's thinking, shown only in total_tokens, is billed output and reasoning", () => {
+    // Measured on Google AI Studio's OpenAI-compatible endpoint.
+    expect(usageOf({ prompt_tokens: 40, completion_tokens: 4, total_tokens: 248 })).toEqual({
+      prompt_tokens: 40,
+      completion_tokens: 208,
+      total_tokens: 248,
+      reasoning_tokens: 204,
+    });
+  });
+
+  test('reasoning reported beside the completion is folded in once, not twice', () => {
+    const usage = usageOf({
+      prompt_tokens: 40,
+      completion_tokens: 4,
+      total_tokens: 244,
+      completion_tokens_details: { reasoning_tokens: 200 },
+    });
+    expect(usage?.completion_tokens).toBe(204);
+    expect(usage?.reasoning_tokens).toBe(200);
+  });
+
+  test('a total that adds up, or is missing, changes nothing', () => {
+    expect(
+      usageOf({
+        prompt_tokens: 40,
+        completion_tokens: 204,
+        total_tokens: 244,
+        completion_tokens_details: { reasoning_tokens: 200 },
+      }),
+    ).toEqual({
+      prompt_tokens: 40,
+      completion_tokens: 204,
+      total_tokens: 244,
+      reasoning_tokens: 200,
+    });
+    expect(usageOf({ prompt_tokens: 40, completion_tokens: 4 })).toEqual({
+      prompt_tokens: 40,
+      completion_tokens: 4,
+    });
+  });
+});
+
+describe('what the provider billed', () => {
+  const usageOf = (usage: Record<string, unknown>) =>
+    parseCompletion({ choices: [{ message: { content: 'x' }, finish_reason: 'stop' }], usage })
+      .usage;
+
+  test("OpenRouter's cost is read as dollars, zero included", () => {
+    expect(usageOf({ prompt_tokens: 10, cost: 0.0012 })?.cost).toBe(0.0012);
+    expect(usageOf({ prompt_tokens: 10, cost: 0 })?.cost).toBe(0);
+  });
+
+  test("with the user's own key, the upstream inference cost is added to OpenRouter's fee", () => {
+    const usage = usageOf({
+      cost: 0.0001,
+      is_byok: true,
+      cost_details: { upstream_inference_cost: 0.002 },
+    });
+    expect(usage?.cost).toBeCloseTo(0.0021, 10);
+  });
+
+  test('anything that is not a real amount is left out', () => {
+    expect(usageOf({ prompt_tokens: 10, cost: -1 })?.cost).toBeUndefined();
+    expect(usageOf({ prompt_tokens: 10, cost: '0.1' })?.cost).toBeUndefined();
+    expect(usageOf({ prompt_tokens: 10 })?.cost).toBeUndefined();
   });
 });
 

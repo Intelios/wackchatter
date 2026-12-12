@@ -10,7 +10,8 @@
  * to the same provider are two separate keys; deleting a connection deletes its key.
  */
 
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync } from 'node:fs';
+import { atomicWriteSync } from './fs.ts';
 import { PATHS } from './paths.ts';
 
 export interface KeyInfo {
@@ -33,9 +34,15 @@ function read(): SecretsFile {
   }
 }
 
+/**
+ * Replaced atomically, like every other file in the library. Written in place, a crash or a
+ * full disk partway through left truncated JSON, which reads back as "no keys" — and the next
+ * key saved then wrote that emptiness over every other connection's key for good.
+ */
 function write(secrets: SecretsFile): void {
-  writeFileSync(PATHS.secrets, JSON.stringify(secrets, null, 2), { mode: 0o600 });
-  // Re-applied explicitly: the mode option only takes effect when creating the file.
+  atomicWriteSync(PATHS.secrets, JSON.stringify(secrets, null, 2), { mode: 0o600 });
+  // Re-applied explicitly: the mode is only honoured when the file is created, and a umask
+  // can narrow it further but never widen it back.
   chmodSync(PATHS.secrets, 0o600);
 }
 

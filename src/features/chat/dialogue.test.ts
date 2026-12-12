@@ -109,6 +109,25 @@ describe('streamSegments', () => {
     ]);
   });
 
+  test('unclosed nested openers list the outer kind first', () => {
+    expect(streamSegments('**a *b')).toEqual([
+      { text: '**', hidden: true, dialogue: false, emphasis: [] },
+      { text: 'a ', hidden: false, dialogue: false, emphasis: ['strong'] },
+      { text: '*', hidden: true, dialogue: false, emphasis: ['strong'] },
+      { text: 'b', hidden: false, dialogue: false, emphasis: ['strong', 'em'] },
+    ]);
+  });
+
+  test('a long formatted reply segments every repetition alike', () => {
+    // Thousands of ranges: each segment must still see only the ranges that cover it.
+    const unit = '*She nods.* "Fine," she says. **Now.** ';
+    const once = streamSegments(unit);
+    const segments = streamSegments(unit.repeat(800));
+    expect(segments).toHaveLength(once.length * 800);
+    expect(segments.slice(-once.length)).toEqual(once);
+    expect(segments.slice(once.length * 400, once.length * 401)).toEqual(once);
+  });
+
   test('no asterisks or quotes is a single plain segment', () => {
     expect(streamSegments('plain text')).toEqual([
       { text: 'plain text', hidden: false, dialogue: false, emphasis: [] },

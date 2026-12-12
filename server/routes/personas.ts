@@ -1,6 +1,5 @@
 /** Persona CRUD + avatar upload. */
 
-import { existsSync } from 'node:fs';
 import type { Persona } from '../../shared/types/chat.ts';
 import { errorResponse, json, notFound, readJson } from '../lib/http.ts';
 import {
@@ -14,6 +13,7 @@ import {
   savePersona,
   setPersonaAvatar,
 } from '../lib/personas.ts';
+import { portraitResponse } from '../lib/portraits.ts';
 import { cascadePersonaDelete } from '../lib/references.ts';
 
 export async function handlePersonaRoute(
@@ -56,17 +56,13 @@ export async function handlePersonaRoute(
       const persona = getPersona(id);
       if (!persona?.avatar) return notFound('Persona has no avatar.');
 
+      // Filenames are stable per persona, so the client cache-busts the URL with the
+      // modification time, and the response is revalidated rather than stored.
       const path = avatarPath(persona.avatar);
-      if (!path || !existsSync(path)) return notFound('Avatar file is missing.');
-
-      return new Response(Bun.file(path), {
-        headers: {
-          'content-type': avatarContentType(persona.avatar),
-          // Filenames are stable per persona, so the URL is cache-busted by the client
-          // appending the modification time rather than by a no-store header here.
-          'cache-control': 'no-cache',
-        },
-      });
+      const served = path
+        ? await portraitResponse(request, path, avatarContentType(persona.avatar))
+        : null;
+      return served ?? notFound('Avatar file is missing.');
     }
 
     if (method === 'POST') {

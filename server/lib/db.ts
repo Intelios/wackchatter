@@ -16,7 +16,7 @@ import { PATHS } from './paths.ts';
  * needs a matching step in upgrade.ts, since `CREATE TABLE IF NOT EXISTS` never evolves an
  * existing table.
  */
-export const SCHEMA_VERSION = 17;
+export const SCHEMA_VERSION = 18;
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS chats (
@@ -105,7 +105,11 @@ CREATE TABLE IF NOT EXISTS cocreator_sessions (
   baseline        TEXT,
   target_avatar   TEXT,
   portrait_changed INTEGER NOT NULL DEFAULT 0,
-  publication_id  TEXT
+  publication_id  TEXT,
+  -- Token of the whole-session save that set this revision, as on chats: a redelivery
+  -- acknowledges by it, and a stale answer names it so a client builds only on its own
+  -- lost save. NULL when no such save did (creates, patches, conversions).
+  save_token      TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_cocreator_sessions_modified
@@ -331,7 +335,17 @@ export function openDatabase(path: string): Database {
    */
   const synced = detectCloudProvider(path) !== null;
   database.exec(`PRAGMA journal_mode = ${synced ? 'DELETE' : 'WAL'}`);
-  database.exec('PRAGMA synchronous = NORMAL');
+  // NORMAL is crash-safe only with WAL. With a rollback journal, SQLite documents a small
+  // chance that a power cut at the wrong moment corrupts the file, so the synced case pays
+  // for the extra sync — chat saves are debounced, so it is a handful per minute at most.
+  database.exec(`PRAGMA synchronous = ${synced ? 'FULL' : 'NORMAL'}`);
+  /*
+   * Wait briefly for a lock instead of failing at once. Another process may read this file —
+   * TokenTrail opens it for history — and without WAL its read lock blocks our commit, which
+   * with SQLite's default of no timeout fails a chat save outright with "database is locked".
+   * Kept short because bun:sqlite is synchronous: a wait here holds up the whole server.
+   */
+  database.exec('PRAGMA busy_timeout = 2000');
 
   try {
     createSchema(database);

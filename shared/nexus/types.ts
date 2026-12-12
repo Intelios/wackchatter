@@ -136,7 +136,11 @@ export const DEFAULT_NEXUS: Readonly<NexusSettings> = {
   motion: true,
   template:
     '[Story knowledge. Respect chronology, attribution and who knows each fact.\n{{memories}}]',
-  position: 'afterMain',
+  // In the chat, not after the main prompt. Recall is re-picked every turn from the latest
+  // messages, so it changes nearly every turn; placed ahead of the card and the history, it
+  // made each turn re-send the whole chat uncached, on every provider that caches prompts.
+  // At depth, only the last couple of messages follow it.
+  position: 'atDepth',
   depth: 2,
   role: 'system',
 };

@@ -70,6 +70,8 @@ export interface UsageReport {
   reasoningTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
+  /** What the provider billed, in US dollars, when it said (OpenRouter). Never estimated. */
+  costUsd?: number;
   durationMs: number;
   ttftMs?: number;
   /**
@@ -102,6 +104,11 @@ export interface UsageRecord {
   cache_read_tokens: number;
   /** Tokens written to an explicit provider cache; 0 when absent or not reported. */
   cache_write_tokens: number;
+  /**
+   * What the provider billed for this generation, in US dollars, when it reported it
+   * (OpenRouter's `usage.cost`). Absent otherwise — never computed from prices here.
+   */
+  cost_usd?: number;
   duration_ms: number;
   ttft_ms?: number;
   estimated: boolean;

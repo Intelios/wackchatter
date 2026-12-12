@@ -9,6 +9,7 @@ import type { CardDataV2 } from '@shared/types/card.ts';
 import type { ApiMessage } from '@shared/types/chat.ts';
 import type { Preset } from '@shared/types/preset.ts';
 import {
+  assemblePreview,
   type ChatRequestInput,
   completionsFor,
   continueSeed,
@@ -20,6 +21,7 @@ import {
   chatReducer,
   type GenMode,
   initialChatState,
+  toChatMessages,
 } from './state/chatReducer.ts';
 
 const countText = (text: string) => (text.trim() ? text.trim().split(/\s+/).length : 0);
@@ -54,9 +56,9 @@ const character: CardDataV2 = {
   extensions: {},
 };
 
-/** A greeting and user turn, plus a reply when the mode needs one, ready to generate. */
-function started(mode: GenMode = 'send'): ChatState {
-  const loaded = chatReducer(initialChatState, {
+/** A greeting and user turn, plus a reply when the mode needs one. */
+function loaded(mode: GenMode = 'send'): ChatState {
+  return chatReducer(initialChatState, {
     type: 'chat/loaded',
     chat: {
       id: 'c1',
@@ -98,7 +100,11 @@ function started(mode: GenMode = 'send'): ChatState {
       ],
     },
   });
-  return chatReducer(loaded, { type: 'gen/started', mode, newId: 'p', name: 'Seraphina' });
+}
+
+/** The same chat, ready to generate: the placeholder folded in. */
+function started(mode: GenMode = 'send'): ChatState {
+  return chatReducer(loaded(mode), { type: 'gen/started', mode, newId: 'p', name: 'Seraphina' });
 }
 
 function input(overrides: Partial<ChatRequestInput> = {}): ChatRequestInput {
@@ -163,6 +169,222 @@ describe('prepareChatRequest', () => {
   });
 });
 
+/** The sent messages with any cache marks folded back into plain string content. */
+function unmarked(messages: unknown): ApiMessage[] {
+  return (messages as Array<ApiMessage & { content: unknown }>).map((message) =>
+    Array.isArray(message.content)
+      ? { ...message, content: message.content.map((part: { text: string }) => part.text).join('') }
+      : message,
+  );
+}
+
+/** Indices of the messages that carry a cache mark, with its lifetime. */
+function marks(messages: unknown): Array<[number, unknown]> {
+  return (messages as Array<{ content: unknown }>).flatMap((message, index) =>
+    Array.isArray(message.content)
+      ? [
+          [index, (message.content[0] as { cache_control: unknown }).cache_control] as [
+            number,
+            unknown,
+          ],
+        ]
+      : [],
+  );
+}
+
+describe('the prompt preview', () => {
+  /**
+   * A main prompt whose `{{pick}}` choices differ in length, so where it lands shows in the
+   * token counts as well as the text.
+   */
+  function picking(): Preset {
+    const preset = createDefaultPreset();
+    const choices = Array.from({ length: 8 }, (_, i) => 'gust '.repeat(i + 1).trim());
+    const main = preset.prompts!.find((prompt) => prompt.identifier === 'main')!;
+    main.content = `The wind: {{pick::${choices.join('::')}}}.`;
+    return preset;
+  }
+
+  /** The preview of the chat as it stands before the send, as the Prompt Manager reads it. */
+  function preview(preset: Preset, chat: ChatState = loaded()) {
+    return assemblePreview({
+      preset,
+      character,
+      persona: null,
+      messages: toChatMessages(chat),
+      chatId: chat.chatId,
+      metadata: chat.metadata,
+      lore: null,
+      nexusRecall: undefined,
+      memoryMode: 'off',
+      nexusSettings: DEFAULT_NEXUS,
+      globalVariables: {},
+      countTokens,
+    });
+  }
+
+  const wind = (messages: readonly ApiMessage[]) =>
+    messages.find((message) => String(message.content).startsWith('The wind:'))?.content;
+
+  test('a {{pick}} lands where the send puts it, so the counts are the ones it pays', () => {
+    const preset = picking();
+    const sent = prepareChatRequest(input({ preset }));
+    if (!sent.ok) throw new Error(sent.message);
+    const shown = preview(preset);
+
+    expect(wind(shown.messages)).toBe(wind(sent.assembled.messages));
+    expect(shown.tokenCounts.main).toBe(sent.assembled.tokenCounts.main!);
+    expect(shown.totalTokens).toBe(sent.assembled.totalTokens);
+    expect(shown.droppedMessages).toBe(sent.assembled.droppedMessages);
+  });
+
+  test('the pick is the chat’s own: another chat may land elsewhere', () => {
+    // Guards the test above: were the chat id not part of the seed, both would agree by luck.
+    const preset = picking();
+    const elsewhere = { ...loaded(), chatId: 'c2' };
+    expect(wind(preview(preset, elsewhere).messages)).not.toBe(wind(preview(preset).messages));
+  });
+});
+
+describe('Claude prompt caching', () => {
+  const claude: ResolvedModel = {
+    ...model,
+    provider: 'openrouter',
+    model: 'anthropic/claude-sonnet-5.5',
+  };
+  const preset: Preset = { ...createDefaultPreset(), post_history_instructions: '' };
+
+  test('Claude on OpenRouter marks the stable points for five minutes; the text is unchanged', () => {
+    const prepared = prepareChatRequest(input({ model: claude }));
+    if (!prepared.ok) throw new Error(prepared.message);
+    const origins = prepared.assembled.origins;
+    const firstHistory = origins.findIndex((o) => o.length === 1 && o[0] === 'chatHistory');
+    expect(firstHistory).toBeGreaterThan(0);
+    const found = marks(prepared.body.messages).map(([index]) => index);
+    expect(found).toContain(firstHistory - 1);
+    expect(found).toContain(origins.length - 1);
+    for (const [, control] of marks(prepared.body.messages)) {
+      expect(control).toEqual({ type: 'ephemeral' });
+    }
+    expect(unmarked(prepared.body.messages)).toEqual(prepared.assembled.messages);
+    // The inspector shows what was sent, marks included; assembly itself stays plain.
+    expect(prepared.inspection.body).toBe(prepared.body);
+    expect(prepared.assembled.messages.every((m) => typeof m.content === 'string')).toBe(true);
+  });
+
+  test('the history mark sits before the Author’s Note, so the next turn can read it', () => {
+    const state = started();
+    state.metadata = {
+      ...state.metadata,
+      authorNote: { text: 'Keep it slow.', position: 'atDepth', depth: 1, interval: 1 },
+    };
+    const prepared = prepareChatRequest(input({ model: claude, started: state, preset }));
+    if (!prepared.ok) throw new Error(prepared.message);
+    const sent = prepared.body.messages as Array<{ content: unknown }>;
+    const note = unmarked(sent).findIndex((m) => m.content.includes('Keep it slow.'));
+    expect(note).toBeGreaterThan(0);
+    const found = marks(sent).map(([index]) => index);
+    expect(found).toContain(note - 1);
+    expect(found).not.toContain(note);
+  });
+
+  /** A started generation whose Author's Note leaves a changing tail after the history. */
+  function withTail(state: ChatState): ChatState {
+    return {
+      ...state,
+      metadata: {
+        ...state.metadata,
+        authorNote: { text: 'Keep it slow.', position: 'atDepth', depth: 1, interval: 1 },
+      },
+    };
+  }
+
+  /** Whether the request marked its last message, and the mark before the Author's Note. */
+  function tail(mode: GenMode, state: ChatState) {
+    const prepared = prepareChatRequest(input({ mode, model: claude, started: state, preset }));
+    if (!prepared.ok) throw new Error(prepared.message);
+    const sent = prepared.body.messages as Array<{ content: unknown }>;
+    const note = unmarked(sent).findIndex((m) => m.content.includes('Keep it slow.'));
+    const found = marks(sent).map(([index]) => index);
+    expect(note).toBeLessThan(sent.length - 1);
+    expect(found).toContain(note - 1);
+    return found.includes(sent.length - 1);
+  }
+
+  test('a new turn leaves the changing tail unmarked, since only a resend would read it', () => {
+    expect(tail('send', withTail(started('send')))).toBe(false);
+  });
+
+  test('a swipe or regenerate marks the end, so the next one reads all of it', () => {
+    expect(tail('swipe', withTail(started('swipe')))).toBe(true);
+    expect(tail('regenerate', withTail(started('regenerate')))).toBe(true);
+  });
+
+  test('continue and impersonate never mark the end: nothing sends their prompt again', () => {
+    expect(tail('continue', withTail(started('continue')))).toBe(false);
+    expect(tail('impersonate', withTail(started('impersonate')))).toBe(false);
+  });
+
+  test('a chat whose replies are often swiped marks a new turn’s end', () => {
+    const swiped = (id: string, ...generations: string[]) => ({
+      id,
+      name: 'Seraphina',
+      is_user: false,
+      is_system: false,
+      mes: generations[0]!,
+      send_date: '',
+      swipes: generations,
+      swipe_id: 0,
+      swipe_info: generations.map((generation) => ({
+        send_date: '',
+        extra: { generation_id: generation },
+      })),
+    });
+    const said = (id: string) => ({
+      id,
+      name: 'User',
+      is_user: true,
+      is_system: false,
+      mes: 'Go on.',
+      send_date: '',
+    });
+    const chat = (replies: ReturnType<typeof swiped>[]) =>
+      chatReducer(
+        chatReducer(initialChatState, {
+          type: 'chat/loaded',
+          chat: {
+            id: 'c1',
+            characterId: 'Seraphina.png',
+            title: 'T',
+            created: 0,
+            modified: 0,
+            revision: 0,
+            metadata: { persona: null },
+            messages: replies
+              .flatMap((reply, index) => [said(`u${index}`), reply])
+              .concat(said('u')),
+          },
+        }),
+        { type: 'gen/started', mode: 'send', newId: 'p', name: 'Seraphina' },
+      );
+    expect(tail('send', withTail(chat([swiped('a', 'g1'), swiped('b', 'g2')])))).toBe(false);
+    expect(tail('send', withTail(chat([swiped('a', 'g1', 'g2'), swiped('b', 'g3')])))).toBe(true);
+  });
+
+  test('every other model sends plain string content and no marks', () => {
+    for (const target of [
+      model,
+      { ...model, provider: 'openrouter' as const, model: 'google/gemini-4-argon' },
+      { ...claude, provider: 'custom' as const },
+    ]) {
+      const prepared = prepareChatRequest(input({ model: target }));
+      if (!prepared.ok) throw new Error(prepared.message);
+      expect(JSON.stringify(prepared.body)).not.toContain('cache_control');
+      expect(prepared.body.messages).toBe(prepared.assembled.messages);
+    }
+  });
+});
+
 describe('chat reasoning effort overrides', () => {
   function request(overrides: Partial<ChatRequestInput> = {}) {
     const prepared = prepareChatRequest(input(overrides));
@@ -170,7 +392,7 @@ describe('chat reasoning effort overrides', () => {
     if (!prepared.ok) throw new Error(prepared.message);
     // Inspection shows the actual body, including provider-specific effort handling.
     expect(prepared.inspection.body).toBe(prepared.body);
-    expect(prepared.body.messages).toBe(prepared.assembled.messages);
+    expect(unmarked(prepared.body.messages)).toEqual(prepared.assembled.messages);
     return prepared;
   }
 
@@ -529,5 +751,12 @@ describe('recordReply', () => {
     expect(recordReply({ ...base, final: final({ model: 'vendor/model-2025' }) }).extra.model).toBe(
       'vendor/model-2025',
     );
+  });
+
+  test('cache reads are kept as reported: a miss is 0, silence is nothing', () => {
+    const read = (usage: StreamState['usage']) => recordReply({ ...base, final: final({ usage }) });
+    expect(read({ prompt_tokens: 900, cached_tokens: 700 }).extra.cached_tokens).toBe(700);
+    expect(read({ prompt_tokens: 900, cached_tokens: 0 }).extra.cached_tokens).toBe(0);
+    expect(read({ prompt_tokens: 900 }).extra).not.toHaveProperty('cached_tokens');
   });
 });

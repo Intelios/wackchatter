@@ -17,6 +17,8 @@ import {
   type PickerSection,
   pickerSections,
 } from '../features/models/pickerLogic.ts';
+import type { CacheShare } from '../lib/cacheShare.ts';
+import { CacheReadout } from './CacheReadout.tsx';
 import { Segments } from './controls.tsx';
 import { Icon } from './icons.tsx';
 
@@ -285,6 +287,7 @@ export function ModelEffortPane({
   saving,
   disabledReason,
   pickDisabledReason,
+  footer,
   onPick,
   onEffort,
   onDone,
@@ -303,6 +306,8 @@ export function ModelEffortPane({
   saving: boolean;
   disabledReason: string | null;
   pickDisabledReason?: string | null;
+  /** Shown under the effort controls. */
+  footer?: ReactNode;
   onPick: ((ref: ModelRef | null) => void) | ((ref: ModelRef | null) => Promise<boolean>);
   onEffort: (effort: ReasoningEffort | null) => void;
   onDone: () => void;
@@ -374,6 +379,7 @@ export function ModelEffortPane({
                   : `Using the ${fallbackName} default. Choose a level to remember it. Only reasoning models use this.`
                 : 'Remembered for this model. Auto sends no effort. Only reasoning models use this.'}
           </p>
+          {footer}
         </div>
       }
     />
@@ -387,6 +393,7 @@ export function ChatModelPane({
   presetEffort,
   saving,
   disabledReason,
+  cache,
   onPick,
   onEffort,
   onDone,
@@ -397,6 +404,8 @@ export function ChatModelPane({
   presetEffort: ReasoningEffort;
   saving: boolean;
   disabledReason: string | null;
+  /** The open chat's recent cache use; null when no reply reported it. */
+  cache: CacheShare | null;
   onPick: (ref: ModelRef | null) => Promise<boolean>;
   onEffort: (effort: ReasoningEffort | null) => void;
   onDone: () => void;
@@ -412,9 +421,18 @@ export function ChatModelPane({
       resetLabel="Use preset"
       saving={saving}
       disabledReason={disabledReason}
+      footer={
+        <CacheReadout
+          share={cache}
+          overallLabel={cache && cache.replies >= CHAT_CACHE_WINDOW ? 'last 10' : 'this chat'}
+        />
+      }
       onPick={onPick}
       onEffort={onEffort}
       onDone={onDone}
     />
   );
 }
+
+/** How many of the chat's latest replies the island's cache readout sums. */
+export const CHAT_CACHE_WINDOW = 10;

@@ -16,14 +16,31 @@ import {
 } from '@shared/models/reasoning.ts';
 import { reportNexusAssembly } from '@shared/nexus/report.ts';
 import type { NexusRecall, NexusSettings } from '@shared/nexus/types.ts';
-import { assemblePrompt } from '@shared/prompt/assemble.ts';
+import {
+  type AssembleOptions,
+  type AssembleResult,
+  assemblePrompt,
+} from '@shared/prompt/assemble.ts';
 import { DEFAULT_IMPERSONATION_PROMPT } from '@shared/prompt/defaults.ts';
 import type { TokenCounter } from '@shared/prompt/token-cache.ts';
+import {
+  chatCachePoints,
+  marksPromptEnd,
+  type PromptEndKind,
+  usesExplicitCaching,
+  withCachePoints,
+} from '@shared/providers/promptCache.ts';
 import { buildRequestBody } from '@shared/providers/request.ts';
 import type { StreamState } from '@shared/providers/sse.ts';
 import type { ChatCompletionBody, ResolvedModel } from '@shared/providers/types.ts';
 import type { CardDataV2 } from '@shared/types/card.ts';
-import type { MacroVariableMap, MessageExtra, Persona } from '@shared/types/chat.ts';
+import type {
+  ChatMessage,
+  ChatMetadata,
+  MacroVariableMap,
+  MessageExtra,
+  Persona,
+} from '@shared/types/chat.ts';
 import type { GenerationType, Preset } from '@shared/types/preset.ts';
 import type { RegexScript } from '@shared/types/regex.ts';
 import type { GuidanceSettings, MemoryMode, SummarySettings } from '@shared/types/settings.ts';
@@ -42,6 +59,20 @@ export const MODE_TO_GENERATION_TYPE: Record<GenMode, GenerationType> = {
   swipe: 'swipe',
   continue: 'continue',
   impersonate: 'impersonate',
+};
+
+/**
+ * Which requests resend a prompt already sent. A swipe and a regenerate repeat the request
+ * that made the reply. A continue's prompt ends in the reply it grows, so nothing sends it
+ * again; an impersonation goes to the composer and leaves no record of being asked for
+ * twice, so there is nothing to judge a repeat by.
+ */
+const PROMPT_END_KIND: Record<GenMode, PromptEndKind> = {
+  send: 'turn',
+  regenerate: 'resend',
+  swipe: 'resend',
+  continue: 'once',
+  impersonate: 'once',
 };
 
 /**
@@ -106,6 +137,66 @@ export type ChatRequest =
       nexusRecall: NexusRecall | undefined;
     };
 
+/** What a chat's next prompt is assembled from, read off the chat and the app's settings. */
+export interface ChatAssemblyInput {
+  preset: Preset;
+  character: CardDataV2;
+  persona: Persona | null;
+  messages: ChatMessage[];
+  chatId: string | null;
+  metadata: ChatMetadata | undefined;
+  lore: ActivationResult | null;
+  nexusRecall: NexusRecall | undefined;
+  memoryMode: MemoryMode;
+  nexusSettings: NexusSettings | undefined;
+  summarySettings?: SummarySettings;
+  guidanceSettings?: GuidanceSettings;
+  globalVariables: MacroVariableMap;
+  countTokens: TokenCounter;
+  regexScripts?: readonly RegexScript[];
+}
+
+/**
+ * The assembly options a chat's prompt is built from, shared by the send and the preview so
+ * the two cannot disagree about it. The seed is the chat's id: a `{{pick}}` keeps its answer
+ * in one chat, and the preview has to land it where the send will, or its counts — and which
+ * history fits — describe a prompt that never ships.
+ */
+function chatAssembly(input: ChatAssemblyInput): AssembleOptions {
+  const { metadata } = input;
+  return {
+    preset: input.preset,
+    character: input.character,
+    persona: input.persona,
+    messages: input.messages,
+    worldInfoBefore: input.lore?.before,
+    worldInfoAfter: input.lore?.after,
+    worldInfoDepth: input.lore?.depth,
+    memoryMode: input.memoryMode,
+    memoryText: input.nexusRecall?.text,
+    memorySettings: input.nexusSettings,
+    scenarioOverride: typeof metadata?.scenario === 'string' ? metadata.scenario : undefined,
+    authorNote: metadata?.authorNote,
+    summary: metadata?.summary,
+    summarySettings: input.summarySettings,
+    guides: metadata?.guides,
+    guidanceSettings: input.guidanceSettings,
+    localVariables: metadata?.variables ?? {},
+    globalVariables: input.globalVariables,
+    countTokens: input.countTokens,
+    seed: input.chatId ?? '',
+    regexScripts: input.regexScripts,
+  };
+}
+
+/**
+ * The prompt the Prompt Manager counts: what the next send would assemble, short of what only
+ * pressing a button supplies (the generation type, one-shot guidance, impersonation).
+ */
+export function assemblePreview(input: ChatAssemblyInput): AssembleResult {
+  return assemblePrompt(chatAssembly(input));
+}
+
 /** Assemble the prompt and the request body for one chat generation. */
 export function prepareChatRequest(input: ChatRequestInput): ChatRequest {
   const { mode, started, preset, lore } = input;
@@ -119,36 +210,20 @@ export function prepareChatRequest(input: ChatRequestInput): ChatRequest {
     mode === 'impersonate' ? (preset.impersonation_prompt ?? DEFAULT_IMPERSONATION_PROMPT) : '';
 
   const assembled = assemblePrompt({
-    preset,
-    character: input.character,
-    persona: input.persona,
-    messages: toChatMessages(started),
+    ...chatAssembly({
+      ...input,
+      messages: toChatMessages(started),
+      chatId: started.chatId,
+      metadata: started.metadata,
+    }),
     generationType,
-    worldInfoBefore: lore?.before,
-    worldInfoAfter: lore?.after,
-    worldInfoDepth: lore?.depth,
-    memoryMode: input.memoryMode,
-    memoryText: input.nexusRecall?.text,
-    memorySettings: input.nexusSettings,
-    scenarioOverride:
-      typeof started.metadata.scenario === 'string' ? started.metadata.scenario : undefined,
-    authorNote: started.metadata.authorNote,
-    summary: started.metadata.summary,
-    summarySettings: input.summarySettings,
-    guides: started.metadata.guides,
     // One-shot: it exists only as an argument on this call, so unlike an ephemeral injection
     // parked in metadata there is nothing that could leak into the next generation, or
     // survive a failure that skipped its own cleanup.
     guidance: input.guidance,
-    guidanceSettings: input.guidanceSettings,
-    localVariables: started.metadata.variables ?? {},
-    globalVariables: input.globalVariables,
-    countTokens: input.countTokens,
     finalControls: impersonationPrompt.trim()
       ? [{ identifier: 'impersonate', role: 'system', content: impersonationPrompt, macros: true }]
       : undefined,
-    seed: started.chatId ?? '',
-    regexScripts: input.regexScripts,
   });
 
   const nexusRecall = reportNexusAssembly(input.nexusRecall, assembled);
@@ -193,6 +268,17 @@ export function prepareChatRequest(input: ChatRequestInput): ChatRequest {
     stream: streamed,
     completions,
   });
+  // Claude caches only what is marked, and only where the next turn's prompt is unchanged.
+  // Five minutes: chat turns come close together, and every read restarts the clock. The end
+  // is marked only where a swipe or regenerate is likely to read it back.
+  if (usesExplicitCaching(input.model)) {
+    const end = marksPromptEnd(PROMPT_END_KIND[mode], started.messages);
+    body.messages = withCachePoints(
+      assembled.messages,
+      chatCachePoints(assembled.origins, { end }),
+      '5m',
+    );
+  }
 
   return {
     ok: true,
@@ -264,6 +350,9 @@ export function recordReply(input: ReplyRecord): {
       // than none.
       ...(typeof final.usage?.prompt_tokens === 'number'
         ? { prompt_tokens: final.usage.prompt_tokens }
+        : {}),
+      ...(typeof final.usage?.cached_tokens === 'number'
+        ? { cached_tokens: final.usage.cached_tokens }
         : {}),
       ...(final.reasoning ? { reasoning: final.reasoning } : {}),
       token_count: reported ? (final.usage?.completion_tokens as number) : countText(final.content),

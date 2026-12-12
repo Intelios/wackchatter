@@ -7,13 +7,14 @@
  * (the merged view), filtered to one character when a face is picked.
  */
 
+import { portraitAt } from '@shared/images/portraits.ts';
 import type { ArenaRound, ArenaSettings } from '@shared/types/arena.ts';
 import type { CharacterSummary } from '@shared/types/card.ts';
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { type RatingSeries, replay } from '../features/arena/elo.ts';
-import { ratingIntervals } from '../features/arena/intervals.ts';
 import { headToHead, matchupOf, winRate } from '../features/arena/matchups.ts';
 import type { ArenaController } from '../features/arena/useArena.ts';
+import { useRatingIntervals } from '../features/arena/useRatingIntervals.ts';
 import { Markdown } from '../features/chat/Markdown.tsx';
 import { characterApi } from '../lib/api.ts';
 import {
@@ -87,7 +88,8 @@ export function ArenaBoard({
     [merged.rounds, face],
   );
   const view = useMemo(() => replay(rounds, merged.contenders), [rounds, merged.contenders]);
-  const intervals = useMemo(() => ratingIntervals(rounds), [rounds]);
+  // Computed in a worker; `null` until the first answer, when the plot waits for it.
+  const intervals = useRatingIntervals(rounds);
 
   const pool = new Set(arena.resolved.map((r) => r.contender.id));
   // Played first, in the replay's order; pool models with no rounds yet wait at the bottom.
@@ -123,7 +125,7 @@ export function ArenaBoard({
     let lo = 1500;
     let hi = 1500;
     for (const row of rows) {
-      const band = intervals.get(row.contenderId);
+      const band = intervals?.get(row.contenderId);
       lo = Math.min(lo, band?.low ?? row.rating);
       hi = Math.max(hi, band?.high ?? row.rating);
     }
@@ -189,7 +191,7 @@ export function ArenaBoard({
                 >
                   <span aria-hidden="true">{cardName(characters, id).slice(0, 1)}</span>
                   <img
-                    src={characterApi.imageUrl(id)}
+                    src={portraitAt(characterApi.imageUrl(id), 'face')}
                     alt={cardName(characters, id)}
                     onError={(event) => {
                       event.currentTarget.style.display = 'none';
@@ -244,7 +246,7 @@ export function ArenaBoard({
               <span className="w3-ar-num">Sitting</span>
             </div>
             {rows.map((row, index) => {
-              const band = intervals.get(row.contenderId);
+              const band = intervals?.get(row.contenderId);
               const gone = !pool.has(row.contenderId);
               const move = sitting?.moves.get(row.contenderId);
               const tone = row.provisional ? 'prov' : row.rating < 1500 ? 'lo' : 'hi';
@@ -275,20 +277,27 @@ export function ArenaBoard({
                     tone={tone}
                   />
                   <span className="w3-ar-band" aria-hidden="true">
-                    <span className="w3-ar-band__mid" style={{ left: `${x(1500)}%` }} />
-                    {band && row.rounds > 0 ? (
-                      <span
-                        className="w3-ar-band__ci"
-                        data-tone={tone}
-                        style={{ left: `${x(band.low)}%`, width: `${x(band.high) - x(band.low)}%` }}
-                      />
-                    ) : null}
-                    {row.rounds > 0 ? (
-                      <span
-                        className="w3-ar-band__dot"
-                        data-tone={tone}
-                        style={{ left: `${x(row.rating)}%` }}
-                      />
+                    {intervals ? (
+                      <>
+                        <span className="w3-ar-band__mid" style={{ left: `${x(1500)}%` }} />
+                        {band && row.rounds > 0 ? (
+                          <span
+                            className="w3-ar-band__ci"
+                            data-tone={tone}
+                            style={{
+                              left: `${x(band.low)}%`,
+                              width: `${x(band.high) - x(band.low)}%`,
+                            }}
+                          />
+                        ) : null}
+                        {row.rounds > 0 ? (
+                          <span
+                            className="w3-ar-band__dot"
+                            data-tone={tone}
+                            style={{ left: `${x(row.rating)}%` }}
+                          />
+                        ) : null}
+                      </>
                     ) : null}
                   </span>
                   <span
@@ -538,7 +547,7 @@ function RoundSheet({
   return (
     <section ref={ref} className="w3-ar-sheet" aria-label={`Round ${number}`}>
       <header className="w3-ar-sheet__head">
-        <img src={characterApi.imageUrl(round.characterId)} alt="" />
+        <img src={portraitAt(characterApi.imageUrl(round.characterId), 'face')} alt="" />
         <div>
           <b>
             Round {number} · {cardName(characters, round.characterId)}
@@ -699,7 +708,7 @@ function Stats({
                 const [top, next] = card.leaders;
                 return (
                   <div key={card.characterId} className="w3-ar-cardrow">
-                    <img src={characterApi.imageUrl(card.characterId)} alt="" />
+                    <img src={portraitAt(characterApi.imageUrl(card.characterId), 'face')} alt="" />
                     <span>
                       <b>{nameOf(top!.contenderId)}</b>
                       <small>
@@ -844,9 +853,15 @@ function RaceChart({
   const grid: number[] = [];
   const gstep = hi - lo > 400 ? 100 : 50;
   for (let v = lo; v <= hi; v += gstep) grid.push(v);
-  const dates = [0, 1, 2, 3].map((k) =>
-    Math.min(view.ordered.length - 1, Math.round((k / 3) * (view.ordered.length - 1))),
-  );
+  // Four ticks, unless a short history rounds two onto the same round: they would draw the
+  // same label in the same place, and share a key.
+  const dates = [
+    ...new Set(
+      [0, 1, 2, 3].map((k) =>
+        Math.min(view.ordered.length - 1, Math.round((k / 3) * (view.ordered.length - 1))),
+      ),
+    ),
+  ];
   const first = view.ordered[0]?.created ?? 0;
   const span = (view.ordered.at(-1)?.created ?? 0) - first;
   const when = (at: number) =>

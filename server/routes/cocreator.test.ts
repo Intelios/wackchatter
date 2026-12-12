@@ -139,3 +139,30 @@ test('complete-card creation keeps unknown metadata and returns a versioned resu
   expect(copied.portraitVersion).toBe(original.portraitVersion);
   expect(copied.version).toBeTruthy();
 });
+
+test('a session save must say which revision it replaces, and a conflict names its writer', async () => {
+  const session = cocreatorStore().createSession({ title: 'Two tabs' });
+  const put = (body: Record<string, unknown>) =>
+    handleCocreatorRoute(
+      new Request(`http://localhost/api/cocreator/${session.id}`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ messages: [], ...body }),
+      }),
+      [session.id],
+    );
+
+  // Without a base the save could replace a session another tab wrote: refused outright.
+  expect((await put({ revision: 1, saveId: 'a-1' }))?.status).toBe(400);
+  expect((await put({ revision: 1, baseRevision: 0 }))?.status).toBe(400);
+
+  expect((await put({ revision: 1, baseRevision: 0, saveId: 'a-1' }))?.status).toBe(200);
+  const stale = await put({ revision: 2, baseRevision: 0, saveId: 'b-2' });
+  expect(stale?.status).toBe(409);
+  expect(await stale!.json()).toEqual({
+    error: 'Session changed elsewhere.',
+    code: 'stale_revision',
+    currentRevision: 1,
+    currentSaveId: 'a-1',
+  });
+});

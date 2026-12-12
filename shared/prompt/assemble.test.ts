@@ -1,10 +1,16 @@
 import { describe, expect, test } from 'bun:test';
+import { DEFAULT_NEXUS } from '../nexus/types.ts';
 import type { CardDataV2 } from '../types/card.ts';
 import type { ApiMessage, ChatMessage, PersistentGuide } from '../types/chat.ts';
 import { CHARACTER_NAMES_BEHAVIOR, INJECTION_POSITION } from '../types/preset.ts';
 import type { RegexScript } from '../types/regex.ts';
 import { REGEX_PLACEMENT, REGEX_SUBSTITUTE } from '../types/regex.ts';
-import { assemblePrompt, DEFAULT_USER_NAME, parseExampleDialogue } from './assemble.ts';
+import {
+  assemblePrompt,
+  DEFAULT_USER_NAME,
+  historyTrimStep,
+  parseExampleDialogue,
+} from './assemble.ts';
 import { createDefaultPreset } from './defaults.ts';
 import { setPromptOrder, updatePrompt } from './preset-io.ts';
 import type { TokenCounter } from './token-cache.ts';
@@ -736,6 +742,189 @@ describe('token budget', () => {
         return na - nb;
       }),
     );
+  });
+
+  describe('a chat that outgrows its context keeps its start for many turns', () => {
+    // Twelve-token messages and a 2000-token budget: about 165 fit, and a boundary falls
+    // every tenth of the budget, roughly every fourteen messages.
+    const long = (count: number): ChatMessage[] =>
+      makeMessages(count).map((message, i) => ({
+        ...message,
+        mes: `turn ${i} ${'and the forest answered softly '.repeat(2).trim()}`,
+      }));
+    const preset = {
+      ...setPromptOrder(createDefaultPreset(), [
+        { identifier: 'main', enabled: true },
+        { identifier: 'chatHistory', enabled: true },
+      ]),
+      openai_max_context: 2000,
+      openai_max_tokens: 0,
+      openai_max_tokens_unlimited: false,
+      new_chat_prompt: '',
+    };
+    const turns = Array.from({ length: 40 }, (_, k) =>
+      assemble({ preset, messages: long(200 + k) }),
+    );
+    const firstKept = (result: ReturnType<typeof assemble>) =>
+      result.messages.find((m) => m.content.startsWith('turn '))!.content.split(' ')[1];
+
+    test('every turn fits, and the newest message is always there', () => {
+      turns.forEach((result, k) => {
+        expect(result.totalTokens).toBeLessThanOrEqual(2000);
+        expect(result.messages.at(-1)!.content.startsWith(`turn ${199 + k} `)).toBe(true);
+        expect(result.droppedMessages).toBeGreaterThan(0);
+      });
+    });
+
+    test('the start moves in a few jumps, not once per turn', () => {
+      const starts = turns.map(firstKept);
+      const moves = starts.filter((start, k) => k > 0 && start !== starts[k - 1]).length;
+      // Dropping exactly what no longer fits would move it on all 39 of these turns.
+      expect(moves).toBeGreaterThan(0);
+      expect(moves).toBeLessThanOrEqual(5);
+    });
+
+    test('between jumps the prompt grows only at its end, so a cached prefix stays valid', () => {
+      let stableTurns = 0;
+      for (let k = 1; k < turns.length; k += 1) {
+        const before = turns[k - 1]!.messages;
+        const after = turns[k]!.messages;
+        if (firstKept(turns[k - 1]!) !== firstKept(turns[k]!)) continue;
+        expect(after.slice(0, before.length)).toEqual(before);
+        stableTurns += 1;
+      }
+      expect(stableTurns).toBeGreaterThanOrEqual(34);
+    });
+
+    test('at most two tenths of the budget is given up to hold the start still', () => {
+      for (const result of turns) {
+        expect(result.totalTokens).toBeGreaterThan(2000 - 2 * 200 - 12);
+      }
+    });
+  });
+
+  describe('a tight budget keeps most of the history that fits', () => {
+    // A 1700-word card in a 2000-token budget leaves the history 300. A step of a tenth of
+    // the whole budget would be two thirds of that, and holding the start still could give
+    // up most of the history that fits; the step is a tenth of the history's own room.
+    const preset = {
+      ...setPromptOrder(createDefaultPreset(), [
+        { identifier: 'charDescription', enabled: true },
+        { identifier: 'chatHistory', enabled: true },
+      ]),
+      openai_max_context: 2000,
+      openai_max_tokens: 0,
+      openai_max_tokens_unlimited: false,
+      new_chat_prompt: '',
+    };
+    const card = (words: number) => makeCharacter({ description: 'leaf '.repeat(words).trim() });
+    const long = (count: number): ChatMessage[] =>
+      makeMessages(count).map((message, i) => ({
+        ...message,
+        mes: `turn ${i} ${'and the forest answered softly '.repeat(2).trim()}`,
+      }));
+    test('no turn gives up more than a quarter of the history room', () => {
+      for (let count = 40; count < 80; count += 1) {
+        const result = assemble({ preset, character: card(1700), messages: long(count) });
+        expect(result.droppedMessages).toBeGreaterThan(0);
+        expect(result.tokenCounts.chatHistory).toBeGreaterThanOrEqual(0.75 * 300);
+      }
+    });
+  });
+
+  describe('the spacing of history boundaries', () => {
+    test('a history with nearly the whole budget keeps a tenth of the budget', () => {
+      expect(historyTrimStep(2000, 2000)).toBe(200);
+      expect(historyTrimStep(2000, 1500)).toBe(200);
+    });
+
+    test('a smaller room gets a step within √2 of a tenth of it', () => {
+      for (const room of [1200, 800, 500, 300, 120, 40]) {
+        const step = historyTrimStep(2000, room);
+        expect(step).toBeGreaterThanOrEqual((0.1 * room) / Math.SQRT2 - 1e-9);
+        expect(step).toBeLessThanOrEqual(0.1 * room * Math.SQRT2 + 1e-9);
+      }
+    });
+
+    test('a room that changes size a little keeps its step', () => {
+      // Lore and recall change size from turn to turn; a step that followed them would
+      // shift every boundary, and the cache with them.
+      expect(new Set([290, 300, 310, 340].map((room) => historyTrimStep(2000, room))).size).toBe(1);
+    });
+
+    test('a smaller step only adds boundaries: every old one is still one', () => {
+      const coarse = historyTrimStep(2000, 1000);
+      const fine = historyTrimStep(2000, 300);
+      expect(coarse / fine).toBe(2 ** Math.round(Math.log2(coarse / fine)));
+    });
+
+    test('no room at all still gives a usable step', () => {
+      expect(historyTrimStep(2000, 0)).toBe(1);
+      expect(historyTrimStep(5, 5)).toBe(1);
+    });
+  });
+
+  describe('holding the start still never gives up the turn being answered', () => {
+    // 150 tokens of history room in a 1000-token budget puts a boundary every 12.5 "stable
+    // size" units (about four characters each). A 9-word greeting stays below the first one
+    // and does not fit, so the history must start at the user's message; the next boundary
+    // falls on whatever follows it — the reply's placeholder, or the partial reply a continue
+    // extends — and starting there would send the request without what it answers.
+    const preset = {
+      ...setPromptOrder(createDefaultPreset(), [
+        { identifier: 'charDescription', enabled: true },
+        { identifier: 'chatHistory', enabled: true },
+      ]),
+      openai_max_context: 1000,
+      openai_max_tokens: 0,
+      openai_max_tokens_unlimited: false,
+      new_chat_prompt: '',
+    };
+    /** A card leaving the history `room`, after `taken` words of other fixed prompt. */
+    const card = (room: number, taken = 0) =>
+      makeCharacter({ description: 'leaf '.repeat(1000 - room - taken).trim() });
+    const say = (id: string, is_user: boolean, mes: string): ChatMessage => ({
+      id,
+      name: is_user ? 'User' : 'Seraphina',
+      is_user,
+      is_system: false,
+      mes,
+      send_date: new Date().toISOString(),
+    });
+    const greeting = say('greeting', false, 'bark '.repeat(9).trim());
+    const question = say('question', true, 'answer '.repeat(145).trim());
+
+    test("a boundary on the reply's empty placeholder keeps the user's message", () => {
+      const result = assemble({
+        preset,
+        character: card(150),
+        messages: [greeting, question, say('reply', false, '')],
+      });
+
+      expect(result.messages.at(-1)).toEqual({ role: 'user', content: question.mes });
+      expect(result.droppedMessages).toBe(1);
+      expect(result.tokenCounts.chatHistory).toBe(145);
+    });
+
+    test('continuing a long reply keeps the short message it answers', () => {
+      // The user's line crosses the first boundary, which therefore falls on the partial
+      // reply, close enough behind to be taken were the turn being answered not the limit.
+      const ask = say('ask', true, 'please answer me now');
+      const partial = say('reply', false, 'more '.repeat(140).trim());
+      const result = assemble({
+        preset,
+        // The continue nudge is nine more words of fixed prompt.
+        character: card(150, 9),
+        messages: [greeting, ask, partial],
+        generationType: 'continue',
+      });
+
+      expect(result.messages.filter((m) => m.role !== 'system')).toEqual([
+        { role: 'user', content: ask.mes },
+        { role: 'assistant', content: partial.mes },
+      ]);
+      expect(result.droppedMessages).toBe(1);
+    });
   });
 
   test('budget is max_context minus max_tokens', () => {
@@ -2088,6 +2277,24 @@ describe('the story-memory slot', () => {
     const indexOf = (result: typeof before, needle: string) =>
       result.messages.findIndex((message) => message.content.includes(needle));
     expect(indexOf(before, 'The Cellar')).toBeLessThan(indexOf(before, 'next reply'));
+  });
+
+  test('by default a new recall leaves the card and the older history byte-identical', () => {
+    const turn = (recall: string) =>
+      assemble({
+        messages: makeMessages(6),
+        memoryText: recall,
+        memoryMode: 'nexus',
+        memorySettings: DEFAULT_NEXUS,
+      });
+    const first = turn('## The Cellar\nThe gate is open.');
+    const next = turn('## The Attic\nThe lamp is lit.');
+    const diverges = first.messages.findIndex(
+      (message, i) => JSON.stringify(message) !== JSON.stringify(next.messages[i]),
+    );
+    const firstHistory = first.origins.findIndex((o) => o.length === 1 && o[0] === 'chatHistory');
+    // Everything a provider cached up to here is still valid next turn.
+    expect(diverges).toBeGreaterThan(firstHistory + 1);
   });
 
   test('memories can be injected at depth', () => {

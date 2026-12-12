@@ -1,8 +1,11 @@
+import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
+import { type ChatSaveInput, type ChatStore, createChatStore } from '@server/lib/chats.ts';
+import { createSchema } from '@server/lib/db.ts';
 import { type MessageState, userMessage } from '@shared/chat/message.ts';
 import type { ChatSaveBody, ChatSaveRecord } from '@shared/chat/save.ts';
 import { ApiError } from '../../lib/api.ts';
-import { ChatSaveQueue } from './chatPersistence.ts';
+import { ChatSaveQueue, type ChatSaveTransport } from './chatPersistence.ts';
 
 function state(id: string, text = 'hi'): MessageState {
   return userMessage(id, 'User', text, null);
@@ -25,10 +28,12 @@ function record(
   };
 }
 
-function staleError(currentRevision: number): ApiError {
+/** A 409 as the route sends it: the server's revision and the save that wrote it. */
+function staleError(currentRevision: number, currentSaveId: string | null = null): ApiError {
   return new ApiError('Chat changed elsewhere.', 409, {
     code: 'stale_revision',
     currentRevision,
+    currentSaveId,
   });
 }
 
@@ -102,43 +107,53 @@ describe('ChatSaveQueue', () => {
     expect(bodies[1]!.upsert?.map((m) => m.id)).toEqual(['b']);
   });
 
-  test('a stale delta retries once as the whole document at the reported revision', async () => {
+  test('a stale delta on its own lost save retries once as the whole document', async () => {
     const bodies: ChatSaveBody[] = [];
     const queue = new ChatSaveQueue(async (_chatId, body) => {
       bodies.push(body);
-      // The lost-ack case: the server holds an older revision than our base claims.
-      if (bodies.length === 1) throw staleError(1);
+      // Revision 3 landed, but its answer never arrived.
+      if (bodies.length === 1) throw new Error('offline');
+      // So revision 4, computed against 2, finds the server holding our own 3.
+      if (bodies.length === 2) throw staleError(3, 'save-chat-3');
     }, 60_000);
     const metadata = { persona: 'p1' };
     const a = state('a');
     const b = state('b');
     queue.adopt('chat', 2, { title: 'chat title', metadata, states: [a] });
     queue.schedule(record('chat', 3, [a, b], { metadata }));
+    await expect(queue.flush('chat')).rejects.toThrow('offline');
+    queue.schedule(record('chat', 4, [a, b, state('c')], { metadata }));
 
     await queue.flush('chat');
 
-    expect(bodies).toHaveLength(2);
-    expect(bodies[0]!.baseRevision).toBe(2);
-    expect(bodies[1]).toMatchObject({
-      baseRevision: 1,
+    expect(bodies).toHaveLength(3);
+    expect(bodies[1]).toMatchObject({ revision: 4, baseRevision: 2 });
+    expect(bodies[2]).toMatchObject({
+      revision: 4,
+      baseRevision: 3,
       title: 'chat title',
       metadata,
-      order: ['a', 'b'],
+      order: ['a', 'b', 'c'],
     });
-    expect(bodies[1]!.upsert).toHaveLength(2);
+    expect(bodies[2]!.upsert).toHaveLength(3);
   });
 
-  test('a stale answer at the save\u2019s own revision is a real conflict, not retried', async () => {
-    let attempts = 0;
-    const queue = new ChatSaveQueue(async () => {
-      attempts++;
-      throw staleError(3);
-    }, 60_000);
-    queue.adopt('chat', 2, { title: 'chat title', metadata: {}, states: [] });
-    queue.schedule(record('chat', 3, [state('a')]));
+  test('a stale answer naming another writer’s save is a conflict, not retried', async () => {
+    // Another tab saved revision 1; this one, two edits on, holds revision 2.
+    for (const writer of ['other-tab-1', null]) {
+      let attempts = 0;
+      const queue = new ChatSaveQueue(async () => {
+        attempts++;
+        throw staleError(1, writer);
+      }, 60_000);
+      queue.adopt('chat', 0, { title: 'chat title', metadata: {}, states: [] });
+      queue.schedule(record('chat', 2, [state('a'), state('b')]));
 
-    await expect(queue.flush('chat')).rejects.toThrow('Chat changed elsewhere.');
-    expect(attempts).toBe(1);
+      await expect(queue.flush('chat')).rejects.toThrow('Chat changed elsewhere.');
+      expect(attempts).toBe(1);
+      // Both versions survive: the server keeps its own, the queue keeps this one.
+      expect(queue.holds('chat')).toBe(true);
+    }
   });
 
   test('a failed save keeps its record and its idempotency token for the retry', async () => {
@@ -218,5 +233,185 @@ describe('ChatSaveQueue', () => {
     expect(bodies[0]!.upsert).toHaveLength(1);
     expect(bodies[0]!.title).toBe('chat title');
     expect(bodies[0]!.metadata).toBeDefined();
+  });
+  test('browsing many chats retains no transcripts once they are released', async () => {
+    const queue = new ChatSaveQueue(async () => {}, 60_000);
+    const messages = Array.from({ length: 1000 }, (_, i) => state(`m${i}`));
+    for (let i = 0; i < 100; i++) {
+      const chatId = `chat-${i}`;
+      queue.adopt(chatId, 1, { title: 'title', metadata: {}, states: messages });
+      queue.schedule(record(chatId, 2, [...messages, state(`new-${i}`)]));
+      await queue.flush(chatId);
+      queue.release(chatId);
+    }
+    expect(Array.from({ length: 100 }, (_, i) => queue.holds(`chat-${i}`))).not.toContain(true);
+  });
+
+  test('a released chat still has unsaved changes saved, then lets them go', async () => {
+    const bodies: ChatSaveBody[] = [];
+    let fail = true;
+    const queue = new ChatSaveQueue(async (_chatId, body) => {
+      if (fail) throw new Error('offline');
+      bodies.push(body);
+    }, 60_000);
+    queue.adopt('chat', 1, { title: 'chat title', metadata: {}, states: [state('a')] });
+    queue.schedule(record('chat', 2, [state('a'), state('b')]));
+    await expect(queue.flush('chat')).rejects.toThrow('offline');
+
+    queue.release('chat');
+    // Dirty: the record and its base stay until a save lands.
+    expect(queue.holds('chat')).toBe(true);
+
+    fail = false;
+    await queue.retry('chat');
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toMatchObject({ revision: 2, baseRevision: 1 });
+    expect(queue.holds('chat')).toBe(false);
+  });
+
+  test('a release during an in-flight save waits for it to settle', async () => {
+    let finish: () => void = () => {};
+    const queue = new ChatSaveQueue(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+      60_000,
+    );
+    queue.adopt('chat', 1, { title: 'chat title', metadata: {}, states: [] });
+    queue.schedule(record('chat', 2, [state('a')]));
+    const flushing = queue.flush('chat');
+    queue.release('chat');
+    expect(queue.holds('chat')).toBe(true);
+
+    finish();
+    await flushing;
+    expect(queue.holds('chat')).toBe(false);
+  });
+
+  test('reopening a released chat keeps its revision and diffs against the new load', async () => {
+    const bodies: ChatSaveBody[] = [];
+    const queue = new ChatSaveQueue(async (_chatId, body) => {
+      bodies.push(body);
+    }, 60_000);
+    const a = state('a');
+    queue.adopt('chat', 1, { title: 'chat title', metadata: {}, states: [] });
+    queue.schedule(record('chat', 2, [a]));
+    await queue.flush('chat');
+    queue.release('chat');
+
+    // A stale record for the released chat is still refused by revision.
+    queue.schedule(record('chat', 2, [state('stale')]));
+    await queue.flush('chat');
+    expect(bodies).toHaveLength(1);
+
+    queue.adopt('chat', 2, { title: 'chat title', metadata: {}, states: [a] });
+    queue.schedule(record('chat', 3, [a, state('b')]));
+    await queue.flush('chat');
+
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]).toMatchObject({ revision: 3, baseRevision: 2 });
+    expect(bodies[1]!.upsert?.map((m) => m.id)).toEqual(['b']);
+  });
+
+  test('a released chat saved without a reload sends the whole document at its acked revision', async () => {
+    const bodies: ChatSaveBody[] = [];
+    const queue = new ChatSaveQueue(async (_chatId, body) => {
+      bodies.push(body);
+    }, 60_000);
+    queue.adopt('chat', 1, { title: 'chat title', metadata: {}, states: [] });
+    queue.schedule(record('chat', 2, [state('a')]));
+    await queue.flush('chat');
+    queue.release('chat');
+
+    // A background writer (the summary, say) saving the chat after it was left.
+    queue.schedule(record('chat', 3, [state('a'), state('b')]));
+    await queue.flush('chat');
+
+    expect(bodies[1]).toMatchObject({ revision: 3, baseRevision: 2, order: ['a', 'b'] });
+    expect(bodies[1]!.upsert).toHaveLength(2);
+    expect(queue.holds('chat')).toBe(false);
+  });
+});
+
+/*
+ * The queue wired to the real chat store, so the compare-and-swap and the save token are
+ * the server's own. One queue is one tab.
+ */
+describe('ChatSaveQueue against the chat store', () => {
+  function storeTransport(store: ChatStore): ChatSaveTransport {
+    return async (chatId, body) => {
+      // The wire: the store sees parsed JSON, never the queue's own objects.
+      const result = store.saveChat(chatId, JSON.parse(JSON.stringify(body)) as ChatSaveInput);
+      if (result.kind === 'saved') return result.ack;
+      if (result.kind === 'notFound') throw new ApiError('Chat not found.', 404, null);
+      throw new ApiError('Chat changed elsewhere.', 409, {
+        error: 'Chat changed elsewhere.',
+        ...result.conflict,
+      });
+    };
+  }
+
+  function openStore() {
+    const database = new Database(':memory:');
+    database.exec('PRAGMA foreign_keys = ON');
+    createSchema(database);
+    const store = createChatStore(database, { backupDir: null });
+    const chat = store.createChat({ characterId: 'Seraphina.png', title: 'Two tabs' });
+    const base = { title: chat.title, metadata: chat.metadata, states: [] };
+    const ids = () => store.getChat(chat.id)!.messages.map((message) => message.id);
+    return { store, chat, base, ids };
+  }
+
+  test('a second tab cannot overwrite the first by having made more edits', async () => {
+    const { store, chat, base, ids } = openStore();
+    const tabA = new ChatSaveQueue(storeTransport(store), 60_000);
+    const tabB = new ChatSaveQueue(storeTransport(store), 60_000);
+    tabA.adopt(chat.id, chat.revision, base);
+    tabB.adopt(chat.id, chat.revision, base);
+    const head = { title: base.title, metadata: base.metadata };
+
+    tabA.schedule(record(chat.id, 1, [state('from-a')], { ...head, saveId: 'a-1' }));
+    await tabA.flush(chat.id);
+
+    // Two edits in the other tab: its record is a revision past the server's.
+    const b1 = state('from-b-1');
+    tabB.schedule(record(chat.id, 1, [b1], { ...head, saveId: 'b-1' }));
+    tabB.schedule(record(chat.id, 2, [b1, state('from-b-2')], { ...head, saveId: 'b-2' }));
+    await expect(tabB.flush(chat.id)).rejects.toThrow('Chat changed elsewhere.');
+
+    // The first tab's message survives, and the second tab still holds its own edits.
+    expect(ids()).toEqual(['from-a']);
+    expect(store.getChat(chat.id)!.revision).toBe(1);
+    expect(tabB.holds(chat.id)).toBe(true);
+  });
+
+  test('a save that landed without its answer is recovered by the next one', async () => {
+    const { store, chat, base, ids } = openStore();
+    const transport = storeTransport(store);
+    let loseAnswer = true;
+    const tab = new ChatSaveQueue(async (chatId, body, options) => {
+      const ack = await transport(chatId, body, options);
+      if (loseAnswer) {
+        loseAnswer = false;
+        throw new Error('network dropped the response');
+      }
+      return ack;
+    }, 60_000);
+    tab.adopt(chat.id, chat.revision, base);
+    const head = { title: base.title, metadata: base.metadata };
+
+    const a = state('a');
+    tab.schedule(record(chat.id, 1, [a], { ...head, saveId: 'tab-1' }));
+    await expect(tab.flush(chat.id)).rejects.toThrow('network dropped the response');
+    expect(ids()).toEqual(['a']);
+
+    // The server holds this tab's own revision 1; the delta claims base 0, so the queue
+    // retries the whole document on top of it.
+    tab.schedule(record(chat.id, 2, [a, state('b')], { ...head, saveId: 'tab-2' }));
+    await tab.flush(chat.id);
+
+    expect(ids()).toEqual(['a', 'b']);
+    expect(store.getChat(chat.id)!.revision).toBe(2);
   });
 });
