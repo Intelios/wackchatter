@@ -5,7 +5,12 @@ import type { ApiMessage, ChatMessage, PersistentGuide } from '../types/chat.ts'
 import { CHARACTER_NAMES_BEHAVIOR, INJECTION_POSITION } from '../types/preset.ts';
 import type { RegexScript } from '../types/regex.ts';
 import { REGEX_PLACEMENT, REGEX_SUBSTITUTE } from '../types/regex.ts';
-import { assemblePrompt, DEFAULT_USER_NAME, parseExampleDialogue } from './assemble.ts';
+import {
+  assemblePrompt,
+  DEFAULT_USER_NAME,
+  historyTrimStep,
+  parseExampleDialogue,
+} from './assemble.ts';
 import { createDefaultPreset } from './defaults.ts';
 import { setPromptOrder, updatePrompt } from './preset-io.ts';
 import type { TokenCounter } from './token-cache.ts';
@@ -798,11 +803,73 @@ describe('token budget', () => {
     });
   });
 
+  describe('a tight budget keeps most of the history that fits', () => {
+    // A 1700-word card in a 2000-token budget leaves the history 300. A step of a tenth of
+    // the whole budget would be two thirds of that, and holding the start still could give
+    // up most of the history that fits; the step is a tenth of the history's own room.
+    const preset = {
+      ...setPromptOrder(createDefaultPreset(), [
+        { identifier: 'charDescription', enabled: true },
+        { identifier: 'chatHistory', enabled: true },
+      ]),
+      openai_max_context: 2000,
+      openai_max_tokens: 0,
+      openai_max_tokens_unlimited: false,
+      new_chat_prompt: '',
+    };
+    const card = (words: number) => makeCharacter({ description: 'leaf '.repeat(words).trim() });
+    const long = (count: number): ChatMessage[] =>
+      makeMessages(count).map((message, i) => ({
+        ...message,
+        mes: `turn ${i} ${'and the forest answered softly '.repeat(2).trim()}`,
+      }));
+    test('no turn gives up more than a quarter of the history room', () => {
+      for (let count = 40; count < 80; count += 1) {
+        const result = assemble({ preset, character: card(1700), messages: long(count) });
+        expect(result.droppedMessages).toBeGreaterThan(0);
+        expect(result.tokenCounts.chatHistory).toBeGreaterThanOrEqual(0.75 * 300);
+      }
+    });
+  });
+
+  describe('the spacing of history boundaries', () => {
+    test('a history with nearly the whole budget keeps a tenth of the budget', () => {
+      expect(historyTrimStep(2000, 2000)).toBe(200);
+      expect(historyTrimStep(2000, 1500)).toBe(200);
+    });
+
+    test('a smaller room gets a step within √2 of a tenth of it', () => {
+      for (const room of [1200, 800, 500, 300, 120, 40]) {
+        const step = historyTrimStep(2000, room);
+        expect(step).toBeGreaterThanOrEqual((0.1 * room) / Math.SQRT2 - 1e-9);
+        expect(step).toBeLessThanOrEqual(0.1 * room * Math.SQRT2 + 1e-9);
+      }
+    });
+
+    test('a room that changes size a little keeps its step', () => {
+      // Lore and recall change size from turn to turn; a step that followed them would
+      // shift every boundary, and the cache with them.
+      expect(new Set([290, 300, 310, 340].map((room) => historyTrimStep(2000, room))).size).toBe(1);
+    });
+
+    test('a smaller step only adds boundaries: every old one is still one', () => {
+      const coarse = historyTrimStep(2000, 1000);
+      const fine = historyTrimStep(2000, 300);
+      expect(coarse / fine).toBe(2 ** Math.round(Math.log2(coarse / fine)));
+    });
+
+    test('no room at all still gives a usable step', () => {
+      expect(historyTrimStep(2000, 0)).toBe(1);
+      expect(historyTrimStep(5, 5)).toBe(1);
+    });
+  });
+
   describe('holding the start still never gives up the turn being answered', () => {
-    // A 1000-token budget puts a boundary every 100 "stable size" units (about four
-    // characters each). A 930-word description leaves room for the user's 40 words but not
-    // the greeting's 60, and the greeting plus the user's message cross the first boundary,
-    // so it falls on the message after the user's: the reply being generated.
+    // 150 tokens of history room in a 1000-token budget puts a boundary every 12.5 "stable
+    // size" units (about four characters each). A 9-word greeting stays below the first one
+    // and does not fit, so the history must start at the user's message; the next boundary
+    // falls on whatever follows it — the reply's placeholder, or the partial reply a continue
+    // extends — and starting there would send the request without what it answers.
     const preset = {
       ...setPromptOrder(createDefaultPreset(), [
         { identifier: 'charDescription', enabled: true },
@@ -813,7 +880,9 @@ describe('token budget', () => {
       openai_max_tokens_unlimited: false,
       new_chat_prompt: '',
     };
-    const character = makeCharacter({ description: 'leaf '.repeat(930).trim() });
+    /** A card leaving the history `room`, after `taken` words of other fixed prompt. */
+    const card = (room: number, taken = 0) =>
+      makeCharacter({ description: 'leaf '.repeat(1000 - room - taken).trim() });
     const say = (id: string, is_user: boolean, mes: string): ChatMessage => ({
       id,
       name: is_user ? 'User' : 'Seraphina',
@@ -822,32 +891,37 @@ describe('token budget', () => {
       mes,
       send_date: new Date().toISOString(),
     });
-    const greeting = say('greeting', false, 'bark '.repeat(60).trim());
-    const question = say('question', true, 'please answer me now '.repeat(10).trim());
+    const greeting = say('greeting', false, 'bark '.repeat(9).trim());
+    const question = say('question', true, 'answer '.repeat(145).trim());
 
     test("a boundary on the reply's empty placeholder keeps the user's message", () => {
       const result = assemble({
         preset,
-        character,
+        character: card(150),
         messages: [greeting, question, say('reply', false, '')],
       });
 
       expect(result.messages.at(-1)).toEqual({ role: 'user', content: question.mes });
       expect(result.droppedMessages).toBe(1);
-      expect(result.tokenCounts.chatHistory).toBe(40);
+      expect(result.tokenCounts.chatHistory).toBe(145);
     });
 
-    test('continuing a reply keeps the message it answers', () => {
+    test('continuing a long reply keeps the short message it answers', () => {
+      // The user's line crosses the first boundary, which therefore falls on the partial
+      // reply, close enough behind to be taken were the turn being answered not the limit.
+      const ask = say('ask', true, 'please answer me now');
+      const partial = say('reply', false, 'more '.repeat(140).trim());
       const result = assemble({
         preset,
-        character,
-        messages: [greeting, question, say('reply', false, 'the answer is')],
+        // The continue nudge is nine more words of fixed prompt.
+        character: card(150, 9),
+        messages: [greeting, ask, partial],
         generationType: 'continue',
       });
 
       expect(result.messages.filter((m) => m.role !== 'system')).toEqual([
-        { role: 'user', content: question.mes },
-        { role: 'assistant', content: 'the answer is' },
+        { role: 'user', content: ask.mes },
+        { role: 'assistant', content: partial.mes },
       ]);
       expect(result.droppedMessages).toBe(1);
     });

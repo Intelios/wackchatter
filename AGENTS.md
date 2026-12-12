@@ -71,8 +71,9 @@ including side-chat provenance.
 context (`models/modelContext.ts`), never a setting. Filing never overwrites blind: a block into
 a field that already holds something goes through the compare first. **Existing-card sessions have a durable full-card baseline and their own inherited portrait.**
 The accepted working card is pinned in every main request (also for new cards), last, as
-user-role application data after the conversation — instructions and examples are the one
-system message, so filing never invalidates the cached conversation; side chat
+user-role application data closing the latest user turn (a turn of its own only when the
+conversation ends on a reply, so roles always alternate) — instructions and examples are the
+one system message, so filing never invalidates the cached conversation; side chat
 freezes it when opened/reset. Suggestions still require filing and replacements require
 compare. Alternate scenarios are Alternate Greetings. Finish primarily updates the current
 `targetAvatar`, with Create a new character available separately; a copy becomes the new
@@ -198,10 +199,13 @@ committed runtime per request**, `greeting.ts` uses a **fresh runtime per call, 
   re-rolls per occurrence; `{{pick}}` is the seeded alternative.
 - Budget is `openai_max_context - responseReserve(preset)` (`openai_max_tokens` when capped);
   history packs **newest-first** and stops at the first message that doesn't fit. Once anything
-  is dropped, the start snaps forward to the next stable boundary (`HISTORY_TRIM_SHARE`, a tenth
-  of the budget, anchored at the transcript's first message), so a full chat's start holds for
-  many turns and its prompt cache survives. The snap never passes the latest user message that
-  fit — a boundary can fall on the reply's own empty placeholder. A chat that fits is untouched.
+  is dropped, the start snaps forward to the next stable boundary, anchored at the transcript's
+  first message, so a full chat's start holds for many turns and its prompt cache survives.
+  Boundaries are about a tenth of the history's own room apart (`historyTrimStep`: the
+  budget's tenth, halved until within √2 of that), never of the whole budget, so a big card
+  cannot cost most of the history; halving keeps the step still as lore and recall change
+  size. The snap never passes the latest user message that fit — a boundary can fall on the
+  partial reply a continue extends. A chat that fits is untouched.
 - **The app never caps a reply on its own** (`shared/providers/responseLength.ts`). Only a
   preset with a cap sends `max_tokens`; new presets start with `openai_max_tokens_unlimited`
   (not in `PRESET_DEFAULTS`, so imports keep their number). Summary, recap, Nexus, the

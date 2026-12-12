@@ -158,6 +158,31 @@ describe('the assistant sees the accepted working card', () => {
     expect(Object.keys(stash)).toContain('description');
   });
 
+  test('the card rides at the end of the latest user turn, so roles still alternate', () => {
+    const block = 'Current card {{char}}';
+    const prompt = build([user('a', 'Hello.'), assistant('b', 'Hi.'), user('c', 'Again.')], {
+      draftBlock: block,
+    });
+    expect(prompt.messages).toEqual([
+      { role: 'system', content: 'You are a design partner.' },
+      { role: 'user', content: 'Hello.' },
+      { role: 'assistant', content: 'Hi.' },
+      { role: 'user', content: `Again.\n\n${draftReference(block).content}` },
+    ]);
+    // Next request that turn is plain again, so the cache stops at the reply before it.
+    expect(prompt.cachePoints).toEqual([0, 2]);
+    const { system, examples, draft, transcript } = prompt.tokenCounts;
+    expect(system + examples + draft + transcript + words.countChat([])).toBe(prompt.totalTokens);
+  });
+
+  test('a conversation that ends on a reply gets the card as a turn of its own', () => {
+    const block = 'Current card {{char}}';
+    const prompt = build([user('a', 'Hello.'), assistant('b', 'Hi.')], { draftBlock: block });
+    expect(prompt.messages.at(-2)).toEqual({ role: 'assistant', content: 'Hi.' });
+    expect(prompt.messages.at(-1)).toEqual(draftReference(block));
+    expect(prompt.cachePoints).toEqual([0, 2]);
+  });
+
   test('the live card remains pinned when older suggestions fall out of context', () => {
     // The card's data lead is 24 words of the budget.
     const prompt = build([user('old', 'old suggestion '.repeat(50)), user('new', 'Help')], {

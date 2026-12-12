@@ -74,6 +74,33 @@ describe('Preset Co-Creator duplicate report data', () => {
     expect(original).toEqual(before);
   });
 
+  test('a prompt-cache-marked copy of the assembled prompt is still sent once', () => {
+    // Claude on OpenRouter: the bench sends the same messages with cache marks on them.
+    const original = report();
+    const marked = original.evidence!.messages.map((message) => ({
+      ...message,
+      content: [{ type: 'text', text: message.content, cache_control: { type: 'ephemeral' } }],
+    }));
+    original.evidence!.body!.messages = marked;
+    const payload = presetReportWireData(original);
+    expect(payload.evidence?.body).toEqual({ model: 'test-model', temperature: 0.5 });
+    expect(payload.evidence?.messages).toEqual(original.evidence!.messages);
+    // The saved evidence keeps exactly what went over the wire.
+    expect(original.evidence!.body!.messages).toEqual(marked);
+  });
+
+  test('a marked provider prompt whose text differs is preserved', () => {
+    const original = report();
+    original.evidence!.body!.messages = [
+      {
+        role: 'system',
+        content: [{ type: 'text', text: 'Different', cache_control: { type: 'ephemeral' } }],
+      },
+    ];
+    const payload = presetReportWireData(original);
+    expect(payload.evidence?.body?.messages).toEqual(original.evidence!.body!.messages);
+  });
+
   test('different assembled and provider messages are both preserved', () => {
     const original = report();
     original.evidence!.body!.messages = [{ role: 'system', content: 'Different provider prompt' }];

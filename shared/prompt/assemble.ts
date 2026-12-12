@@ -422,16 +422,37 @@ function applyContinue(
 }
 
 /**
- * How far apart, as a share of the prompt budget, a full chat's history may start.
+ * How far apart, as a share of the room the history has, a full chat's history may start.
  *
  * Every prompt-caching provider reuses a prefix only while it is byte-identical. Dropping
  * exactly the oldest message that no longer fits moves the start of the history every
  * single turn once a chat outgrows its context, and with it every cached token after the
- * card. Starting at the next boundary instead holds the start still until a tenth of the
- * budget's worth of new messages has arrived: at most that much context goes unused, and
- * the history is re-read in full once per boundary rather than once per turn.
+ * card. Starting at the next boundary instead holds the start still until about a tenth of
+ * the history's room in new messages has arrived: at most that much context goes unused,
+ * and the history is re-read in full once per boundary rather than once per turn.
  */
 export const HISTORY_TRIM_SHARE = 0.1;
+
+/**
+ * The spacing of history boundaries for a prompt budget and the room its history has.
+ *
+ * A tenth of the history's room, not of the budget: when the card and lore fill most of
+ * the budget, a tenth of the budget is most of the history, and holding the start still
+ * would give up most of the context the model has left. Such a history is small, so
+ * re-reading it at each boundary costs little; the fixed prompt before it stays cached
+ * whatever the history does.
+ *
+ * The room moves a little every turn (lore and recall change size), and a step that
+ * followed it would shift every boundary with it. So the step is a tenth of the budget,
+ * halved until it is within a factor of √2 of a tenth of the room: it changes only when the
+ * room crosses one of those lines, and halving keeps the old boundaries among the new ones.
+ */
+export function historyTrimStep(maxPromptTokens: number, historyRoom: number): number {
+  const base = maxPromptTokens * HISTORY_TRIM_SHARE;
+  if (historyRoom <= 0 || base <= 1) return 1;
+  const halvings = Math.max(0, Math.round(Math.log2(maxPromptTokens / historyRoom)));
+  return Math.max(1, base / 2 ** halvings);
+}
 
 /**
  * A size for spacing history boundaries: proportional to tokens, and a function of the
@@ -452,7 +473,7 @@ function stableSize(text: string): number {
 /**
  * Where a history that does not fit should start: the first boundary at or after `minStart`
  * (the oldest message the budget can hold), boundaries falling wherever the running size of
- * the transcript from its first message crosses a multiple of the step. Anchored at the
+ * the transcript from its first message crosses a multiple of the step (`historyTrimStep`). Anchored at the
  * transcript's start, so a new turn never moves a boundary. Falls back to `minStart` when no
  * boundary is left by `maxStart`, or when the next one would give up more than two steps of
  * context.
@@ -466,9 +487,8 @@ function stableHistoryStart(
   visible: readonly ChatMessage[],
   minStart: number,
   maxStart: number,
-  maxPromptTokens: number,
+  step: number,
 ): number {
-  const step = Math.max(1, Math.floor(maxPromptTokens * HISTORY_TRIM_SHARE));
   let running = 0;
   let previousBand = -1;
   let unused = 0;
@@ -1196,6 +1216,8 @@ export function assemblePrompt(options: AssembleOptions): AssembleResult {
   const regexCache = createRegexCompileCache();
 
   if (historySlotIndex !== -1) {
+    // What the history may fill: the budget less the fixed prompt and the examples.
+    const historyRoom = maxPromptTokens - currentPromptTokens;
     for (let i = visible.length - 1; i >= 0; i--) {
       const message = visible[i]!;
       const substituted = substitute(message.mes, `message:${message.id}`);
@@ -1256,7 +1278,12 @@ export function assemblePrompt(options: AssembleOptions): AssembleResult {
     // message that did): that is the turn the reply answers.
     const maxStart = packedFrom.findLast((index) => visible[index]!.is_user) ?? packedFrom.at(-1);
     if (droppedMessages > 0 && maxStart !== undefined) {
-      const start = stableHistoryStart(visible, droppedMessages, maxStart, maxPromptTokens);
+      const start = stableHistoryStart(
+        visible,
+        droppedMessages,
+        maxStart,
+        historyTrimStep(maxPromptTokens, historyRoom),
+      );
       let released = 0;
       while (packedFrom.length && packedFrom[0]! < start) {
         packedFrom.shift();

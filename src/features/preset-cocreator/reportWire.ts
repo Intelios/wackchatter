@@ -1,3 +1,4 @@
+import { withoutCachePoints } from '@shared/providers/promptCache.ts';
 import type { ChatMessage } from '@shared/types/chat.ts';
 import type {
   PresetTestBatch,
@@ -42,9 +43,12 @@ export function presetReportWireData(report: PresetTestReport): PresetReportWire
   }
   const evidence = wire.evidence;
   if (evidence) {
+    // A test on Claude through OpenRouter sends the assembled messages with prompt-cache
+    // marks on them (testing.ts). The marks are wire framing, not prompt text, so that copy
+    // is the same prompt and goes once like any other.
     if (
       Array.isArray(evidence.body?.messages) &&
-      identical(evidence.body.messages, evidence.messages)
+      identical(withoutCachePoints(evidence.body.messages), evidence.messages)
     ) {
       delete evidence.body.messages;
     }

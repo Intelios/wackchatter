@@ -9,6 +9,7 @@ import {
   rerollShare,
   usesExplicitCaching,
   withCachePoints,
+  withoutCachePoints,
 } from './promptCache.ts';
 
 describe('who marks the cache', () => {
@@ -68,6 +69,32 @@ describe('marking messages', () => {
     const indices = marked.flatMap((m, i) => (Array.isArray(m.content) ? [i] : []));
     expect(indices).toEqual([4, 5, 6, 7]);
     expect(indices).toHaveLength(MAX_CACHE_POINTS);
+  });
+
+  test('reading a marked body back gives the plain messages again', () => {
+    for (const lifetime of ['5m', '1h'] as const) {
+      expect(withoutCachePoints(withCachePoints(messages, [0, 1, 4], lifetime))).toEqual(messages);
+    }
+  });
+
+  test('only a single marked text part is unwrapped', () => {
+    const other = [
+      { role: 'user', content: [{ type: 'text', text: 'no mark' }] },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'a', cache_control: { type: 'ephemeral' } },
+          { type: 'text', text: 'b' },
+        ],
+      },
+      {
+        role: 'user',
+        content: [{ type: 'image_url', image_url: 'x', cache_control: { type: 'ephemeral' } }],
+      },
+      'not a message',
+      null,
+    ];
+    expect(withoutCachePoints(other)).toEqual(other);
   });
 });
 

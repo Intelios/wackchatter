@@ -98,6 +98,29 @@ export function withCachePoints<T extends { content: unknown }>(
   );
 }
 
+/**
+ * Undo `withCachePoints` on messages read back as data (a saved request body): a single
+ * marked text part becomes its plain string again. Marks are wire framing, not prompt text,
+ * so two prompts that differ only by them say the same thing. Anything else is left as it is.
+ */
+export function withoutCachePoints(messages: readonly unknown[]): unknown[] {
+  return messages.map((message) => {
+    if (!message || typeof message !== 'object') return message;
+    const content = (message as { content?: unknown }).content;
+    if (!Array.isArray(content) || content.length !== 1) return message;
+    const part = content[0] as Partial<CachedTextPart> | null;
+    if (
+      part?.type !== 'text' ||
+      typeof part.text !== 'string' ||
+      !part.cache_control ||
+      Object.keys(part).length !== 3
+    ) {
+      return message;
+    }
+    return { ...message, content: part.text };
+  });
+}
+
 /** A transcript message as `assemblePrompt` labels it, as opposed to anything it injected. */
 function isTranscript(origin: readonly string[] | undefined): boolean {
   return origin?.length === 1 && origin[0] === 'chatHistory';

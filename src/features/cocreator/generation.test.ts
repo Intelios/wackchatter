@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { blankCardData } from '@shared/card/blank.ts';
 import { assistantPlaceholder, setText, userMessage } from '@shared/chat/message.ts';
-import { cocreatorContextLimit } from '@shared/cocreator/generation.ts';
+import { CONTINUE_DESIGN_REPLY, cocreatorContextLimit } from '@shared/cocreator/generation.ts';
 import { captureSideSnapshot } from '@shared/cocreator/sideChat.ts';
 import { createDefaultPreset } from '@shared/prompt/defaults.ts';
 import type { TokenCounter } from '@shared/prompt/token-cache.ts';
@@ -104,12 +104,19 @@ describe('design generation requests and recovery', () => {
         expect(systems[0]!.content).toContain(`${name} first message {{user}}.`);
       }
       expect(systems[0]!.content).not.toContain('Unselected scenario.');
-      // The card is the last thing the model reads, labelled as data rather than a request.
+      // The card is the last thing the model reads, labelled as data rather than a request,
+      // at the end of the user turn it follows rather than a second user turn of its own.
       const card = result.body.messages.at(-1)!;
       expect(card.role).toBe('user');
-      expect(card.content).toBe(`${DRAFT_REFERENCE_LEAD}\n\n${draftBlock}`);
-      expect(card.content).toContain('Kohana accepted description.');
-      expect(card.content).toContain('Kohana alternate greeting.');
+      expect(text(card).endsWith(`\n\n${DRAFT_REFERENCE_LEAD}\n\n${draftBlock}`)).toBe(true);
+      expect(text(card)).toContain('Kohana accepted description.');
+      expect(text(card)).toContain('Kohana alternate greeting.');
+      expect(
+        text(card).startsWith(mode === 'continue' ? CONTINUE_DESIGN_REPLY : 'Write the character.'),
+      ).toBe(true);
+      // Strict chat templates refuse two turns of one role in a row.
+      const roles = result.body.messages.map((m) => m.role);
+      expect(roles.some((role, i) => i > 0 && role === roles[i - 1])).toBe(false);
     },
   );
 
