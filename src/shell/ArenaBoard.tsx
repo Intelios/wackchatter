@@ -853,9 +853,15 @@ function RaceChart({
   const grid: number[] = [];
   const gstep = hi - lo > 400 ? 100 : 50;
   for (let v = lo; v <= hi; v += gstep) grid.push(v);
-  const dates = [0, 1, 2, 3].map((k) =>
-    Math.min(view.ordered.length - 1, Math.round((k / 3) * (view.ordered.length - 1))),
-  );
+  // Four ticks, unless a short history rounds two onto the same round: they would draw the
+  // same label in the same place, and share a key.
+  const dates = [
+    ...new Set(
+      [0, 1, 2, 3].map((k) =>
+        Math.min(view.ordered.length - 1, Math.round((k / 3) * (view.ordered.length - 1))),
+      ),
+    ),
+  ];
   const first = view.ordered[0]?.created ?? 0;
   const span = (view.ordered.at(-1)?.created ?? 0) - first;
   const when = (at: number) =>
