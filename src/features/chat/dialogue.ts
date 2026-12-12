@@ -35,7 +35,7 @@ export function dialogueRanges(text: string, eligible?: readonly boolean[]): Dia
 
 /** Return false inside Markdown code spans and fences without parsing the rest of Markdown. */
 export function markdownEligibility(text: string): boolean[] {
-  const eligible = Array.from({ length: text.length }, () => true);
+  const eligible = new Array<boolean>(text.length).fill(true);
   let offset = 0;
   let fence: { marker: '`' | '~'; length: number } | null = null;
 
@@ -216,28 +216,86 @@ export function streamSegments(markdown: string): StreamSegment[] {
   }
   const points = [...cuts].sort((a, b) => a - b);
 
+  // Segment `i` spans points[i]..points[i + 1]. Every range boundary is a cut, so a
+  // segment lies wholly inside or wholly outside each range, and a range covers exactly
+  // the segments from its start point's slot up to its end point's slot. Marking those
+  // spans keeps this linear: testing every range against every segment made a long,
+  // heavily formatted reply quadratic on every streamed frame.
+  const count = points.length - 1;
+  const slot = new Map<number, number>();
+  for (let i = 0; i < points.length; i += 1) slot.set(points[i]!, i);
+
+  const hiddenDelta = new Int32Array(count + 1);
+  const dialogueDelta = new Int32Array(count + 1);
+  const mark = (delta: Int32Array, from: number, to: number) => {
+    if (from >= to) return;
+    delta[slot.get(from)!]! += 1;
+    delta[slot.get(to)!]! -= 1;
+  };
+  for (const range of emphasis) {
+    mark(hiddenDelta, range.delimStart, range.start);
+    mark(hiddenDelta, range.end, range.delimEnd);
+  }
+  for (const range of dialogue) mark(dialogueDelta, range.start, range.end);
+
+  // A segment lists each kind once, ordered by the first range in `emphasis` that covers
+  // it. Claiming segments in range order with a skip-ahead past claimed ones finds that
+  // first range without revisiting a segment, however deeply ranges nest.
+  const firstEm = new Int32Array(count).fill(-1);
+  const firstStrong = new Int32Array(count).fill(-1);
+  const freeEm = skipList(count);
+  const freeStrong = skipList(count);
+  emphasis.forEach((range, index) => {
+    if (range.start >= range.end) return;
+    const first = range.kind === 'em' ? firstEm : firstStrong;
+    const free = range.kind === 'em' ? freeEm : freeStrong;
+    const to = slot.get(range.end)!;
+    for (let i = nextFree(free, slot.get(range.start)!); i < to; i = nextFree(free, i + 1)) {
+      first[i] = index;
+      free[i] = i + 1;
+    }
+  });
+
   const segments: StreamSegment[] = [];
-  for (let i = 0; i < points.length - 1; i += 1) {
-    const start = points[i]!;
-    const end = points[i + 1]!;
-    if (start >= end) continue;
-    const kinds = new Set(
-      emphasis
-        .filter((range) => range.start <= start && end <= range.end)
-        .map((range) => range.kind),
-    );
+  let hidden = 0;
+  let inDialogue = 0;
+  for (let i = 0; i < count; i += 1) {
+    hidden += hiddenDelta[i]!;
+    inDialogue += dialogueDelta[i]!;
+    const em = firstEm[i]!;
+    const strong = firstStrong[i]!;
+    const kinds: EmphasisKind[] = [];
+    if (em >= 0 && (strong < 0 || em < strong)) kinds.push('em');
+    if (strong >= 0) kinds.push('strong');
+    if (em >= 0 && strong >= 0 && strong < em) kinds.push('em');
     segments.push({
-      text: markdown.slice(start, end),
-      hidden: emphasis.some(
-        (range) =>
-          (range.delimStart <= start && end <= range.start) ||
-          (range.end <= start && end <= range.delimEnd),
-      ),
-      dialogue: dialogue.some((range) => range.start <= start && end <= range.end),
-      emphasis: [...kinds],
+      text: markdown.slice(points[i]!, points[i + 1]!),
+      hidden: hidden > 0,
+      dialogue: inDialogue > 0,
+      emphasis: kinds,
     });
   }
   return segments;
+}
+
+/** Slots `0..count - 1`, each pointing at itself while unclaimed; `count` is the sentinel. */
+function skipList(count: number): Int32Array {
+  const next = new Int32Array(count + 1);
+  for (let i = 0; i <= count; i += 1) next[i] = i;
+  return next;
+}
+
+/** The first unclaimed slot at or after `from`, compressing the path it walked. */
+function nextFree(next: Int32Array, from: number): number {
+  let root = from;
+  while (next[root] !== root) root = next[root]!;
+  let cursor = from;
+  while (cursor !== root) {
+    const after = next[cursor]!;
+    next[cursor] = root;
+    cursor = after;
+  }
+  return root;
 }
 
 interface HastText {
