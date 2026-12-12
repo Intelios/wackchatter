@@ -11,7 +11,8 @@
  *    just the changed messages.
  *  - `baseRevision` is a compare-and-swap on the server row's revision: the delta means
  *    "this transcript minus that one", so it may only apply while the server still holds
- *    that one. A mismatch answers 409 and the queue retries once with a full body.
+ *    that one. A mismatch answers 409 naming the save that wrote the server's revision;
+ *    the queue retries once with a full body only when that save was its own.
  *  - `saveId` makes a redelivered save idempotent without comparing content: a pagehide
  *    keepalive and a normal flush can carry the same record, and the second one through
  *    acknowledges instead of conflicting or duplicating the write.

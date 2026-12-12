@@ -86,9 +86,12 @@ export function staleRevisionFrom(error: unknown): StaleChatRevision | null {
     return null;
   }
   const body = error.body as Partial<StaleChatRevision>;
-  return body.code === 'stale_revision' && typeof body.currentRevision === 'number'
-    ? { code: 'stale_revision', currentRevision: body.currentRevision }
-    : null;
+  if (body.code !== 'stale_revision' || typeof body.currentRevision !== 'number') return null;
+  return {
+    code: 'stale_revision',
+    currentRevision: body.currentRevision,
+    currentSaveId: typeof body.currentSaveId === 'string' ? body.currentSaveId : null,
+  };
 }
 
 async function requestResult<T>(

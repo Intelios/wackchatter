@@ -175,8 +175,10 @@ export async function handleChatRoute(
      * `order` + `upsert` describe the transcript delta (omitted for a metadata-only
      * save), `baseRevision` is the compare-and-swap the delta stands on, and `saveId`
      * makes a redelivery idempotent. The client computes the delta against the snapshot
-     * the server last acknowledged, so a stale answer can only mean the server moved —
-     * the client then retries once with the full document.
+     * the server last acknowledged, so a stale answer means the server moved. The answer
+     * names the save that moved it (`currentSaveId`): when that was the client's own save
+     * whose answer it lost, it retries once with the full document; otherwise it is a
+     * conflict.
      */
     if (method === 'PUT') {
       const body = await readJson<SaveBody>(request);

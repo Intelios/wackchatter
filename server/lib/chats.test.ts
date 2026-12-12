@@ -688,7 +688,7 @@ describe('incremental saves', () => {
 
     expect(result).toEqual({
       kind: 'stale',
-      conflict: { code: 'stale_revision', currentRevision: 1 },
+      conflict: { code: 'stale_revision', currentRevision: 1, currentSaveId: 's1' },
     });
     expect(store.getChat(created.id)!.title).toBe('first');
   });
@@ -712,13 +712,28 @@ describe('incremental saves', () => {
       title: 'rev2',
     });
 
+    // The answer names the save that wrote revision 1: only that save's own client may
+    // build on it unseen.
     expect(result).toEqual({
       kind: 'stale',
-      conflict: { code: 'stale_revision', currentRevision: 1 },
+      conflict: { code: 'stale_revision', currentRevision: 1, currentSaveId: 's1' },
     });
     const loaded = store.getChat(created.id)!;
     expect(loaded.title).toBe('rev1');
     expect(loaded.revision).toBe(1);
+  });
+
+  test('a stale answer on a revision no queued save wrote names no save', () => {
+    const created = store.createChat({ characterId: 'a.png', messages: [message()] });
+    acked(store.saveChat(created.id, { revision: 1, saveId: 's1', baseRevision: 0 }));
+    acked(store.updateChatMeta(created.id, { revision: 2, title: 'renamed' }));
+
+    const result = store.saveChat(created.id, { revision: 3, saveId: 's3', baseRevision: 1 });
+
+    expect(result).toEqual({
+      kind: 'stale',
+      conflict: { code: 'stale_revision', currentRevision: 2, currentSaveId: null },
+    });
   });
 
   test('an order naming a message the server does not hold is refused', () => {

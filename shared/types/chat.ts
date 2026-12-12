@@ -265,6 +265,13 @@ export interface Chat {
 export interface StaleChatRevision {
   code: 'stale_revision';
   currentRevision: number;
+  /**
+   * The token of the queued save that wrote `currentRevision`; null when none did (a
+   * create, a conversion step, a whole-chat or metadata write). A writer may build on a
+   * revision it has not seen acknowledged only when this names one of its own saves.
+   * Chat saves only.
+   */
+  currentSaveId?: string | null;
 }
 
 /**

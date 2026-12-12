@@ -153,9 +153,27 @@ export interface ChatSaveInput {
 
 /** Thrown inside the save transaction when the delta cannot describe the write. */
 class DeltaConflict extends Error {
-  constructor(readonly revision: number) {
+  constructor(readonly row: Pick<ChatRow, 'revision' | 'save_token'>) {
     super('Save cannot be applied against this revision.');
   }
+}
+
+/**
+ * The stale answer for a row: its revision and which queued save wrote it. The token is
+ * how a client tells its own unacknowledged save from another tab's write.
+ */
+function staleAt(row: Pick<ChatRow, 'revision' | 'save_token'>): {
+  kind: 'stale';
+  conflict: StaleChatRevision;
+} {
+  return {
+    kind: 'stale',
+    conflict: {
+      code: 'stale_revision',
+      currentRevision: row.revision,
+      currentSaveId: row.save_token,
+    },
+  };
 }
 
 function parseJson<T>(raw: string, fallback: T): T {
@@ -464,16 +482,10 @@ export function createChatStore(database: Database, options: ChatStoreOptions = 
     if (input.revision === row.revision) {
       return row.save_token !== null && row.save_token === input.saveId
         ? { kind: 'saved', ack: { revision: row.revision, modified: row.modified } }
-        : {
-            kind: 'stale',
-            conflict: { code: 'stale_revision', currentRevision: row.revision },
-          };
+        : staleAt(row);
     }
     if (input.revision < row.revision || input.baseRevision !== row.revision) {
-      return {
-        kind: 'stale',
-        conflict: { code: 'stale_revision', currentRevision: row.revision },
-      };
+      return staleAt(row);
     }
 
     const title = input.title?.trim() || row.title;
@@ -489,7 +501,7 @@ export function createChatStore(database: Database, options: ChatStoreOptions = 
       // transcript this server does not hold — a base lie, not a write to guess at.
       for (const orderId of input.order) {
         if (!existingIds.has(orderId) && !upsertIds.has(orderId)) {
-          throw new DeltaConflict(row.revision);
+          throw new DeltaConflict(row);
         }
       }
 
@@ -506,7 +518,7 @@ export function createChatStore(database: Database, options: ChatStoreOptions = 
         if (position === undefined) {
           // Route validation is supposed to refuse this; refuse loudly rather than
           // orphan the row outside the declared order.
-          throw new DeltaConflict(row.revision);
+          throw new DeltaConflict(row);
         }
         statements.upsertMessage.run(messageInsertParams(id, fromChatMessage(message), position));
       }
@@ -537,12 +549,7 @@ export function createChatStore(database: Database, options: ChatStoreOptions = 
 
       const title = input.title?.trim() || row.title;
       const metadata = input.metadata ?? parseMetadata(row.metadata);
-      if (input.revision < row.revision) {
-        return {
-          kind: 'stale',
-          conflict: { code: 'stale_revision', currentRevision: row.revision },
-        };
-      }
+      if (input.revision < row.revision) return staleAt(row);
       if (input.revision === row.revision) {
         // Canonical-versus-canonical: the column text may not have been written by us,
         // so key order and whitespace cannot take part in "same document".
@@ -552,10 +559,7 @@ export function createChatStore(database: Database, options: ChatStoreOptions = 
         ) {
           return { kind: 'saved', ack: { revision: row.revision, modified: row.modified } };
         }
-        return {
-          kind: 'stale',
-          conflict: { code: 'stale_revision', currentRevision: row.revision },
-        };
+        return staleAt(row);
       }
 
       const modified = Date.now();
@@ -612,12 +616,7 @@ export function createChatStore(database: Database, options: ChatStoreOptions = 
       try {
         return saveChatTx(id, input);
       } catch (error) {
-        if (error instanceof DeltaConflict) {
-          return {
-            kind: 'stale',
-            conflict: { code: 'stale_revision', currentRevision: error.revision },
-          };
-        }
+        if (error instanceof DeltaConflict) return staleAt(error.row);
         throw error;
       }
     },
