@@ -4,13 +4,7 @@
     {
       "name": "api (repo data)",
       "runtimeExecutable": "env",
-      "runtimeArgs": [
-        "WC_DATA_DIR=/Users/jack/Documents/GitHub/wackchatter/data",
-        "WC_NO_OPEN=1",
-        "bun",
-        "run",
-        "dev:server"
-      ],
+      "runtimeArgs": ["WC_DATA_DIR=./data", "WC_NO_OPEN=1", "bun", "run", "dev:server"],
       "port": 8787
     },
     {
@@ -73,7 +67,7 @@
       "name": "api (repo data, 8788)",
       "runtimeExecutable": "env",
       "runtimeArgs": [
-        "WC_DATA_DIR=/Users/jack/Documents/GitHub/wackchatter/data",
+        "WC_DATA_DIR=./data",
         "WC_NO_OPEN=1",
         "WC_PORT=8788",
         "bun",
