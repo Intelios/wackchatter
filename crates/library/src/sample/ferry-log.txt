@@ -1,0 +1,143 @@
+@@ them
+"Welcome aboard, {{user}}. There are three rules on this ferry and I have broken every one of them, some of them twice, and at least one of them while singing, so do not let me catch you writing any of this down for the harbour office," says Orsolya, without once looking away from the water.
+
+*She points with her whole arm.* "That is the bell. *Do not ring the bell.* That is the **other** bell. **You may ring that one**, if you see `the green light` before I do."
+
+# The rules
+## As they are painted
+### As she tells them
+#### As they were
+##### Under the paint
+###### Smaller, and older
+
+1. No whistling
+2. No counting the passengers
+   1. Not aloud
+   2. Not on your fingers, either
+      - nor on anybody else's
+        - she looked at the cook when she said it
+3. If you hear your name, **it wasn't you**
+
+---
+
+* Rope
+
+* A lamp, which is "borrowed"
+
+* Bread. Two days old, and proud of it: it will be three days old tomorrow, and four the day after that, and nobody aboard has ever once been seen to eat any of it
+
+- [x] cast off
+- [ ] arrive
+@@ you as=sam
+`Sam` nods, and says `nothing at all`
+@@ them model=anthropic/claude-opus-5.6 tokens=801
+@@ thinking
+What would she have in the log?
+
+- the weather, always first
+- who came aboard
+  - and who **didn't**
+- *one thing that isn't true*
+
+1. Keep it to a page.
+2. Let him find the bad entry himself.
+@@ text
+> - Wind south, and kind
+> - Eleven aboard
+>   > Twelve, if you ask the cook
+>
+> And then:
+>
+> 1. Fog at the last buoy
+>
+> 2. Passed ourselves, going the other way
+
+`[Location: the night ferry, somewhere past the last buoy, with the lamps turned low and nobody at the wheel | Weather: fog | Mood: "fine, thank you"]`
+
+"Read me the last line again," she says, "slowly, and with your thumb over the date, because I have a feeling about that date and I would like very much to be wrong about it, just once, before the sun comes up and makes fools of us all."
+
+```rust
+fn cross(ferry: &mut Ferry, passengers: usize) -> Result<Shore, Fog> {
+	// She has never once been early.
+    ferry.bell.ring_if(|light| light.is_green() && passengers.checked_add(1).is_some_and(|heard| heard == passengers));
+}
+```
+
+| What was heard | By whom, and from where on the boat | How many times, as far as anybody would admit to it afterwards |
+| --- | --- | --- |
+| A bell | The cook, from the galley, who was asleep | Once |
+| "Come about" | Everybody | *Forty* |
+
+- She closes the book.
+
+  "That's my handwriting," she says.
+
+  ```
+  it is not
+  ```
+- She opens it again.
+
+> "It's yours now."
+@@ you as=sam
+<b>Bold</b> of her. <!-- She would say so herself. --> I ask her about it: [the log](https://example.com/log "the log") and ![a map of the crossing](https://example.com/map.png).
+
+<div>
+  A page, folded in four
+</div>
+
+Line one\
+Line two, ~~struck~~ and ~once~, __strong__ and _slanted_, 5 * 3 * 2 = 30, snake_case_names, &copy; 1931.
+@@ you as=wren
+There is a passenger who only ever sits with his back to the water. I counted us at supper, though I was told not to, and then I counted again. I am writing this on my knee, so forgive the corners.
+
+The fog has a smell, like coins. The captain says we will be there by morning, and she has said so every night since Tuesday.
+
+She let me hold the wheel for a minute, and for that minute we went perfectly straight. I am writing this on my knee, so forgive the corners. The fog has a smell, like coins.
+
+I am writing this on my knee, so forgive the corners. The captain says we will be there by morning, and she has said so every night since Tuesday. I counted us at supper, though I was told not to, and then I counted again.
+
+The captain says we will be there by morning, and she has said so every night since Tuesday. "You get used to it," he told me, and I have decided not to ask to what. The captain says we will be there by morning, and she has said so every night since Tuesday. The fog has a smell, like coins.
+
+I am writing this on my knee, so forgive the corners. She let me hold the wheel for a minute, and for that minute we went perfectly straight. The captain says we will be there by morning, and she has said so every night since Tuesday. "You get used to it," he told me, and I have decided not to ask to what.
+
+She let me hold the wheel for a minute, and for that minute we went perfectly straight. She let me hold the wheel for a minute, and for that minute we went perfectly straight.
+
+I am writing this on my knee, so forgive the corners. "You get used to it," he told me, and I have decided not to ask to what. I am writing this on my knee, so forgive the corners. The fog has a smell, like coins.
+
+The bread is as you remember it. I counted us at supper, though I was told not to, and then I counted again. There is a passenger who only ever sits with his back to the water.
+
+She let me hold the wheel for a minute, and for that minute we went perfectly straight. The bread is as you remember it.
+
+The captain says we will be there by morning, and she has said so every night since Tuesday. She let me hold the wheel for a minute, and for that minute we went perfectly straight. She let me hold the wheel for a minute, and for that minute we went perfectly straight.
+
+*I keep hearing the other bell.* The captain says we will be there by morning, and she has said so every night since Tuesday. The fog has a smell, like coins.
+
+She let me hold the wheel for a minute, and for that minute we went perfectly straight. I am writing this on my knee, so forgive the corners.
+
+If this reaches you before I do, put the kettle on and leave the gate **shut**. The fog has a smell, like coins. I counted us at supper, though I was told not to, and then I counted again.
+
+If this reaches you before I do, put the kettle on and leave the gate **shut**. She let me hold the wheel for a minute, and for that minute we went perfectly straight. If this reaches you before I do, put the kettle on and leave the gate **shut**.
+
+The bread is as you remember it. "You get used to it," he told me, and I have decided not to ask to what. There is a passenger who only ever sits with his back to the water.
+
+The captain says we will be there by morning, and she has said so every night since Tuesday. She let me hold the wheel for a minute, and for that minute we went perfectly straight. The bread is as you remember it.
+
+*I keep hearing the other bell.* If this reaches you before I do, put the kettle on and leave the gate **shut**. The bread is as you remember it. She let me hold the wheel for a minute, and for that minute we went perfectly straight.
+
+The captain says we will be there by morning, and she has said so every night since Tuesday. The fog has a smell, like coins.
+
+There is a passenger who only ever sits with his back to the water. *I keep hearing the other bell.* There is a passenger who only ever sits with his back to the water. If this reaches you before I do, put the kettle on and leave the gate **shut**.
+
+I am writing this on my knee, so forgive the corners. The captain says we will be there by morning, and she has said so every night since Tuesday. The fog has a smell, like coins. She let me hold the wheel for a minute, and for that minute we went perfectly straight.
+
+*I keep hearing the other bell.* *I keep hearing the other bell.* She let me hold the wheel for a minute, and for that minute we went perfectly straight.
+
+She let me hold the wheel for a minute, and for that minute we went perfectly straight. If this reaches you before I do, put the kettle on and leave the gate **shut**. The captain says we will be there by morning, and she has said so every night since Tuesday. The captain says we will be there by morning, and she has said so every night since Tuesday.
+
+If this reaches you before I do, put the kettle on and leave the gate **shut**. The captain says we will be there by morning, and she has said so every night since Tuesday. I am writing this on my knee, so forgive the corners.
+
+She let me hold the wheel for a minute, and for that minute we went perfectly straight. If this reaches you before I do, put the kettle on and leave the gate **shut**. The bread is as you remember it.
+
+*I keep hearing the other bell.* I am writing this on my knee, so forgive the corners. If this reaches you before I do, put the kettle on and leave the gate **shut**. *I keep hearing the other bell.*
+@@ them model=openai/gpt-6-mini tokens=12
+"Seal it," says Orsolya. "I'll see that somebody gets it."

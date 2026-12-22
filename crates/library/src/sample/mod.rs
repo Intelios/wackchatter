@@ -15,8 +15,10 @@ use wackchatter_story::chat::{Chat, Message, Sender, Swipe};
 
 use crate::{Error, Library, Result, backup, png};
 
-/// The chat that uses every kind of formatting there is.
+/// A chat with the formatting a chat usually has.
 pub const LAMP_ROOM: &str = "lamp-room";
+/// A chat with all the rest of it, spoken in a gradient, and a very long message of yours.
+pub const FERRY_LOG: &str = "ferry-log";
 /// As long as a long chat gets: 600 messages.
 pub const LONG: &str = "long-watch";
 /// Longer than any chat gets: 10,000 messages.
@@ -79,7 +81,7 @@ pub fn write(root: &Path, endless: bool) -> Result<Library> {
 
     let mut database = Connection::open(root.join("chats.db"))?;
     database.execute_batch(SCHEMA)?;
-    let mut chats = vec![lamp_room(), long::watch(LONG, "The long watch", ORSOLYA, 600), quiet()];
+    let mut chats = vec![lamp_room(), ferry_log(), long::watch(LONG, "The long watch", ORSOLYA, 600), quiet()];
     if endless {
         chats.push(long::watch(ENDLESS, "The endless watch", ARCHIVIST, 10_000));
     }
@@ -303,14 +305,21 @@ fn quiet() -> Chat {
     chat("the-form", "The form", ARCHIVIST, "nobody", vec![Message::new("form-0", "The Archivist", false, greeting)])
 }
 
-/// Reads `lamp-room.txt`: a line of `@@` starts a message, a further take on
-/// it, or its thinking. The first take is the one that shows.
 fn lamp_room() -> Chat {
+    chat(LAMP_ROOM, "The lamp room", MIRA, "wren", played("lamp", "Mira Vale", include_str!("lamp-room.txt")))
+}
+
+fn ferry_log() -> Chat {
+    chat(FERRY_LOG, "The ferry's log", ORSOLYA, "wren", played("ferry", "Orsolya Reed", include_str!("ferry-log.txt")))
+}
+
+/// Reads a script: a line of `@@` starts a message, a further take on it, or its thinking. The
+/// first take is the one that shows.
+fn played(id: &str, character: &str, source: &str) -> Vec<Message> {
     let mut messages: Vec<Message> = Vec::new();
     let mut thinking = String::new();
     let mut flags: Vec<&str> = Vec::new();
 
-    let source = include_str!("lamp-room.txt");
     for part in source.split("@@ ").skip(1) {
         let (head, body) = part.split_once('\n').unwrap_or((part, ""));
         let body = body.strip_suffix('\n').unwrap_or(body);
@@ -359,16 +368,16 @@ fn lamp_room() -> Chat {
         let name = match sender {
             Some("wren") => "Wren",
             _ if yours => "Sam",
-            _ => "Mira Vale",
+            _ => character,
         };
-        let mut message = Message::new(format!("lamp-{count}"), name, yours, swipe);
+        let mut message = Message::new(format!("{id}-{count}"), name, yours, swipe);
         message.hidden = flags.contains(&"hidden");
         if yours {
             message.sender = sender.map_or(Sender::NotRecorded, |id| Sender::Persona(id.into()));
         }
         messages.push(message);
     }
-    chat(LAMP_ROOM, "The lamp room", MIRA, "wren", messages)
+    messages
 }
 
 #[cfg(test)]

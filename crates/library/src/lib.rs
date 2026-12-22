@@ -65,6 +65,11 @@ impl Library {
         Some(dirs::data_dir()?.join("WackChatter").join("Library"))
     }
 
+    /// For things that can be worked out again.
+    pub fn cache_root() -> Option<PathBuf> {
+        Some(dirs::cache_dir()?.join("WackChatter"))
+    }
+
     /// Where 3.x says its library is, when it has ever run here.
     pub fn from_3x() -> Option<PathBuf> {
         let pointer = std::fs::read_to_string(dirs::home_dir()?.join(".wackchatter").join("library.json")).ok()?;

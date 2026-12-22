@@ -18,6 +18,7 @@ use wackchatter_story::preset::Preset;
 use wackchatter_story::regex::{Patterns, Script};
 use wackchatter_story::scene::{Scene, Shown};
 
+use crate::pieces::{Pieces, cut_all};
 use crate::portrait::{Portrait, Portraits};
 
 /// A chat as it stands. Snapshots share everything that didn't change between them.
@@ -26,6 +27,8 @@ pub struct Transcript {
     /// The chat's id.
     pub chat: Arc<str>,
     pub title: Arc<str>,
+    /// Which card this is a chat with: its filename.
+    pub card: Arc<str>,
     /// Who is on the cover and speaks every reply.
     pub character: Arc<Speaker>,
     /// One line about them, or nothing.
@@ -37,11 +40,21 @@ pub struct Transcript {
 }
 
 /// Somebody who says things in a chat.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default)]
 pub struct Speaker {
     pub name: String,
     pub portrait: Option<Arc<Portrait>>,
     pub colors: SpeakerColors,
+}
+
+impl PartialEq for Speaker {
+    fn eq(&self, other: &Self) -> bool {
+        // A picture is read once and shared, so the same one is the same place in memory. Every row
+        // of a chat is compared by this.
+        self.name == other.name
+            && self.colors == other.colors
+            && self.portrait.as_ref().map(Arc::as_ptr) == other.portrait.as_ref().map(Arc::as_ptr)
+    }
 }
 
 /// One message.
@@ -57,6 +70,8 @@ pub struct Row {
     pub speaker: Arc<Speaker>,
     /// What is on screen: macros filled in, scripts run.
     pub text: Arc<str>,
+    /// The same, as blocks to draw.
+    pub pieces: Pieces,
     pub reasoning: Option<Reasoning>,
     /// Which take is showing, and how many there are.
     pub swipe: usize,
@@ -74,6 +89,7 @@ pub struct Row {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reasoning {
     pub text: Arc<str>,
+    pub pieces: Pieces,
     pub words: usize,
 }
 
@@ -167,28 +183,34 @@ impl Open {
     fn draw(&mut self, scripts: &[Script], patterns: &mut Patterns) {
         let shown = self.scene.show(&self.chat.messages, scripts, patterns);
         let mut before = self.rows.iter();
-        self.rows = self
+        let mut rows: Vec<(Row, Option<&Arc<Row>>)> = self
             .chat
             .messages
             .iter()
             .zip(shown)
             .map(|(message, shown)| {
-                let mut row = row(message, shown, self.speakers.of(message));
+                let row = row(message, shown, self.speakers.of(message));
                 // Messages are added and removed at the end far more than anywhere else, so the row
                 // with this id is almost always the next one.
-                match before
-                    .clone()
-                    .next()
-                    .filter(|old| *old.id == *row.id)
-                    .or_else(|| before.find(|old| *old.id == *row.id))
-                {
+                let old = match before.clone().next().filter(|old| *old.id == *row.id) {
                     Some(old) => {
                         before.next();
-                        row.revision = old.revision;
-                        if **old == row { Arc::clone(old) } else { Arc::new(numbered(row)) }
+                        Some(old)
                     }
-                    None => Arc::new(numbered(row)),
+                    None => before.clone().find(|old| *old.id == *row.id),
+                };
+                (row, old)
+            })
+            .collect();
+        read(&mut rows);
+        self.rows = rows
+            .into_iter()
+            .map(|(mut row, old)| match old {
+                Some(old) => {
+                    row.revision = old.revision;
+                    if **old == row { Arc::clone(old) } else { Arc::new(numbered(row)) }
                 }
+                None => Arc::new(numbered(row)),
             })
             .collect();
     }
@@ -197,10 +219,37 @@ impl Open {
         Transcript {
             chat: self.chat.id.as_str().into(),
             title: Arc::clone(&self.title),
+            card: self.chat.character.as_str().into(),
             character: Arc::clone(&self.speakers.character),
             intro: Arc::clone(&self.intro),
             persona: self.speakers.you.as_ref().and_then(|id| self.speakers.personas.get(id)).cloned(),
             rows: Arc::clone(&self.rows),
+        }
+    }
+}
+
+/// Reads the markdown of every row, but for what its old one had read already.
+fn read(rows: &mut [(Row, Option<&Arc<Row>>)]) {
+    let mut unread = Vec::new();
+    for (row, old) in &mut *rows {
+        match old {
+            Some(old) if old.text == row.text => row.pieces = Arc::clone(&old.pieces),
+            _ => unread.push((Arc::clone(&row.text), row.yours)),
+        }
+        if let Some(reasoning) = &mut row.reasoning {
+            match old.and_then(|old| old.reasoning.as_ref()) {
+                Some(old) if old.text == reasoning.text => reasoning.pieces = Arc::clone(&old.pieces),
+                _ => unread.push((Arc::clone(&reasoning.text), false)),
+            }
+        }
+    }
+    let mut read = cut_all(&unread).into_iter();
+    // Whatever was read has at least one piece, and what wasn't has none.
+    for (row, _) in rows {
+        let pieces =
+            std::iter::once(&mut row.pieces).chain(row.reasoning.as_mut().map(|reasoning| &mut reasoning.pieces));
+        for (pieces, read) in pieces.filter(|pieces| pieces.is_empty()).zip(&mut read) {
+            *pieces = read;
         }
     }
 }
@@ -220,7 +269,12 @@ fn row(message: &Message, shown: Shown, speaker: Arc<Speaker>) -> Row {
         name: message.name.clone(),
         speaker,
         text: shown.text.into(),
-        reasoning: shown.reasoning.map(|text| Reasoning { words: js::words(&text), text: text.into() }),
+        pieces: Pieces::default(),
+        reasoning: shown.reasoning.map(|text| Reasoning {
+            words: js::words(&text),
+            text: text.into(),
+            pieces: Pieces::default(),
+        }),
         swipe: message.selected(),
         swipes: message.swipes().len(),
         hidden: match message.hidden_by.as_deref() {

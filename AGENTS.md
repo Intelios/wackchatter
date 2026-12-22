@@ -26,6 +26,8 @@ Roleplay and character chat as a native app: Rust, drawn with [Rune](https://git
 | `cargo clippy --workspace --all-targets -- -D warnings` | Lints, as CI runs them. |
 | `cargo fmt --all` | Formatting, which CI checks. |
 | `bun tools/answers/run.ts ../WackChatter-3` | Asks 3.3's code for the answers `crates/story/tests` compares with. |
+| `cargo test --release -p wackchatter scroll_cost -- --ignored --nocapture` | What scrolling costs, frame by frame. `--profile quick` builds sooner and measures nearly the same. |
+| `cargo run -p wackchatter -- --snap chat.png --scene chat --size 1680x1050 --settle` | A picture of a made-up chat, without a window. `--list-scenes` names the others. |
 
 `WACKCHATTER_LIBRARY` points the app and the benchmarks at another library.
 
@@ -39,8 +41,17 @@ Roleplay and character chat as a native app: Rust, drawn with [Rune](https://git
 | `crates/app` | The window. |
 
 - **The window never waits.** A file, the network, a regex or a big layout happens on the engine's threads. The app sends a command and later gets a snapshot, which it draws as it is.
-- The engine doesn't depend on Rune, so everything it does can be tested without a window.
+- The engine uses Rune's picture decoder and nothing else of it, so everything it does can be tested without a window.
 - **Rune is pre-release and pinned.** Move the revision on purpose, together with `rust-toolchain.toml`, and look at the app afterwards. Its API is listed in `docs/api-index.md` of its checkout. They take issues, not pull requests: ask the designer before posting one. A workaround for it goes in one file with a comment saying what it works around.
+
+## The transcript
+
+The whole chat is one list, and it has to stay as fast as it is. Run `scroll_cost` after changing how anything in it is drawn, on a copy of a real library too: 99 frames in 100 within 8.3 ms, none over 16.7.
+
+- **A row is a piece of a message**, about 1,000 letters of it (`engine::pieces`). A row is laid out in the frame it scrolls into view, and a page of text takes longer than a frame has.
+- **Heights are measured before anybody scrolls to them**, on other threads, by the same code that draws (`chat/plan.rs`). A height that depends on something the measuring doesn't know makes the scroll bar jump.
+- `a_message_takes_the_room_it_did_in_3_x` holds every message to the height Chromium gave it.
+- **A layer as large as the window costs an M1 two to three milliseconds a frame**, whatever is in it, because Rune draws everything on a Mac with one shader. The backdrop has a small one of its own (`backdrop/room.wgsl`). Think twice before adding another layer.
 
 ## Code
 

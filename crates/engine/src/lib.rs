@@ -4,10 +4,14 @@
 //! [`View`], a snapshot it can draw as it is. Files, regex scripts and pictures are all dealt with
 //! here, on threads of the engine's own, so nothing on screen ever waits for them.
 
+mod background;
+mod pieces;
 mod portrait;
 mod service;
 mod transcript;
 
+pub use background::Background;
+pub use pieces::Pieces;
 pub use portrait::Portrait;
-pub use service::{Background, ChatLine, Command, Engine, Library, Picture, View};
+pub use service::{ChatLine, Command, Engine, Library, View};
 pub use transcript::{Ending, HiddenBy, Reasoning, Row, Speaker, Transcript};

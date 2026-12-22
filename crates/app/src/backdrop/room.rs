@@ -1,0 +1,288 @@
+//! Draws the backdrop, with a shader of its own.
+//!
+//! On a Mac, Rune draws every shape with one shader that can do all of them, and a layer as large as
+//! the window costs an M1 two to three milliseconds of it, in every frame. This one does a single
+//! thing in a tenth of that, and its lights can move without anything being made again.
+
+use std::sync::Arc;
+
+use rune::wgpu::*;
+use rune::{Color, Compositor, Easing, Frame};
+
+use super::{BACKDROP, Softened, WASH};
+use crate::app::App;
+use crate::theme::{Theme, Tint};
+
+/// How long a new character's light takes to fill the room, and the wash to cross it, in seconds.
+const GLIDE: f32 = 1.0;
+const EASE: Easing = Easing::cubic(0.22, 1.0, 0.36, 1.0);
+/// Lights are this bright over a picture.
+const OVER_PICTURE: f32 = 0.7;
+/// Numbers in the shader's `Room`.
+const NUMBERS: usize = 32;
+
+#[derive(Default)]
+pub struct Room {
+    lights: Lights,
+    /// Seconds into the wash, and the switch it is for.
+    wash: Option<f32>,
+    switches: Option<u32>,
+    gpu: Option<Gpu>,
+}
+
+/// Three lights on their way from one character's colours to the next one's.
+#[derive(Default)]
+struct Lights {
+    from: Option<[Tint; 3]>,
+    to: Option<[Tint; 3]>,
+    /// Seconds since they set off.
+    since: f32,
+}
+
+impl Lights {
+    fn head_for(&mut self, to: [Tint; 3], seconds: f32) {
+        if self.to == Some(to) {
+            self.since += seconds;
+        } else {
+            self.from = self.to.is_some().then(|| self.now());
+            self.to = Some(to);
+            self.since = 0.0;
+        }
+        if self.since >= GLIDE {
+            self.from = None;
+        }
+    }
+
+    fn now(&self) -> [Tint; 3] {
+        let to = self.to.unwrap_or([Tint::NONE; 3]);
+        match self.from {
+            Some(from) => std::array::from_fn(|n| from[n].toward(to[n], EASE.eval(self.since / GLIDE))),
+            None => to,
+        }
+    }
+}
+
+struct Gpu {
+    format: TextureFormat,
+    backdrop: RenderPipeline,
+    wash: RenderPipeline,
+    layout: BindGroupLayout,
+    sampler: Sampler,
+    numbers: Buffer,
+    written: Vec<u8>,
+    bound: BindGroup,
+    /// The picture that is bound.
+    picture: Option<Arc<Softened>>,
+}
+
+impl Compositor<App> for Room {
+    fn render(&mut self, frame: &mut Frame<'_, App>) {
+        let (device, queue, seconds) = (frame.device, frame.queue, frame.dt as f32);
+        let paint = frame.paint_frame();
+        let (window, clear) = (paint.viewport(), paint.clear_color());
+        let app = &frame.rt.state;
+        let (theme, picture) = (&app.look.theme, app.backdrop.shown().cloned());
+
+        self.lights.head_for(theme.lights, seconds);
+        let switches = app.backdrop.switches;
+        if self.switches.replace(switches).is_some_and(|before| before != switches) {
+            self.wash = Some(0.0);
+        } else if let Some(since) = &mut self.wash {
+            *since += seconds;
+        }
+        self.wash = self.wash.filter(|since| *since < GLIDE);
+
+        let numbers = numbers(theme, app.view.background.dim, self.lights.now(), self.wash, window, picture.is_some());
+        if self.gpu.as_ref().is_none_or(|gpu| gpu.format != frame.format) {
+            self.gpu = Some(Gpu::new(device, queue, frame.format));
+        }
+        let gpu = self.gpu.as_mut().expect("just made");
+        let same = |(old, new): (&Arc<Softened>, &Arc<Softened>)| Arc::ptr_eq(old, new);
+        if gpu.picture.is_some() != picture.is_some()
+            || gpu.picture.as_ref().zip(picture.as_ref()).is_some_and(|pair| !same(pair))
+        {
+            gpu.bound = gpu.bind(device, queue, picture.as_deref());
+            gpu.picture = picture;
+        }
+        if gpu.written != numbers {
+            frame.write_buffer(&gpu.numbers, 0, &numbers);
+            gpu.written = numbers;
+        }
+
+        // Rune's own way of drawing a frame, but for the two places kept for this.
+        frame.prepare_ui();
+        let washing = self.wash.is_some();
+        frame.ui.draw_with(frame.encoder, frame.target, clear, &mut |pass, site| {
+            let pipeline = match site.mark {
+                BACKDROP => &gpu.backdrop,
+                WASH if washing => &gpu.wash,
+                _ => return,
+            };
+            let ([x, y, width, height], [across, down]) = (site.instance.rect, site.size.map(|size| size as f32));
+            pass.set_viewport(x - site.origin[0], y - site.origin[1], width, height, 0.0, 1.0);
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &gpu.bound, &[]);
+            pass.draw(0..3, 0..1);
+            pass.set_viewport(0.0, 0.0, across, down, 0.0, 1.0);
+        });
+    }
+
+    fn animating(&self) -> bool {
+        self.lights.from.is_some() || self.wash.is_some()
+    }
+
+    fn release_gpu(&mut self) {
+        self.gpu = None;
+    }
+}
+
+/// The shader's `Room`, as bytes.
+fn numbers(
+    theme: &Theme,
+    dim: f32,
+    [first, second, third]: [Tint; 3],
+    wash: Option<f32>,
+    window: (f32, f32),
+    picture: bool,
+) -> Vec<u8> {
+    let stored = |color: Color| {
+        let [r, g, b, _] = color.alpha(1.0).premul_srgb(1.0);
+        [r, g, b, color.a]
+    };
+    let light = |tint: Tint, lightness, chroma, strength: f32| {
+        stored(tint.at(lightness, chroma, strength * if picture { OVER_PICTURE } else { 1.0 }))
+    };
+    /// As far as the wash gets, in points.
+    const FAR: f32 = 1200.0;
+    /// When it shows most.
+    const PEAK: f32 = 0.18;
+    let gone = wash.unwrap_or(GLIDE) / GLIDE;
+    let reach = FAR * (0.05 + 0.95 * EASE.eval(gone));
+    let shows = if gone < PEAK { EASE.eval(gone / PEAK) } else { 1.0 - EASE.eval((gone - PEAK) / (1.0 - PEAK)) };
+    let numbers: [[f32; 4]; NUMBERS / 4] = [
+        [window.0, window.1, f32::from(u8::from(picture)), reach],
+        stored(theme.background),
+        stored(theme.scrim.alpha(dim.clamp(0.0, 1.0))),
+        light(first, 0.62, 0.19, 0.3),
+        light(second, 0.56, 0.17, 0.22),
+        light(third, 0.52, 0.16, 0.22),
+        stored(theme.character.at(0.75, 0.2, 0.5 * shows)),
+        stored(theme.character.at(0.7, 0.18, 0.14 * shows)),
+    ];
+    numbers.as_flattened().iter().flat_map(|number| number.to_le_bytes()).collect()
+}
+
+impl Gpu {
+    fn new(device: &Device, queue: &Queue, format: TextureFormat) -> Self {
+        let shader = device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("room"),
+            source: ShaderSource::Wgsl(include_str!("room.wgsl").into()),
+        });
+        let entry =
+            |binding, ty| BindGroupLayoutEntry { binding, visibility: ShaderStages::VERTEX_FRAGMENT, ty, count: None };
+        let layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("room"),
+            entries: &[
+                entry(
+                    0,
+                    BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                ),
+                entry(
+                    1,
+                    BindingType::Texture {
+                        sample_type: TextureSampleType::Float { filterable: true },
+                        view_dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                ),
+                entry(2, BindingType::Sampler(SamplerBindingType::Filtering)),
+            ],
+        });
+        let pipelines = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("room"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let pipeline = |fragment, blend| {
+            device.create_render_pipeline(&RenderPipelineDescriptor {
+                label: Some(fragment),
+                layout: Some(&pipelines),
+                vertex: VertexState {
+                    module: &shader,
+                    entry_point: Some("everywhere"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(FragmentState {
+                    module: &shader,
+                    entry_point: Some(fragment),
+                    compilation_options: Default::default(),
+                    targets: &[Some(ColorTargetState { format, blend, write_mask: ColorWrites::ALL })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let backdrop = pipeline("backdrop", None);
+        let wash = pipeline("wash", Some(BlendState::PREMULTIPLIED_ALPHA_BLENDING));
+        let sampler = device.create_sampler(&SamplerDescriptor {
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            ..Default::default()
+        });
+        let numbers = device.create_buffer(&BufferDescriptor {
+            label: Some("room"),
+            size: (NUMBERS * size_of::<f32>()) as u64,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bound = bind(device, queue, &layout, &sampler, &numbers, None);
+        Self { format, backdrop, wash, layout, sampler, numbers, written: Vec::new(), bound, picture: None }
+    }
+
+    fn bind(&self, device: &Device, queue: &Queue, picture: Option<&Softened>) -> BindGroup {
+        bind(device, queue, &self.layout, &self.sampler, &self.numbers, picture)
+    }
+}
+
+fn bind(
+    device: &Device,
+    queue: &Queue,
+    layout: &BindGroupLayout,
+    sampler: &Sampler,
+    numbers: &Buffer,
+    picture: Option<&Softened>,
+) -> BindGroup {
+    let ((width, height), pixels) =
+        picture.map_or(((1, 1), &[0; 4][..]), |picture| (picture.size, &picture.pixels[..]));
+    let size = Extent3d { width, height, depth_or_array_layers: 1 };
+    let texture = device.create_texture(&TextureDescriptor {
+        label: Some("picture"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: TextureDimension::D2,
+        format: TextureFormat::Rgba8Unorm,
+        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let rows = TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 4), rows_per_image: None };
+    queue.write_texture(texture.as_image_copy(), pixels, rows, size);
+    let entry = |binding, resource| BindGroupEntry { binding, resource };
+    device.create_bind_group(&BindGroupDescriptor {
+        label: Some("room"),
+        layout,
+        entries: &[
+            entry(0, numbers.as_entire_binding()),
+            entry(1, BindingResource::TextureView(&texture.create_view(&Default::default()))),
+            entry(2, BindingResource::Sampler(sampler)),
+        ],
+    })
+}

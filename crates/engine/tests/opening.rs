@@ -3,7 +3,7 @@
 use std::sync::mpsc::{Receiver, channel};
 use std::time::Duration;
 
-use wackchatter_engine::{Command, Engine, HiddenBy, Library, Picture, Transcript, View};
+use wackchatter_engine::{Command, Engine, HiddenBy, Library, Transcript, View};
 use wackchatter_library::sample;
 use wackchatter_story::palette::Speech;
 
@@ -52,12 +52,21 @@ fn a_library_opens_on_the_chat_last_used() {
     window.engine.send(Command::OpenLibrary(folder.path().join("library")));
     let view = window.until(|view| !view.chats.is_empty()).clone();
     assert_eq!(view.library, Library::Open(folder.path().join("library")));
-    assert!(matches!(&view.background.picture, Picture::File(path) if path.ends_with("harbour.png")));
     let first = &view.chats[0];
     let chat = view.chat.unwrap();
     assert_eq!((&*chat.chat, &*chat.title), (first.chat.id.as_str(), first.chat.title.as_str()));
     assert_eq!((chat.rows.len(), &*chat.character.name), (first.chat.messages, &*first.name));
     assert!(view.chats.iter().any(|line| &*line.name == "The Archivist"));
+}
+
+#[test]
+fn the_background_follows_when_it_is_ready() {
+    let folder = library();
+    let mut window = Window::new();
+    window.engine.send(Command::OpenLibrary(folder.path().join("library")));
+    let background = window.until(|view| view.background.picture.is_some()).background.clone();
+    let (width, height) = background.picture.unwrap().size();
+    assert!(width > height && background.dim > 0.0);
 }
 
 #[test]
@@ -74,14 +83,17 @@ fn rows_are_ready_to_draw() {
     assert_eq!(chat.persona.as_ref().unwrap().name, "Wren");
 
     let mira = &chat.character;
-    let portrait = mira.portrait.as_ref().unwrap();
-    assert_eq!(portrait.pixels.len(), (portrait.side * portrait.side * 4) as usize);
+    let (width, height) = mira.portrait.as_ref().unwrap().picture.size();
+    assert!(width == height && width > 80);
     assert!(matches!(&mira.colors.speech, Speech::Colors(colors) if colors.len() == 1));
     assert!(chat.rows.iter().filter(|row| !row.yours).all(|row| std::sync::Arc::ptr_eq(&row.speaker, mira)));
     assert!(chat.rows.iter().any(|row| row.reasoning.as_ref().is_some_and(|thinking| thinking.words > 3)));
     assert!(chat.rows.iter().any(|row| row.hidden == Some(HiddenBy::Hand)));
     assert!(chat.rows.iter().any(|row| row.ending.is_some()));
     assert!(chat.rows.iter().all(|row| row.sent.is_some()));
+    assert!(chat.rows.iter().all(|row| row.pieces.iter().any(|piece| !piece.is_empty())));
+    let thoughts = chat.rows.iter().filter_map(|row| row.reasoning.as_ref());
+    assert!(thoughts.into_iter().all(|thoughts| !thoughts.pieces[0].is_empty()));
 }
 
 #[test]

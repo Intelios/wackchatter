@@ -8,6 +8,7 @@ use std::thread::JoinHandle;
 use wackchatter_library::{self as library, ChatSummary, Chats, Persona, Settings};
 use wackchatter_story::regex::{Patterns, Script};
 
+use crate::background::{self, Background};
 use crate::portrait::Portraits;
 use crate::transcript::{Open, Shelf, Transcript};
 
@@ -63,25 +64,6 @@ pub struct ChatLine {
     pub chat: ChatSummary,
     /// The character's name.
     pub name: Arc<str>,
-}
-
-/// What is behind everything.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Background {
-    pub picture: Picture,
-    /// In points.
-    pub blur: f32,
-    /// How dark it is held, 0 to 1.
-    pub dim: f32,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub enum Picture {
-    #[default]
-    None,
-    /// One that comes with the app, by its id.
-    BuiltIn(Arc<str>),
-    File(Arc<std::path::Path>),
 }
 
 /// The service. Dropping it finishes what it was doing and stops it.
@@ -174,17 +156,6 @@ impl Stocked {
 
     fn shelf(&self) -> Shelf<'_> {
         Shelf { library: &self.library, settings: &self.settings, personas: &self.personas, scripts: &self.scripts }
-    }
-
-    fn background(&self) -> Background {
-        let picture = match self.settings.background().and_then(|value| value.split_once(':')) {
-            Some(("builtin", id)) => Picture::BuiltIn(id.into()),
-            Some(("user", name)) => {
-                self.library.background(name).map_or(Picture::None, |path| Picture::File(path.into()))
-            }
-            _ => Picture::None,
-        };
-        Background { picture, blur: self.settings.background_blur() as f32, dim: self.settings.background_dim() as f32 }
     }
 
     /// The chat list, with everybody's name off their card.
@@ -291,13 +262,13 @@ impl Service {
                 return Ok(());
             }
         };
-        let background = shelf.background();
-        self.shelf = Some(shelf);
         self.chat = None;
         self.shared.show(|view| {
+            let background = Background::new(&shelf.settings);
             *view = View { library: Library::Open(root), background, ..View::default() };
         });
-        let Some(shelf) = &self.shelf else { return Ok(()) };
+        self.fetch_background(&shelf);
+        let shelf = self.shelf.insert(shelf);
         // The chat first: its words are what everybody is waiting for, and the list can follow.
         if let Some(last) = shelf.chats.list()?.first().map(|chat| chat.id.clone()) {
             self.open_chat(&last)?;
@@ -307,6 +278,23 @@ impl Service {
             self.shared.show(|view| view.chats = chats);
         }
         Ok(())
+    }
+
+    /// Reads the picture behind everything, on a thread of its own so that no chat waits for it.
+    fn fetch_background(&self, shelf: &Stocked) {
+        let (shared, library, settings) = (Arc::clone(&self.shared), shelf.library.clone(), shelf.settings.clone());
+        let fetch = move || {
+            let Some(picture) = background::picture(&library, &settings) else { return };
+            let open = Library::Open(library.root().to_owned());
+            // Another library may have been opened meanwhile.
+            shared.show(|view| {
+                if view.library == open {
+                    view.background.picture = Some(picture);
+                }
+            });
+        };
+        // Without a thread there is no picture, and everything else still works.
+        let _ = std::thread::Builder::new().name("background".into()).spawn(fetch);
     }
 
     fn open_chat(&mut self, id: &str) -> library::Result<()> {

@@ -1,0 +1,261 @@
+//! What scrolling costs. A benchmark, so it only runs when asked to:
+//!
+//! `cargo test --release -p wackchatter scroll_cost -- --ignored --nocapture`
+//!
+//! It scrolls the made-up chat of 10,000 messages, and with `WACKCHATTER_LIBRARY` set to a copy of
+//! a library, the longest chats in that. Only counts and times are printed.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::process::Command;
+use std::sync::mpsc::channel;
+use std::time::{Duration, Instant};
+
+use rune::tooling::{HeadlessStepper, HeadlessStepperConfig};
+use wackchatter_engine::{Command as Do, Engine, View};
+use wackchatter_library::sample;
+
+use crate::app::App;
+
+const WINDOW: (f32, f32) = (1680.0, 1050.0);
+const FPS: f32 = 60.0;
+/// What a frame may take, 99 times out of 100 and ever.
+const USUALLY: f64 = 8.3;
+const EVER: f64 = 16.7;
+
+type Window = HeadlessStepper<App>;
+
+/// The chats worth scrolling, each with everything about it ready.
+fn longest(root: &Path, wanted: &[&str]) -> Vec<View> {
+    let (wake, woken) = channel();
+    let engine = Engine::start(None, move || _ = wake.send(()));
+    engine.send(Do::OpenLibrary(root.to_owned()));
+    let (mut seen, mut view) = (0, View::default());
+    let mut wait = |view: &mut View, ready: &dyn Fn(&View) -> bool| {
+        while !ready(view) {
+            woken.recv_timeout(Duration::from_secs(60)).expect("the engine went quiet");
+            if let Some(newer) = engine.newer(seen) {
+                (seen, *view) = newer;
+            }
+        }
+    };
+    wait(&mut view, &|view| view.background.picture.is_some() && !view.chats.is_empty());
+    let mut lines: Vec<_> = view.chats.iter().map(|line| (line.chat.messages, line.chat.id.clone())).collect();
+    lines.sort_by_key(|(messages, _)| std::cmp::Reverse(*messages));
+    let ids: Vec<String> = match wanted {
+        [] => lines.into_iter().take(3).map(|(_, id)| id).collect(),
+        some => some.iter().map(|id| (*id).to_owned()).collect(),
+    };
+    ids.into_iter()
+        .map(|id| {
+            engine.send(Do::OpenChat(id.clone()));
+            wait(&mut view, &|view| view.chat.as_ref().is_some_and(|open| *open.chat == *id));
+            view.clone()
+        })
+        .collect()
+}
+
+/// A stretch of frames, and what each cost in milliseconds.
+#[derive(Default)]
+struct Stretch {
+    cpu: Vec<f64>,
+    /// From its start until the graphics chip was done with it.
+    whole: Vec<f64>,
+    /// What the graphics chip spent on all of them.
+    gpu: f64,
+}
+
+impl Stretch {
+    fn of(window: &mut Window, frames: impl FnOnce(&mut Window, &mut dyn FnMut(&mut Window))) -> Self {
+        let mut stretch = Self::default();
+        let before = gpu_time();
+        frames(window, &mut |window| {
+            let started = Instant::now();
+            let timings = window.step_frame().expect("a frame");
+            stretch.whole.push(started.elapsed().as_secs_f64() * 1000.0);
+            stretch.cpu.push(timings.total_cpu_ms());
+        });
+        stretch.gpu = gpu_time() - before;
+        stretch
+    }
+
+    /// One line of the table, and whether it kept to what a frame may take.
+    fn report(&self, what: &str) -> bool {
+        let spread = |all: &[f64]| {
+            let mut all = all.to_vec();
+            all.sort_by(f64::total_cmp);
+            let at = |share: f64| all[((all.len() - 1) as f64 * share).round() as usize];
+            [at(0.5), at(0.99), at(1.0)]
+        };
+        let (cpu, whole) = (spread(&self.cpu), spread(&self.whole));
+        let gpu = self.gpu / self.cpu.len() as f64;
+        let kept = cpu[1] < USUALLY && gpu < USUALLY && cpu[2] < EVER && whole[2] < 2.0 * EVER;
+        let [cpu, whole] = [cpu, whole].map(|[half, most, worst]| format!("{half:6.2} {most:6.2} {worst:6.2}"));
+        let kept_it = if kept { "kept" } else { "MISSED" };
+        println!("  {what:<20} {:>4} frames   cpu {cpu}   gpu {gpu:5.2}   both {whole}   {kept_it}", self.cpu.len());
+        kept
+    }
+}
+
+/// What the graphics chip has spent on this program so far, in milliseconds, as macOS counts it.
+fn gpu_time() -> f64 {
+    let listed = Command::new("ioreg").args(["-r", "-c", "AGXDeviceUserClient", "-l"]).output().expect("ioreg");
+    let listed = String::from_utf8_lossy(&listed.stdout);
+    let ours = format!("\"IOUserClientCreator\" = \"pid {},", std::process::id());
+    let mut usage = "";
+    let mut total = 0.0;
+    for line in listed.lines() {
+        if line.contains("\"AppUsage\"") {
+            usage = line;
+        } else if line.contains(&ours) {
+            let times = usage.split("\"accumulatedGPUTime\"=").skip(1);
+            total += times
+                .filter_map(|time| time.split(|c: char| !c.is_ascii_digit()).next()?.parse::<f64>().ok())
+                .sum::<f64>();
+        }
+    }
+    total / 1e6
+}
+
+/// Flicks of two fingers, as macOS reports one: fast at first, then slower and slower.
+fn fling(window: &mut Window, speed: f32) -> Stretch {
+    Stretch::of(window, |window, step| {
+        for _ in 0..2 {
+            let mut speed = speed;
+            while speed.abs() > 200.0 {
+                window.runtime_mut().wheel(WINDOW.0 / 2.0, WINDOW.1 / 2.0, speed / FPS);
+                step(window);
+                speed *= 0.965;
+            }
+        }
+    })
+}
+
+/// The first and the last row of the list that are in the window, once it is sure that nothing
+/// between them is missing.
+fn rows_in_view(window: &Window) -> (usize, usize) {
+    let plan = &window.state().plan;
+    let names = (0..plan.len()).filter_map(|place| Some((crate::chat::name_at(plan, place)?, place)));
+    let index: HashMap<_, _> = names.collect();
+    let (mut first, mut last, mut covered) = (usize::MAX, 0, Vec::new());
+    for element in &window.runtime().elements() {
+        let Some(row) = element.key.as_deref().and_then(|key| index.get(key)) else { continue };
+        let [_, y, _, height] = element.rect;
+        if y + height > 0.0 && y < WINDOW.1 {
+            first = first.min(*row);
+            last = last.max(*row);
+            covered.push((y, y + height));
+        }
+    }
+    covered.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // From below the cover's reach to the end of the window there is always a message.
+    let mut reached = covered.first().map_or(WINDOW.1, |(top, _)| *top);
+    if first > 0 {
+        assert!(reached <= 0.5, "nothing drawn for the first {reached} points, above row {first}");
+    }
+    for (top, bottom) in covered {
+        assert!(top - reached < 1.0, "a gap of {} points", top - reached);
+        reached = reached.max(bottom);
+    }
+    if last + 1 < plan.len() {
+        assert!(reached >= WINDOW.1 - 0.5, "nothing drawn below {reached}, after row {last}");
+    }
+    (first, last)
+}
+
+/// Takes the scroll bar and pulls it from one end to the other in a second.
+fn drag(window: &mut Window, up: bool) -> Stretch {
+    let all_the_way = if up { -1e8 } else { 1e8 };
+    window.runtime_mut().wheel(WINDOW.0 / 2.0, WINDOW.1 / 2.0, all_the_way);
+    window.step_frames(5).expect("frames");
+    // It shows itself once the pointer is near.
+    let x = WINDOW.0 - 6.0;
+    window.runtime_mut().pointer_move(x, if up { WINDOW.1 - 14.0 } else { 14.0 });
+    window.step_frames(20).expect("frames");
+    let bar = window.runtime().elements().into_iter().find(|part| part.key.as_deref() == Some("thumb")).expect("a bar");
+    let [bar_x, bar_y, bar_w, bar_h] = bar.rect;
+    assert!(bar_x + bar_w <= WINDOW.0, "the bar is outside the window, at {bar_x}");
+    // Held by its middle, and pulled as far as it goes.
+    let from = bar_y + bar_h / 2.0;
+    let to = if up { bar_h / 2.0 } else { WINDOW.1 - bar_h / 2.0 };
+    window.runtime_mut().pointer_move(x, from);
+    window.runtime_mut().pointer_down(x, from);
+    window.step_frames(3).expect("frames");
+    let steps = FPS as usize;
+    let dragged = Stretch::of(window, |window, frame| {
+        let mut before = rows_in_view(window).0;
+        for step in 1..=steps {
+            let y = from + (to - from) * step as f32 / steps as f32;
+            window.runtime_mut().pointer_move(x, y);
+            frame(window);
+            let now = rows_in_view(window).0;
+            assert!(if up { now <= before } else { now >= before }, "it jumped back, from row {before} to {now}");
+            before = now;
+        }
+    });
+    window.runtime_mut().pointer_up(x, to);
+    window.runtime_mut().pointer_move(WINDOW.0 / 2.0, WINDOW.1 / 2.0);
+    window.step_frames(5).expect("frames");
+    let rows = window.state().plan.len();
+    let (first, last) = rows_in_view(window);
+    if !(if up { first == 0 } else { last + 1 == rows }) {
+        println!("  STOPPED SHORT, at rows {first} to {last} of {rows}");
+    }
+    dragged
+}
+
+#[test]
+#[ignore = "a benchmark; needs a GPU"]
+fn scroll_cost() {
+    let made_up = tempfile::tempdir().expect("a folder");
+    sample::write(made_up.path(), true).expect("a made-up library");
+    let mut chats = longest(made_up.path(), &[sample::ENDLESS]);
+    if let Some(root) = std::env::var_os("WACKCHATTER_LIBRARY") {
+        chats.extend(longest(Path::new(&root), &[]));
+    }
+    let app = crate::spec().with_init(App::new).srgb_blend(true).compositor(crate::backdrop::Room::default());
+    let config = HeadlessStepperConfig::default()
+        .size(WINDOW.0, WINDOW.1)
+        .scale(2.0)
+        .fps(FPS.into())
+        .dark(true)
+        .gpu_timestamps(true);
+    let mut window = app.headless_stepper(config).expect("a GPU");
+    window.step_frames(10).expect("frames");
+
+    println!("\nms a frame: the middle one, 99 in 100, and the worst; for the graphics chip, on average");
+    let mut kept = true;
+    for view in chats {
+        let chat = view.chat.clone().expect("a chat");
+        let letters: usize = chat.rows.iter().map(|row| row.text.len()).sum();
+        let rows: usize = chat.rows.iter().map(|row| row.pieces.len()).sum();
+        println!("{} messages in {rows} rows, {} KB of text", chat.rows.len(), letters / 1024);
+        drop(chat);
+
+        let started = Instant::now();
+        window.update(|app, _| app.show(view));
+        let opening = window.step_frame().expect("a frame");
+        let opened = started.elapsed().as_secs_f64() * 1000.0;
+        println!("  opened in {opened:.1} ms, {:.1} of them cpu", opening.total_cpu_ms());
+        // The picture and the heights arrive while it is already there to read.
+        let settling = Stretch::of(&mut window, |window, step| {
+            let mut frames = 0;
+            while window.state().is_busy() || frames < 60 {
+                step(window);
+                frames += 1;
+            }
+            // What was measured last is taken in by the next frame.
+            step(window);
+        });
+        println!("  ready in {:.0} ms", started.elapsed().as_secs_f64() * 1000.0);
+        kept &= settling.report("settling");
+        kept &= fling(&mut window, 9_000.0).report("flung up");
+        kept &= fling(&mut window, 24_000.0).report("flung up, hard");
+        kept &= fling(&mut window, -24_000.0).report("flung back down");
+        kept &= drag(&mut window, true).report("bar, bottom to top");
+        kept &= drag(&mut window, false).report("bar, top to bottom");
+        kept &= drag(&mut window, true).report("bar, up again");
+        drag(&mut window, false);
+    }
+    println!("{}", if kept { "all kept" } else { "some missed" });
+}

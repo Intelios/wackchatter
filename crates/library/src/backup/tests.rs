@@ -40,8 +40,8 @@ fn a_copy_is_complete_and_leaves_the_original_alone() {
 
     let mut heard = Vec::new();
     let copied = copy(&from, &to, |done| heard.push(done)).unwrap();
-    assert_eq!((copied.chats, copied.characters, copied.personas), (3, 3, 3));
-    assert_eq!(copied.messages, 1 + 600 + 17);
+    assert_eq!((copied.chats, copied.characters, copied.personas), (4, 3, 3));
+    assert_eq!(copied.messages, 1 + 600 + 17 + 6);
     assert!(heard.is_sorted() && heard.last() == Some(&1.0));
     assert!(before == contents(&from), "nothing in or beside the original changed");
 

@@ -1,0 +1,42 @@
+//! 3.x's icons: one family of strokes on a 24-point grid, in whatever colour the text around them
+//! has.
+
+use rune::{Color, El, Icon};
+
+macro_rules! icons {
+    ($($name:ident: $body:expr;)*) => {
+        $(pub static $name: Icon = Icon {
+            name: concat!("wc-", stringify!($name)),
+            view: 24.0,
+            body: concat!(
+                r#"<g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">"#,
+                $body,
+                "</g>",
+            ),
+        };)*
+    };
+}
+
+icons! {
+    CHEVRON_DOWN: r#"<path d="m7 10 5 5 5-5"/>"#;
+    CHEVRON_LEFT: r#"<path d="m14 6-6 6 6 6"/>"#;
+    CHEVRON_RIGHT: r#"<path d="m10 6 6 6-6 6"/>"#;
+    REFRESH: r#"<path d="M19 12a7 7 0 1 1-2.1-5"/><path d="M19 4.5V9h-4.5"/>"#;
+    FORWARD: r#"<path d="M5 12h11M12 7l5 5-5 5M20 6v12"/>"#;
+    PENCIL: r#"<path d="M5 19h3.5L19 8.5 15.5 5 5 15.5z"/>"#;
+    COPY: r#"<rect x="8.5" y="8.5" width="11" height="11" rx="2.2"/><path d="M15.5 8.5V6.7a2.2 2.2 0 0 0-2.2-2.2H6.7a2.2 2.2 0 0 0-2.2 2.2v6.6a2.2 2.2 0 0 0 2.2 2.2h1.8"/>"#;
+    TRASH: r#"<path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12"/>"#;
+    MORE: r#"<circle cx="6" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="18" cy="12" r="1.3" fill="currentColor"/>"#;
+    EYE_OFF: r#"<path d="M4 4l16 16"/><path d="M9.9 5.2A9.6 9.6 0 0 1 12 5c5 0 8.5 4.5 9 7-.2 1-1 2.5-2.3 3.9M6.4 6.6C4.4 8 3.3 10.4 3 12c.5 2.5 4 7 9 7 1.6 0 3-.4 4.2-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>"#;
+    SPARK: r#"<path d="M12 3.5 13.8 9 19.5 10.5 13.8 12 12 17.5 10.2 12 4.5 10.5 10.2 9z"/><path d="M18.5 16v4M16.5 18h4"/>"#;
+    TICK: r#"<path stroke-width="3.8" stroke-linecap="butt" d="m5.5 12.5 4.2 4.6L18 6.5"/>"#;
+}
+
+/// Inside a button or beside small text.
+pub const SMALL: f32 = 15.0;
+/// Beside the smallest.
+pub const TINY: f32 = 12.0;
+
+pub fn icon(icon: &'static Icon, size: f32, color: Color) -> El {
+    rune::icon(icon, size).color(color)
+}

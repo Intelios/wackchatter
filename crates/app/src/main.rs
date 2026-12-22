@@ -1,1 +1,77 @@
-fn main() {}
+//! WackChatter 4: the window. What goes on behind it is `wackchatter-engine`.
+
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod app;
+mod backdrop;
+mod chat;
+mod dates;
+mod faces;
+mod fonts;
+mod icons;
+mod island;
+mod scenes;
+#[cfg(test)]
+mod tests;
+mod theme;
+mod welcome;
+
+use std::time::Duration;
+
+use rune::{AppSpec, Chrome, Cursor, Cx, El, el};
+
+use crate::app::App;
+
+const APP_ID: &str = "com.intelios.wackchatter";
+
+/// Rune's own flags for drawing without a window. Those runs draw made-up chats, never a library.
+const HEADLESS: &[&str] =
+    &["--snap", "--tree", "--script", "--list-scenes", "--strip", "--video", "--trace", "--html", "--list-windows"];
+
+fn main() {
+    rune::set_app_id(APP_ID);
+    let headless = std::env::args().any(|arg| HEADLESS.contains(&arg.as_str()));
+    if !headless && !rune::single_instance(APP_ID) {
+        return;
+    }
+    rune::prewarm_gpu();
+
+    let mut spec = spec();
+    if !headless {
+        spec.setup = Some(|app, wake| app.start(wake));
+    }
+    spec.with_init(App::new)
+        // Colours were picked in a browser, which mixes them this way.
+        .srgb_blend(true)
+        // A picture taken without a window waits for all of it.
+        .settle_ready(Duration::from_secs(5), |app| !app.is_busy())
+        .compositor(backdrop::Room::default())
+        .chrome(Chrome { drag_regions: true, traffic_lights: Some((20.0, 28.0)), ..Chrome::DEFAULT })
+        .run();
+}
+
+fn spec() -> AppSpec<App> {
+    let mut spec = AppSpec::without_init("WackChatter", (1280.0, 860.0), view);
+    spec.min_size = Some((760.0, 520.0));
+    spec.fonts = fonts::FONTS;
+    spec.families = fonts::FAMILIES;
+    spec.scenes = scenes::SCENES;
+    spec.poll = Some(|app, _, _| app.poll());
+    spec
+}
+
+fn view(app: &App, cx: &mut Cx<App>) -> El {
+    app.note(cx);
+    cx.foreground(app.look.theme.text);
+    cx.press_cursor(Cursor::Pointer);
+    let page = match &app.view.chat {
+        Some(chat) => chat::view(app, chat, cx),
+        None => welcome::view(app),
+    };
+    el().w_full()
+        .h_full()
+        .child(backdrop::view(app, cx))
+        .child(rune::col().w_full().h_full().child(page))
+        .child(backdrop::wash())
+        .child(island::view(app))
+}

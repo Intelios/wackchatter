@@ -9,13 +9,38 @@ fn the_calendar() {
 }
 
 #[test]
-fn the_lamp_room_has_one_of_everything() {
-    let chat = lamp_room();
-    let all: Vec<_> = chat.messages.iter().flat_map(Message::swipes).collect();
+fn between_them_two_chats_have_everything() {
+    let (chat, other) = (lamp_room(), ferry_log());
+    let all: Vec<_> = chat.messages.iter().chain(&other.messages).flat_map(Message::swipes).collect();
     let text = |needle: &str| all.iter().any(|swipe| swipe.text.contains(needle));
     for needle in [
-        "\"", "“", "*", "**", "~~", "`", "```", "> ", "| ---", "---\n", "### ", "1. ", "- ", "https://", "<status>",
-        "{{user}}", "😶", "שלום", "灯台", "?!",
+        "\"",
+        "“",
+        "*",
+        "**",
+        "~~",
+        "`",
+        "```",
+        "> ",
+        "| ---",
+        "---\n",
+        "### ",
+        "1. ",
+        "- ",
+        "https://",
+        "<status>",
+        "{{user}}",
+        "😶",
+        "שלום",
+        "灯台",
+        "?!",
+        "###### ",
+        "- [x] ",
+        "      - ",
+        ">   > ",
+        "<div>",
+        "](https://",
+        "\t",
     ] {
         assert!(text(needle), "{needle}");
     }
@@ -24,6 +49,7 @@ fn the_lamp_room_has_one_of_everything() {
     assert!(all.iter().any(|swipe| swipe.cut_short()) && all.iter().any(|swipe| swipe.filtered()));
     assert!(chat.messages.iter().any(|message| message.hidden));
     assert!(chat.messages.iter().any(|message| message.yours && message.sender == Sender::NotRecorded));
+    assert!(other.messages.iter().any(|message| message.yours && message.text().len() > 4_000));
     let last = chat.messages.last().unwrap();
     assert_eq!((last.swipes().len(), last.selected(), last.yours), (3, 0, false));
 }
@@ -45,7 +71,7 @@ fn it_opens_as_a_library() {
     let library = write(&folder.path().join("sample"), false).unwrap();
     let chats = library.chats().unwrap();
     let list = chats.list().unwrap();
-    assert_eq!(list.len(), 3);
+    assert_eq!(list.len(), 4);
     assert_eq!(chats.get(LAMP_ROOM).unwrap().unwrap(), lamp_room());
     assert_eq!(chats.get("no such chat").unwrap(), None);
 

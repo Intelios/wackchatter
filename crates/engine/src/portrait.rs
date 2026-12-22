@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use rune_image::{ImageError, ImageLimits, downsample_rgba, encode_webp_lossless, probe_raster, raster_rgba_contain};
+use rune_image::{
+    ImageError, ImageLimits, Pixels, downsample_rgba, encode_webp_lossless, probe_raster, raster_rgba_contain,
+};
 use serde_json::{Value, json};
 use wackchatter_story::color::Rgb;
 use wackchatter_story::palette::Palette;
@@ -18,12 +20,10 @@ const COLOURS: u32 = 96;
 const DOWN: f64 = 0.2;
 
 /// Somebody's picture, ready to draw.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Portrait {
-    /// The square's width and height.
-    pub side: u32,
-    /// Four bytes to a pixel, the top row first.
-    pub pixels: Vec<u8>,
+    /// The square.
+    pub picture: Pixels,
     pub palette: Option<Palette>,
 }
 
@@ -55,7 +55,7 @@ impl Portrait {
             let small = downsample_rgba(width, height, &pixels, w, h)?;
             Palette::of(&small, w as usize, h as usize)
         };
-        Ok(Self { side, pixels: square, palette })
+        Ok(Self { picture: Pixels::from_rgba(side, side, square), palette })
     }
 }
 
@@ -164,11 +164,11 @@ impl Kept {
         let colors = |key: &str| -> Option<Vec<Rgb>> { serde_json::from_value(about.get(key)?.clone()).ok() };
         let palette = colors("colors")
             .map(|found| Palette { candidates: colors("candidates").unwrap_or_default(), colors: found });
-        (side == height).then_some(Portrait { side, pixels, palette })
+        (side == height).then(|| Portrait { picture: Pixels::from_rgba(side, side, pixels), palette })
     }
 
     fn put(&self, path: &Path, at: Stamp, portrait: &Portrait) -> std::io::Result<()> {
-        let picture = encode_webp_lossless(portrait.side, portrait.side, &portrait.pixels);
+        let picture = portrait.picture.with_rgba(encode_webp_lossless).ok_or(std::io::ErrorKind::InvalidData)?;
         let picture = picture.map_err(|error| std::io::Error::other(error.to_string()))?;
         let palette = portrait.palette.as_ref();
         let about = json!({
@@ -203,17 +203,17 @@ mod tests {
 
     #[test]
     fn a_tall_picture_keeps_its_top() {
-        let portrait = Portrait::decode(&picture(320, 640)).unwrap();
-        assert_eq!((portrait.side, portrait.pixels.len()), (160, 160 * 160 * 4));
+        let portrait = Portrait::decode(&picture(320, 640)).unwrap().picture;
+        assert_eq!(portrait.size(), (160, 160));
         // Scaled to 160 by 320, and cut 32 rows down: a tenth of the way.
-        let first = portrait.pixels[0];
+        let first = portrait.rgba()[0];
         assert!((20..=32).contains(&first), "{first}");
     }
 
     #[test]
     fn a_small_or_wide_picture_isnt_stretched() {
-        assert_eq!(Portrait::decode(&picture(50, 80)).unwrap().side, 50);
-        assert_eq!(Portrait::decode(&picture(800, 200)).unwrap().side, 160);
+        assert_eq!(Portrait::decode(&picture(50, 80)).unwrap().picture.size(), (50, 50));
+        assert_eq!(Portrait::decode(&picture(800, 200)).unwrap().picture.size(), (160, 160));
         assert!(Portrait::decode(b"not a picture").is_err());
     }
 
@@ -222,7 +222,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("a.png");
         let mut portraits = Portraits::default();
-        assert_eq!(portraits.get(std::slice::from_ref(&path)), [None]);
+        assert!(portraits.get(std::slice::from_ref(&path))[0].is_none());
         std::fs::write(&path, picture(20, 20)).unwrap();
         let first = portraits.get(std::slice::from_ref(&path));
         let again = portraits.get(std::slice::from_ref(&path));
@@ -232,11 +232,12 @@ mod tests {
             .unwrap()
             .set_modified(SystemTime::now() + std::time::Duration::from_secs(9))
             .unwrap();
-        assert_eq!(portraits.get(&[path])[0].as_ref().unwrap().side, 30);
+        assert_eq!(portraits.get(&[path])[0].as_ref().unwrap().picture.size(), (30, 30));
     }
 
     #[test]
     fn squares_are_kept_between_runs() {
+        let parts = |portrait: &Portrait| (portrait.picture.rgba(), portrait.palette.clone());
         let folder = tempfile::tempdir().unwrap();
         let (path, cache) = (folder.path().join("a.png"), folder.path().join("cache"));
         let colourful: Vec<u8> =
@@ -246,9 +247,9 @@ mod tests {
         assert!(first.palette.is_some());
 
         let (at, kept) = (Stamp::of(&path).unwrap(), Kept { folder: cache.clone() });
-        assert_eq!(kept.get(&path, at).as_ref(), Some(&*first));
-        assert_eq!(kept.get(&path, Stamp { size: 1, ..at }), None, "the picture changed");
+        assert_eq!(parts(&kept.get(&path, at).unwrap()), parts(&first));
+        assert!(kept.get(&path, Stamp { size: 1, ..at }).is_none(), "the picture changed");
         std::fs::write(kept.file(&path), "damaged").unwrap();
-        assert_eq!(Portraits::new(Some(cache)).get(&[path])[0].as_ref(), Some(&first), "made again");
+        assert_eq!(parts(Portraits::new(Some(cache)).get(&[path])[0].as_ref().unwrap()), parts(&first), "made again");
     }
 }
