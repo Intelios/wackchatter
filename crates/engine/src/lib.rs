@@ -5,6 +5,7 @@
 //! here, on threads of the engine's own, so nothing on screen ever waits for them.
 
 mod background;
+pub mod model;
 mod pieces;
 mod portrait;
 mod service;

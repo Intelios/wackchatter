@@ -16,6 +16,10 @@ wackchatter-story = { path = "crates/story" }
 wackchatter-library = { path = "crates/library" }
 wackchatter-engine = { path = "crates/engine" }
 
+# Everything between the app and a model. It is a folder beside this one until its `chat` branch is
+# on GitHub; a pinned revision then, like Rune.
+wackcore = { path = "../WackCore/crates/wackcore", default-features = false, features = ["providers", "catalog", "agent"] }
+
 # Rune is pre-release: one pinned revision, bumped on purpose and never by accident (AGENTS.md).
 # Of the kit, only the scroll bar.
 rune = { git = "https://github.com/anomalyco/rune", rev = "2452f87e143997ca2e38d8c907566a22aa3d06ca", features = ["woff2", "native-file-dialog"] }

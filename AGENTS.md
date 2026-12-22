@@ -25,7 +25,7 @@ Roleplay and character chat as a native app: Rust, drawn with [Rune](https://git
 | `cargo test --workspace` | Everything. Nothing reaches the internet. |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Lints, as CI runs them. |
 | `cargo fmt --all` | Formatting, which CI checks. |
-| `bun tools/answers/run.ts ../WackChatter-3` | Asks 3.3's code for the answers `crates/story/tests` compares with. |
+| `bun tools/answers/run.ts ../WackChatter-3` | Asks 3.3's code for the answers the tests in `crates/story` and `crates/engine` compare with. |
 | `cargo test --release -p wackchatter scroll_cost -- --ignored --nocapture` | What scrolling costs, frame by frame. `--profile quick` builds sooner and measures nearly the same. |
 | `RUNE_FRAME_LOG=frames.jsonl cargo run --profile quick -p wackchatter --features frame-log` | The real window, with what every frame of it took written to that file. |
 | `cargo run -p wackchatter -- --snap chat.png --scene chat --size 1680x1050 --settle` | A picture of a made-up chat, without a window. `--list-scenes` names the others. |
@@ -43,6 +43,7 @@ Roleplay and character chat as a native app: Rust, drawn with [Rune](https://git
 
 - **The window never waits.** A file, the network, a regex or a big layout happens on the engine's threads. The app sends a command and later gets a snapshot, which it draws as it is.
 - The engine uses Rune's picture decoder and nothing else of it, so everything it does can be tested without a window.
+- **WackCore is read from `../WackCore`, on its `chat` branch,** until that is on GitHub. Pin a revision in `Cargo.toml` then, before anything here is pushed: nobody else can build it as it is.
 - **Rune is pre-release and pinned.** Move the revision on purpose, together with `rust-toolchain.toml`, and look at the app afterwards. Its API is listed in `docs/api-index.md` of its checkout. They take issues, not pull requests: ask the designer before posting one. A workaround for it goes in one file with a comment saying what it works around.
 
 ## The transcript
@@ -137,10 +138,13 @@ These rules were checked against SillyTavern where they apply. Breaking one corr
 - One persona is current, and the chat wins: a pick sets both the app's and the chat's, and opening a chat adopts the one it recorded.
 - A variant is a whole persona linked by `variantOf`, one level deep. `variantLabel` never reaches a prompt.
 
-## Providers (`shared/providers/`)
+## Providers (`shared/providers/`, `engine::model`)
+
+- `crates/engine/tests/requests.rs` holds every request to what 3.3 sends for the same chat, and lists each difference with its reason. A new difference goes in there, or it is a mistake.
 
 - `stop` is left out when empty, `seed` is sent only from 0 up, and no key means no `Authorization` header.
-- `top_k`, `min_p`, `top_a` and `repetition_penalty` are OpenRouter's. Claude there needs an explicit thinking budget and refuses `temperature`, `top_p` and `top_k` while thinking.
+- `top_k`, `min_p`, `top_a` and `repetition_penalty` are OpenRouter's.
+- **A preset's word for thinking becomes a level the model has** (`engine::model::level`): min and max are the model's own ends, the rest the nearest it lists. Only Claude before 4.6 is sold thinking by the token.
 - A model can think for minutes before its first byte. `finish_reason: "error"` is a failure, never a finished reply, and a refusal or a filter is a filtered stop.
 - **Never mark the end of a chat's prompt for the cache on every turn:** the author's note and the post-history prompt move, so it would be written every time and never read. Mark the end of the fixed prompt and the last message before the first injection, and the end itself only where a resend is likely.
 - Count what the provider reported, and keep estimates apart. A reply whose provider said nothing about caching is unknown, not a miss.

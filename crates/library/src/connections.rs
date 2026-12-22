@@ -78,8 +78,8 @@ fn on(raw: &Value, key: &str) -> Option<bool> {
 }
 
 impl Connection {
-    /// `None` without an id: nothing could find its key.
-    fn read(raw: &Value) -> Option<Self> {
+    /// One as the settings have it. `None` without an id: nothing could find its key.
+    pub fn read(raw: &Value) -> Option<Self> {
         let openrouter = raw.get("provider").and_then(Value::as_str) == Some("openrouter");
         let routing = raw.get("routing").unwrap_or(&Value::Null);
         let headers = raw.get("headers").and_then(Value::as_object);

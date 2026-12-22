@@ -3,8 +3,8 @@
  *
  *     bun tools/answers/run.ts ../WackChatter-3
  *
- * Every question here is made up. The answers go into crates/story/tests/answers, and
- * `cargo test -p wackchatter-story` gives the same questions to the port.
+ * Every question here is made up. The answers go into the tests of the crate that has the port of
+ * what is asked, which are given the same questions.
  */
 
 import { join, resolve } from 'node:path';
@@ -12,7 +12,7 @@ import { join, resolve } from 'node:path';
 const [old] = process.argv.slice(2);
 if (!old) throw new Error('Say where 3.3 is checked out.');
 const from = (path: string) => import(join(resolve(old), path));
-const out = join(import.meta.dir, '../../crates/story/tests/answers');
+const crates = join(import.meta.dir, '../../crates');
 
 /** The same numbers every time, for each file on its own: adding a question to one leaves the rest. */
 let state = 0;
@@ -23,10 +23,10 @@ const random = () => {
 const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)]!;
 const many = <T>(count: number, make: (i: number) => T): T[] => Array.from({ length: count }, (_, i) => make(i));
 
-async function save(name: string, ask: () => unknown[]) {
+async function save(name: string, ask: () => unknown[], crate = 'story') {
   state = [...name].reduce((seed, letter) => Math.imul(seed, 31) + letter.charCodeAt(0), 0x2f6e2b1) >>> 0;
   const answers = ask();
-  await Bun.write(join(out, `${name}.json`), `[\n${answers.map((a) => JSON.stringify(a)).join(',\n')}\n]\n`);
+  await Bun.write(join(crates, crate, `tests/answers/${name}.json`), `[\n${answers.map((a) => JSON.stringify(a)).join(',\n')}\n]\n`);
   console.log(`${name}: ${answers.length}`);
 }
 
@@ -358,4 +358,110 @@ await save(
     };
     return { script, text, answer: regex.runRegexScript(script, text, { macros }) };
   }),
+);
+
+// --- Requests ---
+
+const { prepareChatRequest } = await from('src/features/chat/chatRequest.ts');
+const { chatReducer, initialChatState } = await from('src/features/chat/state/chatReducer.ts');
+const { createDefaultPreset } = await from('shared/prompt/defaults.ts');
+const { updatePrompt } = await from('shared/prompt/preset-io.ts');
+const { DEFAULT_NEXUS } = await from('shared/nexus/types.ts');
+const { DEFAULT_AUTHOR_NOTE } = await from('shared/types/chat.ts');
+
+const ROUTER = 'https://openrouter.ai/api/v1';
+const MODELS: [string, string[]][] = [
+  [ROUTER, [
+    'anthropic/claude-haiku-4.5', 'anthropic/claude-sonnet-4.6', 'anthropic/claude-opus-4.7', 'anthropic/claude-opus-4.8',
+    'anthropic/claude-sonnet-5', 'anthropic/claude-sonnet-5.5', 'anthropic/claude-haiku-5.5', 'anthropic/claude-opus-5.6',
+    'google/gemini-3.5-flash', 'google/gemini-3.8-flash', 'deepseek/deepseek-v4.1-flash', 'moonshotai/kimi-k3',
+    'openai/gpt-5.6-sol', 'gryphe/mythomax-l2-13b', 'someone/unheard-of',
+  ]],
+  ['http://localhost:1234/v1', ['some-model']],
+  ['https://proxy.example/v1/', ['claude-opus-5-5', 'claude-sonnet-4-5']],
+  ['https://api.openai.com/v1', ['gpt-4.1', 'gpt-5.6']],
+  ['https://api.deepseek.com/v1', ['deepseek-v4-pro']],
+  ['https://api.x.ai/v1', ['grok-4.7']],
+  ['https://api.moonshot.ai/v1', ['kimi-k3']],
+  ['https://ollama.com/v1', ['unheard-of:cloud']],
+  ['https://generativelanguage.googleapis.com/v1beta/openai', ['gemini-2.5-flash', 'gemini-3.5-flash', 'gemini-3.8-flash']],
+];
+const ASKED = MODELS.flatMap(([baseUrl, models]) => models.map((model) => ({ baseUrl, model })));
+const TURNS = [
+  '*The door is already open.*', '"You\'re late."', '"The tide held me up."', 'I hang up my coat.', '"Not there. That\'s the lamp\'s hook."',
+  '"Where, then?"', 'She points. *Again.*', '"Mind the third step."', '…', 'I say nothing, and sit.',
+];
+const maybe = <T>(chance: number, value: T): T | undefined => (random() < chance ? value : undefined);
+const COUNT = (text: string) => (text.trim() ? text.trim().split(/\s+/).length : 0);
+
+await save(
+  'requests',
+  () => many(ASKED.length * 14, (i) => {
+    const { baseUrl, model } = ASKED[i % ASKED.length]!;
+    const mode = pick(['send', 'send', 'send', 'swipe', 'regenerate', 'continue', 'impersonate']);
+    const connection = {
+      id: 'c', name: 'Test', provider: baseUrl === ROUTER ? 'openrouter' : 'custom', baseUrl,
+      showReasoning: pick([true, true, false, undefined]),
+      reportUsage: pick([undefined, undefined, true, false]),
+      routing: maybe(0.3, {
+        order: maybe(0.7, ['Anthropic', 'Google']), allow_fallbacks: pick([true, false, undefined]),
+        quantizations: maybe(0.4, ['fp8']), middleOut: maybe(0.3, true),
+      }),
+    };
+    // What the request itself takes from a preset. The rest of it only shapes the prompt.
+    const settings = {
+      temperature: pick([undefined, 1, 0.7, 1.15, 2]), top_p: pick([undefined, 1, 0.92]),
+      frequency_penalty: pick([undefined, 0, 0.25]), presence_penalty: pick([undefined, 0, -0.1]),
+      top_k: pick([undefined, 0, 40]), min_p: pick([undefined, 0, 0.05]), top_a: pick([undefined, 0, 0.1]),
+      repetition_penalty: pick([undefined, 1, 1.1]), seed: pick([undefined, -1, 0, 7]), n: pick([undefined, 1, 1, 3]),
+      openai_max_context: 32000, openai_max_tokens: pick([300, 900, 4000]), openai_max_tokens_unlimited: random() < 0.5,
+      reasoning_effort: pick(['auto', 'auto', 'min', 'low', 'medium', 'high', 'max']),
+    };
+    let preset = {
+      ...createDefaultPreset(), ...settings, stream_openai: true,
+      names_behavior: pick([-1, 0, 0, 1, 2]), squash_system_messages: random() < 0.2, continue_prefill: random() < 0.4,
+    };
+    if (random() < 0.5) preset = updatePrompt(preset, 'jailbreak', { content: '[Stay in the scene.]' });
+    if (random() < 0.3) {
+      preset = updatePrompt(preset, 'nsfw', { content: '[Rain on the glass.]', injection_position: 1, injection_depth: pick([0, 1, 3]), role: pick(['system', 'user', 'assistant']) });
+    }
+    const character = {
+      name: 'Wren', description: 'Wren keeps the lamp at Farrow Point.', personality: pick(['', 'Dry.']), scenario: pick(['', 'A long night.']),
+      first_mes: '', mes_example: pick(['', '<START>\n{{user}}: Is anyone there?\n{{char}}: Mind the step.']), creator_notes: '', system_prompt: '',
+      post_history_instructions: '', alternate_greetings: [], tags: [], creator: '', character_version: '', extensions: {},
+    };
+    // A reply is asked for again now and then, which is what decides whether a prompt's end is marked.
+    const again = pick([0, 0.1, 0.5]);
+    const count = (mode === 'send' || mode === 'impersonate' ? 2 : 1) + 2 * Math.floor(random() * 6);
+    const messages = many(count, (at) => {
+      const yours = at % 2 === 1;
+      const takes = yours || at === 0 ? [''] : random() < again ? [`g${at}`, `h${at}`] : [`g${at}`, `g${at}`].slice(random() < 0.3 ? 0 : 1);
+      const swipes = takes.map(() => pick(TURNS));
+      return {
+        id: `m${at}`, name: yours ? 'Sam' : 'Wren', is_user: yours, is_system: false, mes: swipes.at(-1)!, send_date: '',
+        swipes, swipe_id: takes.length - 1,
+        swipe_info: takes.map((id) => ({ send_date: '', extra: id ? { generation_id: id } : {} })),
+      };
+    });
+    const note = maybe(0.5, { ...DEFAULT_AUTHOR_NOTE, text: '[The storm is an hour away.]', depth: pick([0, 1, 2, 4]), role: pick(['system', 'system', 'user']) });
+    const loaded = chatReducer(initialChatState, {
+      type: 'chat/loaded',
+      chat: { id: 'chat-1', characterId: 'wren.png', title: 'T', created: 0, modified: 0, revision: 0, metadata: { persona: null, authorNote: note }, messages },
+    });
+    const started = chatReducer(loaded, { type: 'gen/started', mode, newId: 'p', name: 'Wren' });
+    const effort = maybe(0.2, pick(['auto', 'low', 'high', 'max']));
+    const request = prepareChatRequest({
+      mode, started, preset, character, model: { ...connection, model }, persona: null, lore: null, nexusRecall: undefined, memoryMode: 'off',
+      nexusSettings: DEFAULT_NEXUS, globalVariables: {}, chatReasoningEfforts: effort ? { c: { [model]: effort } } : {},
+      countTokens: { countText: COUNT, countChat: (all: { content: string }[]) => all.reduce((sum, each) => sum + COUNT(each.content), 0) },
+    });
+    if (!request.ok) throw new Error(request.message);
+    const ids = (message: { swipe_info?: { extra?: { generation_id?: string } }[] }) => (message.swipe_info ?? []).map((info) => info.extra?.generation_id ?? '');
+    return {
+      model, mode, connection, preset: settings, effort,
+      chat: started.messages.map((message: { is_user: boolean }) => [message.is_user, ids(message)]),
+      origins: request.assembled.origins, body: request.body,
+    };
+  }),
+  'engine',
 );
