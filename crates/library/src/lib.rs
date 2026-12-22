@@ -4,7 +4,7 @@
 //! persona, presets, backgrounds, `settings.json`, and the keys in `secrets.json`. The layout is
 //! 3.x's.
 //!
-//! For now a library is only ever read. [`copy`](fn@copy) is how a 3.x library gets here. It writes
+//! For now a library is only ever read, but for a Co-Creator session's own [`Journal`]. [`copy`](fn@copy) is how a 3.x library gets here. It writes
 //! only to the copy, and leaves a `wackchatter.json` in it, without which nothing here opens a
 //! library: a 3.x one can't be opened by mistake.
 
@@ -13,6 +13,7 @@ mod characters;
 mod chats;
 mod connections;
 mod error;
+mod journal;
 mod personas;
 pub mod png;
 pub mod sample;
@@ -25,6 +26,7 @@ pub use characters::{Character, CharacterFile};
 pub use chats::{ChatSummary, Chats};
 pub use connections::{Connection, Key, Routing};
 pub use error::Error;
+pub use journal::Journal;
 pub use personas::Persona;
 pub use settings::Settings;
 use wackchatter_story::preset::Preset;

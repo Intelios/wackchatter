@@ -2428,10 +2428,14 @@ dependencies = [
 name = "wackchatter-engine"
 version = "4.0.0-dev"
 dependencies = [
+ "async-trait",
  "jiff",
  "rune-image",
+ "serde",
  "serde_json",
  "tempfile",
+ "tokio",
+ "tokio-util",
  "wackchatter-library",
  "wackchatter-story",
  "wackcore",
@@ -2473,6 +2477,7 @@ dependencies = [
 name = "wackcore-agent"
 version = "1.0.0"
 dependencies = [
+ "serde_json",
  "wackcore-providers",
 ]
 

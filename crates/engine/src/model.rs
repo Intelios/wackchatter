@@ -151,6 +151,18 @@ impl Model {
         outgoing
     }
 
+    /// A request in a conversation that only ever grows, such as a Co-Creator's. All of the last one
+    /// is in the cache then, and it stays there for an hour: people read, think and write for longer
+    /// than five minutes. `sampling` is the preset whose samplers it uses, if any.
+    pub(crate) fn converse(&self, effort: Effort, sampling: Option<&Preset>, conversation: &str) -> Outgoing {
+        let mut outgoing = self.outgoing(self.think(effort, None), conversation);
+        outgoing.extras.cache = Cache::Automatic(Keep::Hour);
+        if let Some(preset) = sampling {
+            outgoing.extras.sampling = self.sampling(preset);
+        }
+        outgoing
+    }
+
     /// A request with nothing said in it yet.
     pub(crate) fn outgoing(&self, thought: Thought, conversation: &str) -> Outgoing {
         let limit = self.listing.as_ref().and_then(|listing| listing.output).and_then(|most| u32::try_from(most).ok());

@@ -34,7 +34,10 @@ serde_json = { version = "1", features = ["preserve_order"] }
 # SQLite comes with the app, so every Mac opens a library with the same one.
 rusqlite = { version = "0.40.2", features = ["bundled"] }
 dirs = "6"
-jiff = "0.2"
+jiff = { version = "0.2", features = ["serde"] }
+# What WackCore talks to providers on.
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tokio-util = "0.7"
 # Reads the same markdown as 3.x's parser, whose own port to Rust crashes on some lists.
 comrak = { version = "0.59", default-features = false }
 # JavaScript's own regular expressions: people's scripts and lore keys were written for them.

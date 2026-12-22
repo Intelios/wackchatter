@@ -24,7 +24,7 @@ Roleplay and character chat as a native app: Rust, drawn with [Rune](https://git
 | `cargo run -p wackchatter` | The app, on your own copy of the library. |
 | `cargo test --workspace` | Everything. Nothing reaches the internet. |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Lints, as CI runs them. |
-| `cargo fmt --all` | Formatting, which CI checks. |
+| `cargo fmt` | Formatting, which CI checks. Never with `--all`: that rewrites WackCore too, while it is read from its folder. |
 | `bun tools/answers/run.ts ../WackChatter-3` | Asks 3.3's code for the answers the tests in `crates/story` and `crates/engine` compare with. |
 | `cargo test --release -p wackchatter scroll_cost -- --ignored --nocapture` | What scrolling costs, frame by frame. `--profile quick` builds sooner and measures nearly the same. |
 | `RUNE_FRAME_LOG=frames.jsonl cargo run --profile quick -p wackchatter --features frame-log` | The real window, with what every frame of it took written to that file. |
@@ -54,6 +54,18 @@ The whole chat is one list, and it has to stay as fast as it is. Run `scroll_cos
 - **Heights are measured before anybody scrolls to them**, on other threads, by the same code that draws (`chat/plan.rs`). A height that depends on something the measuring doesn't know makes the scroll bar jump.
 - `a_message_takes_the_room_it_did_in_3_x` holds every message to the height Chromium gave it.
 - **A layer as large as the window costs an M1 two to three milliseconds a frame**, whatever is in it, because Rune draws everything on a Mac with one shader. The backdrop has a small one of its own (`backdrop/room.wgsl`). Think twice before adding another layer.
+
+## The Co-Creators (`engine::cocreator`)
+
+A model works on a card or a preset with its tools, and every edit shows at once and can be undone. The library only changes when the person saves. 3.3's fenced blocks and JSON patches are gone.
+
+- **A request is the last one with something added to its end.** Nothing that was sent may change, or be sent differently. The cache is lost with it, and the newest Claude refuse a request whose earlier part isn't what they thought about. A summary starts the conversation again, and then what they thought before is left out.
+- **The draft is shown once.** After that the model's own edits keep it current, and an `<app-note>` says what others did. A tool that changes something says so in its answer.
+- **A session is its file.** Everything that happens is an `Entry`, written before anything else comes of it, and `Now` follows from the entries alone. Something new a session can do is a new entry. Changing what an old one means changes sessions people have.
+- **Every call gets one answer,** in the same line as the edit it made. An answer that says no also says what would work: that is what gets the next try right.
+- Blocks go by name and greetings by the number the person sees, never by a place in a list.
+- `card.md` is the designer's text, and a person can write their own. `card_work.md` and `preset.md` say how the app works, and change with the tools.
+- `cargo test -p wackchatter-engine --test cocreator -- --nocapture` plays ten turns on a card and on a large preset, and prints what they would cost. After the first, a request may read no less than 85% from the cache. `cargo run -p wackchatter-engine --example cocreator` does it with a real model.
 
 ## Code
 

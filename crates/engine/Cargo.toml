@@ -14,11 +14,17 @@ wackchatter-library.workspace = true
 wackchatter-story.workspace = true
 jiff.workspace = true
 rune-image.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
 wackcore.workspace = true
 
 [dev-dependencies]
+async-trait = "0.1"
 tempfile.workspace = true
+# Lets a test wait for a retry without waiting.
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

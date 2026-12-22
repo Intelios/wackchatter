@@ -1,0 +1,250 @@
+//! What both Co-Creators' tools have in common: making out what a model asks for, changing a text
+//! it quotes from, and telling it what went wrong in a way that its next try gets right.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use wackchatter_story::draft::{Change, Draft};
+use wackchatter_story::js;
+use wackchatter_story::passage::{self, Miss};
+use wackcore::ToolDef;
+use wackcore::agent::coerced;
+
+use super::{Kind, card, preset};
+
+/// What a tool has to work with.
+#[derive(Clone, Copy)]
+pub(super) struct Bench<'a> {
+    pub draft: &'a Draft,
+    /// The draft as the model was last told of it.
+    pub seen: &'a Draft,
+    pub references: &'a [Reference],
+    /// The number the edit will have, if this makes one.
+    pub edit: u32,
+}
+
+/// An example card, or a preset kept to learn from. It can be read and never changed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reference {
+    pub name: String,
+    pub draft: Draft,
+}
+
+/// Something to try a preset on. It runs when the person says so.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Test {
+    pub message: String,
+    /// Whether to begin the test chat again first.
+    pub restart: bool,
+    pub why: String,
+}
+
+/// What came of a call. The error is for the model, which gets to try again.
+pub(super) type Outcome = Result<Done, String>;
+
+#[derive(Debug)]
+pub(super) enum Done {
+    /// Something for the model to read.
+    Told(String),
+    Edit {
+        /// What was changed, in a few words: `description`, `the new block "Style"`.
+        what: String,
+        changes: Vec<Change>,
+        /// What the model is told of it.
+        told: String,
+    },
+    Test(Test),
+}
+
+impl Done {
+    /// An edit that `told` sums up, unless it would change nothing.
+    pub fn edit(what: impl Into<String>, changes: impl IntoIterator<Item = Change>, told: impl Into<String>) -> Self {
+        let changes: Vec<Change> = changes.into_iter().collect();
+        if changes.is_empty() {
+            return Self::Told("It is like that already, so nothing was changed.".into());
+        }
+        Self::Edit { what: what.into(), changes, told: told.into() }
+    }
+}
+
+/// Does what a model asked for, without changing anything itself.
+pub(super) fn run(kind: Kind, name: &str, input: &Value, bench: &Bench<'_>) -> Outcome {
+    let tools = kind.tools();
+    // Some models put the name of a namespace in front.
+    let named = tools.iter().find(|tool| tool.name == name);
+    let Some(tool) = named.or_else(|| tools.iter().find(|tool| plain(name).ends_with(&plain(&tool.name)))) else {
+        let names: Vec<&str> = tools.iter().map(|tool| &*tool.name).collect();
+        return Err(format!("There is no tool called {name}. There are {}.", names.join(", ")));
+    };
+    let args = Args::read(input, &tool.input_schema)?;
+    match kind {
+        Kind::Card => card::run(&tool.name, &args, bench),
+        Kind::Preset => preset::run(&tool.name, &args, bench),
+    }
+}
+
+pub(super) fn tool(name: &str, about: &str, properties: Value, required: &[&str]) -> ToolDef {
+    ToolDef::new(name, about, json!({ "type": "object", "properties": properties, "required": required }))
+}
+
+/// What a model filled in.
+pub(super) struct Args(Map<String, Value>);
+
+/// Models that learnt on other apps' tools use their names for things now and then.
+const OTHER_NAMES: [(&str, &[&str]); 10] = [
+    ("old_text", &["old_string", "old_str", "old", "find", "search"]),
+    ("new_text", &["new_string", "new_str", "new", "replace", "replacement"]),
+    ("text", &["content", "new_text", "new_content", "value"]),
+    ("everywhere", &["replace_all", "all"]),
+    ("field", &["name", "slot"]),
+    ("number", &["index"]),
+    ("block", &["name", "identifier", "id"]),
+    ("setting", &["key", "name"]),
+    ("value", &["new_value", "text", "content"]),
+    ("on", &["enabled"]),
+];
+
+impl Args {
+    fn read(input: &Value, schema: &Value) -> Result<Self, String> {
+        match coerced(input, schema) {
+            Value::Object(args) => Ok(Self(args)),
+            _ => Err("The arguments couldn't be read as JSON, so nothing was done. Make the call again, with every \
+                      quotation mark and line break inside a text escaped."
+                .into()),
+        }
+    }
+
+    pub fn get(&self, name: &str) -> Option<&Value> {
+        let others = OTHER_NAMES.iter().find(|(ours, _)| *ours == name).map_or(&[][..], |(_, others)| others);
+        let value = |name: &str| self.0.iter().find(|(key, _)| plain(key) == plain(name)).map(|(_, value)| value);
+        std::iter::once(name).chain(others.iter().copied()).find_map(value).filter(|value| !value.is_null())
+    }
+
+    pub fn text(&self, name: &str) -> Option<&str> {
+        self.get(name)?.as_str()
+    }
+
+    pub fn needed(&self, name: &str) -> Result<&str, String> {
+        self.text(name).ok_or_else(|| format!("{name} is missing, so nothing was done."))
+    }
+
+    pub fn number(&self, name: &str) -> Option<i64> {
+        js::to_number(self.get(name)?).filter(|number| number.fract() == 0.0).map(|number| number as i64)
+    }
+
+    pub fn flag(&self, name: &str) -> Option<bool> {
+        switch(self.get(name)?)
+    }
+}
+
+/// `true` and `false`, and the words for them.
+pub(super) fn switch(value: &Value) -> Option<bool> {
+    match value.as_str().map(|word| word.trim().to_lowercase()).as_deref() {
+        None => value.as_bool(),
+        Some("true" | "on" | "yes") => Some(true),
+        Some("false" | "off" | "no") => Some(false),
+        Some(_) => None,
+    }
+}
+
+/// A name without what people and models write differently in one.
+pub(super) fn plain(name: &str) -> String {
+    name.chars().filter(|letter| letter.is_alphanumeric()).flat_map(char::to_lowercase).collect()
+}
+
+/// A text as it was meant. Now and then a model escapes its line breaks twice, and they would
+/// stand in the card as `\n`.
+pub(super) fn meant(text: &str) -> String {
+    if text.contains("\\n\\n") && !text.contains('\n') { unescaped(text) } else { text.replace("\r\n", "\n") }
+}
+
+fn unescaped(text: &str) -> String {
+    text.replace("\\n", "\n").replace("\\\"", "\"")
+}
+
+/// `text` changed where the model quoted it, and in how many places. `elsewhere` says what else
+/// holds words that aren't in it.
+pub(super) fn quoted(
+    what: &str,
+    text: &str,
+    args: &Args,
+    elsewhere: impl Fn(&str) -> Option<String>,
+) -> Result<String, String> {
+    let everywhere = args.flag("everywhere").unwrap_or_default();
+    // Asked for one change, some models send a list of them.
+    let several = args.get("edits").and_then(Value::as_array);
+    let each: Vec<Args> = match several {
+        Some(edits) => edits.iter().filter_map(Value::as_object).cloned().map(Args).collect(),
+        None => vec![Args(args.0.clone())],
+    };
+    let mut now = text.to_owned();
+    for edit in &each {
+        let (old, new) = (edit.needed("old_text")?, edit.needed("new_text")?);
+        if text.trim().is_empty() {
+            return Err(format!("{what} is empty, so there is nothing in it to change. Write it instead."));
+        }
+        let mut done = passage::replace(&now, old, &meant(new), everywhere);
+        if matches!(done, Err(Miss::Absent(_))) && old.contains("\\n") {
+            done = passage::replace(&now, &unescaped(old), &unescaped(new), everywhere).or(done);
+        }
+        now = done.map_err(|miss| match miss {
+            Miss::Nothing => format!("old_text is empty. Quote the words in {what} that should change."),
+            Miss::Same => format!("{what} says that already, so nothing was changed."),
+            Miss::Several(times) => format!(
+                "These words are in {what} {times} times, so nothing was changed. Quote a little more to say which, \
+                 or set everywhere to true to change them all."
+            ),
+            Miss::Absent(Some(nearest)) => format!(
+                "These words aren't in {what}, so nothing was changed. The nearest passage there is:\n<text>\n{nearest}\n</text>"
+            ),
+            Miss::Absent(None) => match elsewhere(old) {
+                Some(place) => format!("These words aren't in {what}, so nothing was changed. They are in {place}."),
+                None => format!("Nothing like these words is in {what}, so nothing was changed. Read it again."),
+            },
+        })?;
+    }
+    Ok(now)
+}
+
+/// A text somebody else changed, told as briefly as it can be.
+pub(super) fn news(what: &str, before: &str, after: &str) -> String {
+    if after.trim().is_empty() {
+        return format!("The user emptied {what}.");
+    }
+    let changes = passage::changes(before, after);
+    let told: usize = changes.iter().map(|(was, is)| was.len() + is.len()).sum();
+    if before.trim().is_empty() || told > after.len() {
+        return format!("The user wrote {what}. It says now:\n<text>\n{after}\n</text>");
+    }
+    let mut news = format!("The user changed {what}.");
+    for (was, is) in changes {
+        let (was, is) = (was.trim(), is.trim());
+        news.push_str(&match is {
+            "" => format!("\nTaken out: {was}"),
+            _ => format!("\nWas: {was}\nNow: {is}"),
+        });
+    }
+    if passage::changes(before, after).is_empty() {
+        news.push_str(" Only the space between its words is different.");
+    }
+    news
+}
+
+/// How a text begins, to tell it from others.
+pub(super) fn beginning(text: &str) -> String {
+    let line = text.trim().lines().next().unwrap_or_default();
+    let short: String = line.chars().take(48).collect();
+    if short.len() < text.trim().len() { format!("“{}…”", short.trim_end()) } else { format!("“{short}”") }
+}
+
+/// The reference a model asked for by name.
+pub(super) fn reference<'a>(bench: &Bench<'a>, asked: &str, kind: &str) -> Result<&'a Reference, String> {
+    let exact = bench.references.iter().find(|reference| reference.name == asked);
+    if let Some(found) = exact.or_else(|| bench.references.iter().find(|each| plain(&each.name) == plain(asked))) {
+        return Ok(found);
+    }
+    let names: Vec<String> = bench.references.iter().map(|reference| format!("“{}”", reference.name)).collect();
+    Err(match &names[..] {
+        [] => format!("The user hasn't picked any {kind}s for this session."),
+        names => format!("There is no {kind} called “{asked}”. There are {}.", names.join(", ")),
+    })
+}

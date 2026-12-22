@@ -4,6 +4,7 @@
 //! every length, and nobody's real ones belong in this repository.
 
 mod long;
+mod preset;
 
 use std::fs;
 use std::path::Path;
@@ -12,7 +13,9 @@ use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use wackchatter_story::card::Card;
 use wackchatter_story::chat::{Chat, Message, Sender, Swipe};
+use wackchatter_story::preset::Preset;
 
+pub use self::preset::{LONG_EVENINGS, preset};
 use crate::{Error, Library, Result, backup, png};
 
 /// A chat with the formatting a chat usually has.
@@ -76,7 +79,8 @@ pub fn write(root: &Path, endless: bool) -> Result<Library> {
     }
 
     save(&folder("backgrounds")?.join("harbour.png"), &harbour(640, 360))?;
-    folder("presets")?;
+    let long_evenings = Preset::read(preset()).unwrap_or_default();
+    save(&folder("presets")?.join(format!("{LONG_EVENINGS}.json")), long_evenings.to_json().as_bytes())?;
     save(&root.join("settings.json"), serde_json::to_string_pretty(&settings()).unwrap_or_default().as_bytes())?;
 
     let mut database = Connection::open(root.join("chats.db"))?;
