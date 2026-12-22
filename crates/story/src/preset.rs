@@ -42,9 +42,8 @@ pub fn built_in(id: &str) -> bool {
 const CONTEXT: u64 = 4095;
 /// And its reply.
 const REPLY: u64 = 300;
-/// A reply with no cap still needs some of the context kept free for it: this much at most...
+/// What 3.3 says of a reply with no cap: this much at most, and no more than a share of the context.
 const UNCAPPED: u64 = 8192;
-/// ...and this share, so that a small context has room for history too.
 const UNCAPPED_SHARE: u64 = 4;
 
 /// How words are picked. The numbers a preset leaves out are the ones that change nothing.
@@ -167,15 +166,13 @@ impl Preset {
         self.whole("openai_max_context").unwrap_or(CONTEXT)
     }
 
-    /// The reply's cap, or `None` when the preset asks for none.
-    pub fn reply_cap(&self) -> Option<u64> {
-        let uncapped = self.0.get("openai_max_tokens_unlimited").and_then(Value::as_bool).unwrap_or(false);
-        (!uncapped).then(|| self.whole("openai_max_tokens").unwrap_or(REPLY))
-    }
-
-    /// How much of the context is kept free for the reply.
-    pub fn reply_reserve(&self) -> u64 {
-        self.reply_cap().unwrap_or_else(|| UNCAPPED.min(self.context() / UNCAPPED_SHARE))
+    /// What `{{maxResponse}}` says, as in 3.3 and SillyTavern. It is only ever words in a prompt: a
+    /// preset's cap stays in its file, for SillyTavern to read, and never reaches a model.
+    pub fn max_response(&self) -> u64 {
+        if self.0.get("openai_max_tokens_unlimited") == Some(&Value::Bool(true)) {
+            return UNCAPPED.min(self.context() / UNCAPPED_SHARE);
+        }
+        self.whole("openai_max_tokens").unwrap_or(REPLY)
     }
 }
 
@@ -202,13 +199,13 @@ mod tests {
     fn sizes() {
         let sizes = |raw| {
             let preset = Preset::read(raw).unwrap();
-            (preset.context(), preset.reply_cap(), preset.reply_reserve())
+            (preset.context(), preset.max_response())
         };
-        assert_eq!(sizes(json!({})), (4095, Some(300), 300));
-        assert_eq!(sizes(json!({ "openai_max_context": 32000, "openai_max_tokens": 900 })), (32000, Some(900), 900));
+        assert_eq!(sizes(json!({})), (4095, 300));
+        assert_eq!(sizes(json!({ "openai_max_context": 32000, "openai_max_tokens": 900 })), (32000, 900));
         let uncapped = |context: u64| json!({ "openai_max_context": context, "openai_max_tokens": 900, "openai_max_tokens_unlimited": true });
-        assert_eq!(sizes(uncapped(200_000)), (200_000, None, 8192));
-        assert_eq!(sizes(uncapped(8000)), (8000, None, 2000));
+        assert_eq!(sizes(uncapped(200_000)), (200_000, 8192));
+        assert_eq!(sizes(uncapped(8000)), (8000, 2000));
         assert_eq!(Preset::read(json!([])), None);
     }
 }

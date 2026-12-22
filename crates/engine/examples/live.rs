@@ -286,15 +286,7 @@ async fn chat(model: &Model, effort: Option<Effort>, arguments: &Arguments) -> B
         prompt.insert(prompt.len() - 1, system("authorsNote", note));
         prompt.push(system("jailbreak", "Write {{char}}'s next reply. Two short paragraphs at most.".into()));
         let marks = cache_marks(&prompt, false);
-        let ask = Ask {
-            preset: &preset,
-            effort,
-            capped: true,
-            replies: 1,
-            marks: &marks,
-            keep: Keep::Hour,
-            conversation: "live",
-        };
+        let ask = Ask { preset: &preset, effort, replies: 1, marks: &marks, keep: Keep::Hour, conversation: "live" };
         let outgoing = model.ask(&prompt, &ask);
         let first = Mutex::new(None);
         let start = Instant::now();

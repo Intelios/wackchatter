@@ -5,8 +5,7 @@ use wackchatter_story::draft::{Change, Draft};
 use wackcore::ToolDef;
 
 use super::tools::{
-    Among, Args, Bench, Done, Outcome, Text, beginning, edited, left_out, listed, meant, news as text_news, plain,
-    reference, tool,
+    Among, Args, Bench, Done, Outcome, Text, beginning, edited, left_out, listed, meant, news as text_news, plain, tool,
 };
 
 /// A card's fields by the names the model uses, where each is in a draft, and what models that
@@ -64,12 +63,6 @@ pub(super) fn tools() -> Vec<ToolDef> {
             "Put an alternate greeting somewhere else among the others.",
             json!({ "number": greeting, "to": { "type": "integer", "description": "The number it should have." } }),
             &["number", "to"],
-        ),
-        tool(
-            "read_example",
-            "Read one of the example cards the user picked for this session.",
-            json!({ "card": { "type": "string", "description": "Its name." } }),
-            &["card"],
         ),
     ]
 }
@@ -229,7 +222,6 @@ pub(super) fn run(name: &str, args: &Args, bench: &Bench<'_>) -> Outcome {
             greetings.insert(to - 1, id);
             Ok(arranged(draft, format!("moving {}", called(number)), [draft.changing("greetings", greetings)]))
         }
-        "read_example" => Ok(Done::Told(show(&reference(bench, args.needed("card")?, "example card")?.draft))),
         _ => Err(format!("{name} can't be used on a card.")),
     }
 }

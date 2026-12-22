@@ -119,9 +119,7 @@ fn expected(case: &Value) -> Changed {
     let google = instructs == Instructs::AsOne;
     let preset = &case["preset"];
     let effort = case["effort"].as_str().or(preset["reasoning_effort"].as_str()).unwrap();
-    // The word, and the room it has on top of a cap.
-    let words = [("min", 4_096), ("low", 8_192), ("medium", 16_384), ("high", 32_768), ("max", 65_536)];
-    let asked = words.iter().position(|(word, _)| *word == effort);
+    let asked = ["min", "low", "medium", "high", "max"].iter().position(|word| *word == effort);
     let mut changed = Changed { body: case["body"].as_object().unwrap().clone(), why: Vec::new() };
 
     changed.because("OpenRouter counts tokens without being asked", |body| set(body, "usage", None::<Value>));
@@ -138,14 +136,8 @@ fn expected(case: &Value) -> Changed {
         };
         if router {
             let reasoning = body["reasoning"].as_object_mut().unwrap();
-            let bought = reasoning.remove("max_tokens").is_some();
+            reasoning.remove("max_tokens");
             set(reasoning, "effort", level);
-            if bought {
-                // 3.3 names a cap for thinking to be bought under. A level needs none.
-                let capped = preset["openai_max_tokens_unlimited"] != true;
-                let cap = preset["openai_max_tokens"].as_u64().unwrap() + words[asked.unwrap()].1;
-                set(body, "max_tokens", capped.then_some(cap));
-            }
         } else if !google {
             set(body, "reasoning_effort", level);
         } else if model != "gemini-2.5-flash" {
@@ -171,15 +163,21 @@ fn expected(case: &Value) -> Changed {
         };
         gone.iter().for_each(|key| drop(body.remove(*key)));
     });
-    changed.because("a cap is never more than the model writes", |body| {
-        if model.contains("mythomax") && body.get("max_tokens").and_then(Value::as_u64) > Some(3_200) {
-            body.insert("max_tokens".into(), json!(3_200));
+    // The one thing that can't do without a number gets the largest there is.
+    let bought = matches!(thinks, Thinks::ByTheToken).then_some(asked).flatten();
+    changed.because("thinking that is bought is paid for out of all the model can write", |body| {
+        if let Some(word) = bought {
+            body["reasoning"]["max_tokens"] = json!([1_024, 3_200, 8_000, 16_000, 30_400][word]);
+            body.insert("max_tokens".into(), json!(64_000));
         }
     });
-    changed.because("OpenAI has another name for the cap, and finds a chat's cache by a key", |body| {
+    changed.because("no reply is capped, whatever its preset says", |body| {
+        if bought.is_none() {
+            body.remove("max_tokens");
+        }
+    });
+    changed.because("OpenAI finds a chat's cache by a key", |body| {
         if openai {
-            let cap = body.remove("max_tokens");
-            set(body, "max_completion_tokens", cap);
             body.insert("prompt_cache_key".into(), json!("chat-1"));
         }
     });
@@ -273,7 +271,6 @@ fn ours(case: &Value) -> Value {
         &Ask {
             preset: &preset,
             effort: case["effort"].as_str().and_then(Effort::read),
-            capped: true,
             replies: if turn == Turn::Once { 1 } else { preset.completions() },
             marks: &marks,
             keep: Keep::FiveMinutes,

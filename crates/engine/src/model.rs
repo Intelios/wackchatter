@@ -1,8 +1,11 @@
 //! A model on a connection, and what a request to it says.
 //!
 //! WackCore knows how to talk to each provider and leaves out what a model would refuse. What is
-//! decided here is what the app means by a preset: which of a model's levels "high" is, how much
-//! room thinking gets on top of a reply's cap, and which parts of a prompt Claude should keep.
+//! decided here is what the app means by a preset: which of a model's levels "high" is, and which
+//! parts of a prompt Claude should keep.
+//!
+//! No reply and no thinking is ever capped, whatever a preset says. Where a number has to be named,
+//! it is the most the model can write.
 
 use std::time::Duration;
 
@@ -20,9 +23,8 @@ use wackcore::{
 /// How long a model may think without a word before its connection is taken for dead.
 const PATIENCE: Duration = Duration::from_secs(30 * 60);
 
-/// Claude before 4.6 buys its thinking by the token, out of the reply's cap, so there has to be
-/// one. A reply nothing else caps gets this much beside its thinking.
-const UNCAPPED_REPLY: u32 = 32_000;
+/// Claude before 4.6 is told how much to think in tokens. Each level is a share of this, as in 3.3.
+const BOUGHT: u32 = 32_000;
 
 /// The app, as providers and the people reading their errors get to know it.
 pub fn identity() -> AppIdentity {
@@ -45,9 +47,6 @@ pub struct Ask<'a> {
     pub preset: &'a Preset,
     /// How hard to think, when that was picked for this model. It goes before the preset's.
     pub effort: Option<Effort>,
-    /// Whether the preset's cap on a reply counts. Only the chat itself is ever capped: a summary
-    /// or a card cut short is a broken one.
-    pub capped: bool,
     /// How many replies to write at once.
     pub replies: u32,
     /// The messages Claude's cache is marked after ([`wackchatter_story::prompt::cache_marks`]).
@@ -70,8 +69,8 @@ pub(crate) struct Thought {
     pub level: Option<wackcore::Effort>,
     /// Tokens, for a model that takes no level.
     pub budget: Option<u32>,
-    /// The reply's cap with room for the thinking in it.
-    pub cap: Option<u32>,
+    /// The most a request may write, which has to be named beside a budget and nowhere else.
+    pub most: Option<u32>,
 }
 
 impl Model {
@@ -123,6 +122,11 @@ impl Model {
         self.listing.as_ref()?.context
     }
 
+    /// The most it can write at once, in tokens, when the catalogue knows.
+    pub fn most(&self) -> Option<u32> {
+        self.listing.as_ref()?.output.and_then(|most| u32::try_from(most).ok())
+    }
+
     /// The exact request a provider gets, to show or keep. The key is never in it.
     pub fn body(&self, outgoing: &Outgoing) -> Value {
         self.provider.body(&outgoing.request, &outgoing.extras)
@@ -130,8 +134,7 @@ impl Model {
 
     /// A prompt as a request to this model.
     pub fn ask(&self, prompt: &[Message], ask: &Ask<'_>) -> Outgoing {
-        let cap = ask.preset.reply_cap().filter(|_| ask.capped).map(|cap| u32::try_from(cap).unwrap_or(u32::MAX));
-        let thought = self.think(ask.effort.unwrap_or_else(|| ask.preset.effort()), cap);
+        let thought = self.think(ask.effort.unwrap_or_else(|| ask.preset.effort()));
         let mut outgoing = self.outgoing(thought, ask.conversation);
         for (index, message) in prompt.iter().enumerate() {
             outgoing.request.messages.push(match message.role {
@@ -155,7 +158,7 @@ impl Model {
     /// is in the cache then, and it stays there for an hour: people read, think and write for longer
     /// than five minutes. `sampling` is the preset whose samplers it uses, if any.
     pub(crate) fn converse(&self, effort: Effort, sampling: Option<&Preset>, conversation: &str) -> Outgoing {
-        let mut outgoing = self.outgoing(self.think(effort, None), conversation);
+        let mut outgoing = self.outgoing(self.think(effort), conversation);
         outgoing.extras.cache = Cache::Automatic(Keep::Hour);
         if let Some(preset) = sampling {
             outgoing.extras.sampling = self.sampling(preset);
@@ -165,28 +168,24 @@ impl Model {
 
     /// A request with nothing said in it yet.
     pub(crate) fn outgoing(&self, thought: Thought, conversation: &str) -> Outgoing {
-        let limit = self.listing.as_ref().and_then(|listing| listing.output).and_then(|most| u32::try_from(most).ok());
         let mut request = Request::new(&*self.id).effort(thought.level).session(conversation);
-        request.max_output_tokens = thought.cap;
-        request.output_limit = limit;
+        request.max_output_tokens = thought.most;
+        request.output_limit = self.most();
         let shown = Some(self.shows_thinking);
         let extras = Extras::default().thinking(Thinking { off: false, budget: thought.budget, shown });
         Outgoing { request, extras }
     }
 
-    /// How hard to think, and what that does to a reply's cap.
-    pub(crate) fn think(&self, effort: Effort, cap: Option<u32>) -> Thought {
-        if self.takes.thinking_budget {
-            let Some(share) = share(effort) else { return Thought { cap, ..Thought::default() } };
-            let reply = cap.unwrap_or(UNCAPPED_REPLY);
-            // Anthropic takes nothing smaller, and OpenRouter nothing larger.
-            let budget = ((f64::from(reply) * share) as u32).clamp(1_024, 128_000);
-            return Thought { level: None, budget: Some(budget), cap: Some(reply.saturating_add(budget)) };
+    /// How hard to think, in this model's own terms.
+    pub(crate) fn think(&self, effort: Effort) -> Thought {
+        if !self.takes.thinking_budget {
+            return Thought { level: level(effort, self.listing.as_ref()), ..Thought::default() };
         }
-        let level = level(effort, self.listing.as_ref());
-        // Claude counts its thinking against the cap, and stops in the middle of it.
-        let room = if self.takes.cache_points && level.is_some() { room(effort) } else { 0 };
-        Thought { level, budget: None, cap: cap.map(|cap| cap.saturating_add(room)) }
+        // Anthropic takes nothing smaller, and OpenRouter nothing larger.
+        let budget = share(effort).map(|share| ((f64::from(BOUGHT) * share) as u32).clamp(1_024, 128_000));
+        // The provider refuses a budget that isn't below this.
+        let most = budget.map(|budget| self.most().unwrap_or(BOUGHT + budget));
+        Thought { level: None, budget, most }
     }
 
     /// A preset's settings, without the ones that would change nothing.
@@ -213,9 +212,8 @@ impl Model {
     }
 }
 
-/// The share of a reply's room that goes on thinking, in SillyTavern's proportions, so that a
-/// preset means the same in both apps. `None` for a preset that leaves it to the model, which then
-/// doesn't think.
+/// The levels in SillyTavern's proportions, so that a preset means the same in both apps. `None` for
+/// one that leaves it to the model, which then doesn't think.
 fn share(effort: Effort) -> Option<f64> {
     Some(match effort {
         Effort::Auto => return None,
@@ -225,18 +223,6 @@ fn share(effort: Effort) -> Option<f64> {
         Effort::High => 0.5,
         Effort::Max => 0.95,
     })
-}
-
-/// How many tokens thinking may take at each level, roughly. Nothing is cut off at this: it is
-/// what a reply's cap leaves room for.
-pub(crate) fn room(effort: Effort) -> u32 {
-    match effort {
-        Effort::Min => 4_096,
-        Effort::Auto | Effort::Low => 8_192,
-        Effort::Medium => 16_384,
-        Effort::High => 32_768,
-        Effort::Max => 65_536,
-    }
 }
 
 /// The level of this model's that a preset means: the least and the most are the model's own, and
@@ -314,23 +300,22 @@ mod tests {
     }
 
     #[test]
-    fn a_cap_is_for_the_reply_and_not_for_the_thinking() {
-        // Bought by the token, in SillyTavern's proportions.
+    fn nothing_is_ever_capped() {
+        for id in ["anthropic/claude-opus-5.6", "deepseek/deepseek-v4.1-flash", "nobody/knows-this-one"] {
+            for effort in [Effort::Auto, Effort::Low, Effort::Max] {
+                assert_eq!(model(OPENROUTER, id).think(effort).most, None, "{id}");
+            }
+        }
+        // Bought by the token, in SillyTavern's proportions, with all the model can write to spend
+        // it from.
         let old = model(OPENROUTER, "anthropic/claude-haiku-4.5");
-        let thought = |budget, cap| Thought { level: None, budget: Some(budget), cap: Some(cap) };
-        assert_eq!(old.think(Effort::Max, Some(8_000)), thought(7_600, 15_600));
-        assert_eq!(old.think(Effort::Min, Some(900)), thought(1_024, 1_924));
-        assert_eq!(old.think(Effort::High, None), thought(16_000, 48_000));
-        assert_eq!(old.think(Effort::Auto, Some(900)), Thought { cap: Some(900), ..Thought::default() });
-
-        let new = model(OPENROUTER, "anthropic/claude-opus-5.6");
-        let high = Thought { level: Some(Sent::High), budget: None, cap: Some(900 + 32_768) };
-        assert_eq!(new.think(Effort::High, Some(900)), high);
-        assert_eq!(new.think(Effort::High, None).cap, None, "the app never caps a reply by itself");
-        assert_eq!(new.think(Effort::Auto, Some(900)).cap, Some(900));
-
-        let other = model(OPENROUTER, "deepseek/deepseek-v4.1-flash");
-        assert_eq!(other.think(Effort::High, Some(900)).cap, Some(900));
+        assert_eq!(old.most(), Some(64_000));
+        let thought = |budget| Thought { level: None, budget: Some(budget), most: Some(64_000) };
+        assert_eq!((old.think(Effort::High), old.think(Effort::Max)), (thought(16_000), thought(30_400)));
+        assert_eq!(old.think(Effort::Min), thought(1_024));
+        assert_eq!(old.think(Effort::Auto), Thought::default());
+        let unknown = Model::known(&connection(OPENROUTER), None, "anthropic/claude-haiku-4.5", None).unwrap();
+        assert_eq!(unknown.think(Effort::High).most, Some(48_000));
     }
 
     #[test]

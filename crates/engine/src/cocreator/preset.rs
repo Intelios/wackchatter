@@ -382,10 +382,7 @@ fn setting(draft: &Draft, args: &Args) -> Outcome {
     };
     let value = setting.read(&value).map_err(|takes| format!("{} takes {takes}.", setting.key))?;
     let key = setting.key;
-    let mut told = format!("{key} is now {}.", js::stringify(&value));
-    if key == "openai_max_tokens" && js::truthy(draft.get("openai_max_tokens_unlimited")) {
-        told.push_str(" It counts for nothing while openai_max_tokens_unlimited is true.");
-    }
+    let told = format!("{key} is now {}.", js::stringify(&value));
     Ok(Done::edit(key, draft.changing(key, value), told))
 }
 

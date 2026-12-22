@@ -510,15 +510,21 @@ impl Desk {
 
     /// How much of a model's context the next request takes, in tokens.
     pub fn context(&self) -> u64 {
-        let around = || {
-            let tools = self.now.kind.tools();
-            let tools: usize =
-                tools.iter().map(|tool| tool.description.len() + tool.input_schema.to_string().len()).sum();
-            ((words::instructions(self.now.kind, &self.now.own).len() + tools) / 4) as u64
-        };
         let messages = compaction::context_tokens(self.now.counted, &self.now.messages);
         // The provider counts everything it was sent, and an estimate only the messages.
-        if self.now.counted.is_some() { messages } else { messages + around() }
+        if self.now.counted.is_some() { messages } else { messages + self.around() }
+    }
+
+    /// How much of that was there before anything was said, about: a summary makes none of it shorter.
+    pub(super) fn beginning(&self) -> u64 {
+        self.around() + self.now.opening as u64 / 4
+    }
+
+    /// The instructions and the tools, which stand around every conversation.
+    fn around(&self) -> u64 {
+        let tools = self.now.kind.tools();
+        let tools: usize = tools.iter().map(|tool| tool.description.len() + tool.input_schema.to_string().len()).sum();
+        ((words::instructions(self.now.kind, &self.now.own).len() + tools) / 4) as u64
     }
 
     /// Everything but the last step: what the model said last and what came of it, or what the

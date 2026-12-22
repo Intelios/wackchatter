@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use wackchatter_library::Connection;
 use wackchatter_story::card::Card;
+use wackcore::catalog::Listing;
 use wackcore::providers::testing::{ScriptedProvider, Step, call, say};
 use wackcore::{Block, Response, Role, Usage};
 
@@ -301,8 +302,11 @@ fn settings_take_what_the_panel_does() {
     assert_eq!(now, [json!(32000), json!(true), json!("high"), json!("\n\n")]);
     let wrong = refused(&mut desk, "change_setting", json!({ "setting": "temperature", "value": "3" }));
     assert_eq!(wrong, "temperature takes a number from 0 to 2.");
-    let wrong = refused(&mut desk, "change_setting", json!({ "setting": "custom_url", "value": "x" }));
-    assert!(wrong.contains("isn't a setting you can change"), "{wrong}");
+    // Nor can a cap on replies be set, as there is no such thing here.
+    for setting in ["custom_url", "openai_max_tokens", "max_tokens"] {
+        let wrong = refused(&mut desk, "change_setting", json!({ "setting": setting, "value": 300 }));
+        assert!(wrong.contains("isn't a setting you can change"), "{wrong}");
+    }
 }
 
 #[test]
@@ -345,8 +349,7 @@ fn example_cards_are_shown_at_once() {
     desk.say("Hello.").unwrap();
     let opening = desk.now.messages[0].text();
     assert!(opening.contains("<example_card name=\"Nyx\">\n<field name=\"name\">\nNyx\n</field>"), "{opening}");
-    assert!(opening.contains("which read_example reads: “Atlas”.") && opening.len() < 5_000);
-    assert!(done(&mut desk, "read_example", json!({ "card": "atlas" })).len() > 40_000);
+    assert!(opening.contains(&"long ".repeat(9_000)), "whole, however long it is");
 
     desk.refer(vec![large, example("Marrow", "Old.".into())]);
     let note = note(&mut desk);
@@ -672,12 +675,15 @@ async fn calls_of_half_a_reply_are_never_run() {
 }
 
 #[tokio::test]
-async fn a_model_that_goes_round_in_circles_is_paused() {
+async fn a_model_works_for_as_long_as_it_wants() {
     let (_folder, desk) = begun(Kind::Card, wren());
     let desk = Mutex::new(desk);
     let read = || call(&[("c", "read_field", json!({ "field": "scenario" }))]);
-    let (ending, _, provider) = play(&desk, (0..MOST_REQUESTS).map(|_| read()).collect()).await;
-    assert_eq!((ending, provider.requests().len()), (Ok(Ending::Paused), MOST_REQUESTS));
+    let steps = (0..300).map(|_| read()).chain([say("That was a lot of work.")]);
+    let (ending, _, provider) = play(&desk, steps.collect()).await;
+    assert_eq!((ending, provider.requests().len()), (Ok(Ending::Done), 301));
+    let asked = provider.requests().iter().filter_map(|request| request.max_output_tokens).count();
+    assert_eq!(asked, 0, "and none of its replies was capped");
 }
 
 #[test]
@@ -724,7 +730,7 @@ async fn a_long_conversation_goes_on_from_a_summary() {
     // The second turn grows past the limit in the middle of its work.
     lock(&desk).say("And awake.").unwrap();
     let steps = vec![
-        full(vec![thought("So."), edit("b", "and tired", "and awake")], StopReason::ToolUse, 190_000),
+        full(vec![thought("So."), edit("b", "and tired", "and awake")], StopReason::ToolUse, 980_000),
         say("Goal: an older Wren."),
         say("She is awake."),
     ];
@@ -770,6 +776,35 @@ async fn a_long_conversation_goes_on_from_a_summary() {
     assert!(desk.now.messages[0].text().ends_with("</app-note>\n\nThank you."));
     assert!(desk.foldable().is_none(), "one step can't be made shorter");
     same_when_reopened(&folder, &desk);
+}
+
+/// A summary costs a request, so it has to make room. Here the draft alone is more than the model
+/// was made for, and nothing that is said about it can change that.
+#[tokio::test]
+async fn a_draft_too_large_for_the_model_isnt_summarised_over_and_over() {
+    let mut large = wren();
+    let change = large.changing("description", "The stairs creak at night. ".repeat(1_500)).unwrap();
+    large.make(&change);
+    let (_folder, desk) = begun(Kind::Card, large);
+    let desk = Mutex::new(desk);
+    let small = Listing { context: Some(12_000), ..Listing::default() };
+    let model = Model::known(&connection(), None, "a/small-one", Some(small)).unwrap();
+    let read = || call(&[("c", "read_field", json!({ "field": "scenario" }))]);
+    let provider = ScriptedProvider::new((0..9).map(|_| read()).chain([say("Done.")]));
+    let ending = run(&desk, &writer(&model, &provider), &CancellationToken::new(), &|_| {}).await;
+    assert_eq!((ending, provider.requests().len()), (Ok(Ending::Done), 10), "no summary among them");
+}
+
+#[test]
+fn what_the_person_said_outlives_a_summary_whole() {
+    let (_folder, mut desk) = begun(Kind::Card, wren());
+    let long = format!("Here is all of her past. {}That was it.", "She walked on. ".repeat(4_000));
+    for words in ["Hi.", &long, "Hello."] {
+        desk.reply(Message::assistant("Go on."), "m", None, false).unwrap();
+        desk.say(words).unwrap();
+    }
+    desk.fold("A summary.".into(), 1, None).unwrap();
+    assert!(desk.now.messages[0].text().contains(&format!("<said>\n{long}\n</said>")));
 }
 
 #[tokio::test]

@@ -119,21 +119,13 @@ pub enum Ending {
     CutOff,
     /// The model, or a filter in front of it, declined.
     Refused,
-    /// It has gone on for so long that somebody should have a look.
-    Paused,
 }
-
-/// How many requests a model may make before it has to finish its turn.
-const MOST_REQUESTS: usize = 30;
-
-/// A conversation is summarised at this length even when a model could hold more. Every request
-/// reads all of it again, and models get worse at following one long before they are full.
-const LONG: u64 = 200_000;
 
 type Tell<'a> = &'a (dyn Fn(Event) + Send + Sync);
 
-/// Lets the model work until it has nothing left to do. The person can go on changing the draft and
-/// undoing edits meanwhile: the desk is never held for longer than it takes to write something down.
+/// Lets the model work until it has nothing left to do, however long that takes: only the person
+/// stops it. They can go on changing the draft and undoing edits meanwhile, as the desk is never held
+/// for longer than it takes to write something down.
 pub async fn run(desk: &Mutex<Desk>, writer: &Writer<'_>, stop: &CancellationToken, tell: Tell<'_>) -> Result<Ending> {
     if std::mem::replace(&mut lock(desk).busy, true) {
         return Err(desk::BUSY.into());
@@ -143,7 +135,7 @@ pub async fn run(desk: &Mutex<Desk>, writer: &Writer<'_>, stop: &CancellationTok
     lock(desk).settle()?;
     let mut may_fold = true;
     let mut worked = false;
-    for _ in 0..MOST_REQUESTS {
+    loop {
         if may_fold && due(desk, writer) {
             // It isn't full yet, so a summary that fails only costs the room it would have made.
             may_fold = fold(desk, writer, stop, tell).await.is_ok();
@@ -209,7 +201,6 @@ pub async fn run(desk: &Mutex<Desk>, writer: &Writer<'_>, stop: &CancellationTok
             tell(Event::Ran { call, edit, failed });
         }
     }
-    Ok(Ending::Paused)
 }
 
 /// The desk is the model's until this is dropped, however the run ends.
@@ -296,8 +287,13 @@ async fn ask(
     }
 }
 
+/// Whether the conversation has outgrown the model, and a summary would make room. When it is the
+/// draft that fills it, one after the other would be paid for and none would help.
 fn due(desk: &Mutex<Desk>, writer: &Writer<'_>) -> bool {
-    writer.model.context().is_some_and(|window| lock(desk).context() >= compact_threshold(window.min(LONG)))
+    let Some(window) = writer.model.context() else { return false };
+    let desk = lock(desk);
+    let context = desk.context();
+    context >= compact_threshold(window) && context.saturating_sub(desk.beginning()) >= window / 8
 }
 
 /// Has the older part of the conversation summarised, and goes on from there.
@@ -311,9 +307,10 @@ async fn fold(desk: &Mutex<Desk>, writer: &Writer<'_>, stop: &CancellationToken,
     };
     tell(Event::Folding);
     // Nobody knows the size of some models, only that this was too much for it.
-    let window = writer.model.context().unwrap_or(context).min(LONG);
+    let window = writer.model.context().unwrap_or(context);
     let mut compactor = Compactor::new(writer.model.id(), window, words::remember(kind));
     compactor.keep_tokens = 0;
+    compactor.output_limit = writer.model.most();
     // How hard to think is left to the model: it was picked for designing, not for this.
     compactor.extras = Some(writer.model.converse(Effort::Auto, None, "").extras);
     let summary = compactor.compact(writer.provider, foldable.summary.as_deref(), &foldable.messages, &|_| {});

@@ -17,6 +17,14 @@ Roleplay and character chat as a native app: Rust, drawn with [Rune](https://git
 - **4.0 never writes to a 3.x library.** It copies one (`crates/library/src/backup.rs`) and works on the copy. The designer's daily library is `~/wackchatter/data`: read it only to copy it, and never print what is in a chat.
 - **Real-model tests** go through the **"For Agents to Use"** connection, never another one. Don't rename or delete it. The Claude caching checks need the OpenRouter key: ask first, with the likely cost.
 
+## No limits
+
+The designer's rule since 3.0: the app never holds a model back. It caps no reply, no thinking and no summary, stops no Co-Creator after so many steps, and shortens nothing a person wrote. Limits waste money and good work, and a model doesn't need the guard rail.
+
+- A preset's own cap (`openai_max_tokens`) stays in its file for SillyTavern and is never sent, whatever `openai_max_tokens_unlimited` says. Nothing in the interface offers one.
+- The only limits are the model's own. Where a format insists on a number, name the most the model can write.
+- People stop a model. The app doesn't.
+
 ## Commands
 
 | Command | Purpose |
@@ -106,7 +114,6 @@ These rules were checked against SillyTavern where they apply. Breaking one corr
 ## Assembly (`shared/prompt/assemble.ts`)
 
 - The budget is `openai_max_context` minus the reply's reserve. History packs **newest first** and stops at the first message that doesn't fit. Once anything is dropped the start snaps forward to a stable boundary, about a tenth of the history's own room apart, so a full chat keeps its start for many turns and its cache survives. The snap never passes the latest message of yours that fitted.
-- **The app never caps a reply on its own.** Only a preset with a cap sends one. Claude thinking on OpenRouter is the one exception.
 - `injection_position: ABSOLUTE` goes in at `injection_depth` (0 is after the last message). Ties go by `injection_order`, low to high, then assistant, user, system.
 - A card's `system_prompt` and `post_history_instructions` override `main` and `jailbreak` unless `forbid_overrides`. `is_system` is hidden from the prompt and still shown.
 - `continue` reshapes the finished array: `continue_prefill` moves the partial reply to the end, otherwise `continue_nudge_prompt` is appended. `continue_postfix` is the join.

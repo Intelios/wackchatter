@@ -1,7 +1,6 @@
 //! What the app itself says to a model: who it is, what it works on, and what happened meanwhile.
 
 use wackchatter_story::draft::Draft;
-use wackcore::agent::compaction::shorten;
 
 use super::{Kind, Reference, card};
 
@@ -41,7 +40,7 @@ pub(super) fn opening(kind: Kind, draft: &Draft, references: &[&Reference], past
     parts.extend(picked(kind, references));
     if let Some(past) = past {
         parts.push(format!("What happened up to here, summarised:\n<summary>\n{}\n</summary>", past.summary.trim()));
-        let said: Vec<String> = quotes(&past.said).iter().map(|words| format!("<said>\n{words}\n</said>")).collect();
+        let said: Vec<String> = past.said.iter().map(|words| format!("<said>\n{words}\n</said>")).collect();
         if !said.is_empty() {
             parts.push(format!("What the user said up to here, in their own words:\n{}", said.join("\n")));
         }
@@ -53,50 +52,28 @@ pub(super) fn note(text: &str) -> String {
     format!("<app-note>\n{text}\n</app-note>")
 }
 
-/// What the person picked to learn from. Example cards are shown right away, as far as there is
-/// room for them: they are there to be read, and fetching each would take a request. A preset is
-/// too long for that, so it is named, and read a block at a time.
+/// What the person picked to learn from. Example cards are shown right away and whole: they are there
+/// to be read, and fetching each would take a request. Of a preset a model needs a block here and
+/// there, so it is named, and read a block at a time.
 pub(super) fn picked(kind: Kind, references: &[&Reference]) -> Option<String> {
-    let mut room: usize = 40_000;
-    let (mut shown, mut named) = (Vec::new(), Vec::new());
-    for reference in references {
-        let text = if kind == Kind::Card { card::show(&reference.draft) } else { String::new() };
-        if text.is_empty() || text.len() > room {
-            named.push(format!("“{}”", reference.name));
-        } else {
-            room -= text.len();
-            shown.push(format!("<example_card name=\"{}\">\n{text}\n</example_card>", reference.name));
+    if references.is_empty() {
+        return None;
+    }
+    let each = |tell: &dyn Fn(&Reference) -> String, between: &str| {
+        references.iter().map(|reference| tell(reference)).collect::<Vec<_>>().join(between)
+    };
+    Some(match kind {
+        Kind::Card => {
+            let show = |card: &Reference| {
+                format!("<example_card name=\"{}\">\n{}\n</example_card>", card.name, card::show(&card.draft))
+            };
+            format!("The user picked these example cards to learn from:\n{}", each(&show, "\n"))
         }
-    }
-    let mut parts = Vec::new();
-    if !shown.is_empty() {
-        parts.push(format!("The user picked these example cards to learn from:\n{}", shown.join("\n")));
-    }
-    if !named.is_empty() {
-        let (things, tool) = match kind {
-            Kind::Card => ("example cards", "read_example"),
-            Kind::Preset => ("reference presets", "read_reference"),
-        };
-        parts.push(format!("The user picked these {things}, which {tool} reads: {}.", named.join(", ")));
-    }
-    (!parts.is_empty()).then(|| parts.join("\n\n"))
-}
-
-/// The person's words that a summary leaves standing, which are the first and as many of the last as
-/// there is room for. What they asked for is worth more than anybody's account of it.
-fn quotes(said: &[&str]) -> Vec<String> {
-    const ROOM: usize = 20_000;
-    let mut quotes: Vec<String> = said.iter().map(|words| shorten(words, 3_000)).collect();
-    let Some(first) = quotes.first() else { return quotes };
-    let mut left = ROOM.saturating_sub(first.len());
-    let kept = quotes[1..].iter().rev().take_while(|words| {
-        let fits = words.len() <= left;
-        left = left.saturating_sub(words.len());
-        fits
-    });
-    let dropped = quotes.len() - 1 - kept.count();
-    quotes.drain(1..1 + dropped);
-    quotes
+        Kind::Preset => {
+            let name = |preset: &Reference| format!("“{}”", preset.name);
+            format!("The user picked these reference presets, which read_reference reads: {}.", each(&name, ", "))
+        }
+    })
 }
 
 /// What a summary has to hold. It goes in front of a draft that is shown in full, so it is about
@@ -114,21 +91,4 @@ pub(super) fn remember(kind: Kind) -> String {
          down; Next steps; Sources and evidence. Name fields, blocks, edits and tests exactly. Keep what was expected \
          apart from what a test showed. Never say an edit was made when nothing shows that it was."
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_first_words_and_the_latest_are_kept() {
-        assert_eq!(quotes(&[]), Vec::<String>::new());
-        let long = "x".repeat(2_900);
-        let said: Vec<&str> = std::iter::once("first").chain(std::iter::repeat_n(&*long, 9)).chain(["last"]).collect();
-        let quotes = quotes(&said);
-        assert_eq!((quotes[0].as_str(), quotes.last().unwrap().as_str(), quotes.len()), ("first", "last", 8));
-        let endless = "y".repeat(9_000);
-        let short = &super::quotes(&[&endless])[0];
-        assert!(short.len() < 3_100 && short.contains("6000 characters left out"), "{short}");
-    }
 }

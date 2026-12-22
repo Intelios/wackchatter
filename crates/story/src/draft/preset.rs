@@ -31,8 +31,9 @@ const fn setting(key: &'static str, kind: Kind) -> Setting {
     Setting { key, kind }
 }
 
-/// In the order 3.3's preset panel has them, with its limits.
-pub const SETTINGS: [Setting; 27] = [
+/// In the order 3.3's preset panel has them, and as far as each goes there. The two about a reply's
+/// cap are missing on purpose: nothing here is ever capped, so they would change nothing.
+pub const SETTINGS: [Setting; 25] = [
     setting("temperature", Kind::Number(0.0, 2.0)),
     setting("top_p", Kind::Number(0.0, 1.0)),
     setting("top_k", Kind::Whole(0, 200)),
@@ -43,8 +44,6 @@ pub const SETTINGS: [Setting; 27] = [
     setting("repetition_penalty", Kind::Number(0.0, 2.0)),
     setting("reasoning_effort", Kind::OneOf(&["auto", "min", "low", "medium", "high", "max"])),
     setting("openai_max_context", Kind::Whole(512, 10_000_000)),
-    setting("openai_max_tokens", Kind::Whole(1, 1_000_000)),
-    setting("openai_max_tokens_unlimited", Kind::Switch),
     setting("stream_openai", Kind::Switch),
     setting("squash_system_messages", Kind::Switch),
     setting("seed", Kind::Whole(-1, 9_007_199_254_740_991)),

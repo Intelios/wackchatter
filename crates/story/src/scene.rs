@@ -54,7 +54,7 @@ impl Scene {
             creator_notes: field("creator_notes"),
             model: String::new(),
             max_context: Some(preset.context()),
-            max_response: Some(preset.reply_reserve()),
+            max_response: Some(preset.max_response()),
             ..Environment::default()
         };
         let mut scene = Self {
