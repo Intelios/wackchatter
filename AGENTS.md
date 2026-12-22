@@ -161,7 +161,7 @@ These rules were checked against SillyTavern where they apply. Breaking one corr
 ## Providers (`shared/providers/`, `engine::model`)
 
 - `crates/engine/tests/requests.rs` holds every request to what 3.3 sends for the same chat, and lists each difference with its reason. A new difference goes in there, or it is a mistake.
-
+- **OpenRouter rewrites a chat on its way to Claude.** When a cache misses or a reply is cut, look at what it passed on, not only at what was sent: WackCore's `AGENTS.md` says how.
 - `stop` is left out when empty, `seed` is sent only from 0 up, and no key means no `Authorization` header.
 - `top_k`, `min_p`, `top_a` and `repetition_penalty` are OpenRouter's.
 - **A preset's word for thinking becomes a level the model has** (`engine::model::level`): min and max are the model's own ends, the rest the nearest it lists. Only Claude before 4.6 is sold thinking by the token.

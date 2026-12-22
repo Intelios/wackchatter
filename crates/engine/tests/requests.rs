@@ -163,17 +163,19 @@ fn expected(case: &Value) -> Changed {
         };
         gone.iter().for_each(|key| drop(body.remove(*key)));
     });
-    // The one thing that can't do without a number gets the largest there is.
-    let bought = matches!(thinks, Thinks::ByTheToken).then_some(asked).flatten();
-    changed.because("thinking that is bought is paid for out of all the model can write", |body| {
-        if let Some(word) = bought {
-            body["reasoning"]["max_tokens"] = json!([1_024, 3_200, 8_000, 16_000, 30_400][word]);
-            body.insert("max_tokens".into(), json!(64_000));
-        }
+    changed.because("no reply is capped, whatever its preset says", |body| drop(body.remove("max_tokens")));
+    changed.because("where somebody else would cap a reply, all the model can write is asked for", |body| {
+        let most = match model {
+            "anthropic/claude-haiku-4.5" | "claude-sonnet-4-5" => 64_000,
+            _ if model.contains("claude") => 128_000,
+            _ if host == "api.deepseek.com" => 393_216,
+            _ => return,
+        };
+        body.insert("max_tokens".into(), json!(most));
     });
-    changed.because("no reply is capped, whatever its preset says", |body| {
-        if bought.is_none() {
-            body.remove("max_tokens");
+    changed.because("thinking is bought by the token as if a reply had room for 32,000", |body| {
+        if let (Thinks::ByTheToken, Some(word)) = (&thinks, asked) {
+            body["reasoning"]["max_tokens"] = json!([1_024, 3_200, 8_000, 16_000, 30_400][word]);
         }
     });
     changed.because("OpenAI finds a chat's cache by a key", |body| {
@@ -186,7 +188,48 @@ fn expected(case: &Value) -> Changed {
         let messages = body["messages"].as_array_mut().unwrap();
         place(messages, instructs, apart);
     });
+    // What OpenRouter would do to a chat on its way to Claude, done so that Claude's cache holds.
+    let claude = router && model.starts_with("anthropic/");
+    changed.because("names are part of the text for Claude", |body| {
+        for message in body["messages"].as_array_mut().unwrap().iter_mut().filter(|_| claude) {
+            if let Some(Value::String(name)) = message.as_object_mut().unwrap().remove("name") {
+                let words = json!(format!("{name}: {}", text(message)));
+                let marked = message["content"].is_array();
+                *(if marked { &mut message["content"][0]["text"] } else { &mut message["content"] }) = words;
+            }
+        }
+    });
+    changed.because("the person opens a chat with Claude, so that a greeting stays the character's", |body| {
+        let messages = body["messages"].as_array_mut().unwrap();
+        let first = messages.iter().position(|message| message["role"] != "system");
+        if let Some(first) = first.filter(|first| claude && messages[*first]["role"] == "assistant") {
+            messages.insert(first, json!({ "role": "user", "content": "Let's get started." }));
+        }
+    });
+    changed.because("what one speaker says in a row is one message to Claude", |body| {
+        if claude {
+            join(body["messages"].as_array_mut().unwrap());
+        }
+    });
     changed
+}
+
+fn join(messages: &mut Vec<Value>) {
+    let parts = |message: &Value| match &message["content"] {
+        Value::Array(parts) => parts.clone(),
+        words => vec![json!({ "type": "text", "text": words })],
+    };
+    let mut at = 1;
+    while at < messages.len() {
+        let role = &messages[at]["role"];
+        if *role == messages[at - 1]["role"] && role != "system" {
+            let both = [parts(&messages[at - 1]), parts(&messages[at])].concat();
+            messages[at - 1]["content"] = json!(both);
+            messages.remove(at);
+        } else {
+            at += 1;
+        }
+    }
 }
 
 /// `apart` is for a model whose instructions aren't part of the conversation: it needs somebody to
