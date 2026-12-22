@@ -148,9 +148,9 @@ impl<'a> Setting<'a> {
 
     fn block(&self, block: &Block, deep: usize, width: f32) -> El {
         match block {
-            Block::Paragraph(words) => self.text(words, PROSE, width).copy_breaks(2, 2),
-            Block::Line(words) => self.text(words, PROSE, width),
-            Block::Heading(depth, words) => self.text(words, heading(*depth), width).copy_breaks(2, 2),
+            Block::Paragraph(words) => self.text(words, PROSE).copy_breaks(2, 2),
+            Block::Line(words) => self.text(words, PROSE),
+            Block::Heading(depth, words) => self.text(words, heading(*depth)).copy_breaks(2, 2),
             Block::Code(code) => self.code(code),
             Block::Quote(blocks) => {
                 let quote = Self { color: self.pen.theme.muted, ..*self };
@@ -170,8 +170,8 @@ impl<'a> Setting<'a> {
         }
     }
 
-    fn text(&self, words: &Words, style: TextStyle, width: f32) -> El {
-        draw(words, style, self.color, width, self.pen).key(self.name()).w_full()
+    fn text(&self, words: &Words, style: TextStyle) -> El {
+        draw(words, style, self.color, self.pen).key(self.name()).w_full()
     }
 
     fn code(&self, code: &str) -> El {
@@ -257,7 +257,7 @@ impl<'a> Setting<'a> {
         for (n, cells) in rows.iter().enumerate() {
             let mut line = row().items_stretch();
             for (words, width) in cells.iter().zip(&columns) {
-                let words = draw(words, style(n), self.color, *width, self.pen).key(self.name()).w(*width);
+                let words = draw(words, style(n), self.color, self.pen).key(self.name()).w(*width);
                 line = line.child(
                     col()
                         .justify_center()

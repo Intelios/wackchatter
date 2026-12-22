@@ -3,7 +3,7 @@
 use std::ops::Range;
 use std::rc::Rc;
 
-use rune::text::{RichLayoutOptions, SpanBox, SpanStyle, measure_lines_styled, measure_styled};
+use rune::text::{RichLayoutOptions, SpanBox, SpanStyle, measure_styled};
 use rune::{Color, ColorSpan, El, Link, SelectionStyle, Span, TextStyle, Tx, rich, text};
 use wackchatter_story::color::{Rgb, along};
 use wackchatter_story::markdown::{Ink, Run, Words};
@@ -25,7 +25,8 @@ pub enum Voice {
     /// The same as everything around it.
     Plain,
     One(Color),
-    /// A gradient, from the opening mark to the closing one.
+    /// A gradient that goes once through a quote, from the opening mark to the closing one, however
+    /// many lines that takes.
     Many(Rc<[Rgb]>),
 }
 
@@ -112,16 +113,14 @@ impl Shape {
     }
 }
 
-/// Draws text that is in `style` and `color` where nothing in it says otherwise, in a column this
-/// wide.
-pub fn draw(words: &Words, style: TextStyle, color: Color, width: f32, pen: Pen<'_>) -> El {
+/// Draws text that is in `style` and `color` where nothing in it says otherwise.
+pub fn draw(words: &Words, style: TextStyle, color: Color, pen: Pen<'_>) -> El {
     let theme = pen.theme;
     let shape = Shape::new(words, style, pen);
     let mut colors: Vec<ColorSpan> = Vec::new();
     let mut paint = |range: Range<usize>, color| {
         colors.push(ColorSpan::new(range.start as u32, range.end as u32, color));
     };
-    let mut lines = None;
     for run in &words.runs {
         let range = run.range.clone();
         match run.look.ink {
@@ -133,12 +132,7 @@ pub fn draw(words: &Words, style: TextStyle, color: Color, width: f32, pen: Pen<
             Ink::Speech => match pen.voice {
                 Voice::Plain => {}
                 Voice::One(color) => paint(range, *color),
-                Voice::Many(colors) => {
-                    let lines = lines.get_or_insert_with(|| lines_of(words, &shape.spans, style, width));
-                    for part in within(range, lines) {
-                        gradient(&words.text, part, colors, &mut paint);
-                    }
-                }
+                Voice::Many(colors) => gradient(words, range, colors, &mut paint),
             },
         }
     }
@@ -208,30 +202,16 @@ pub fn balanced(text: &str, style: TextStyle, most: f32) -> f32 {
     wide
 }
 
-/// The lines a paragraph wraps to.
-fn lines_of(words: &Words, spans: &[Span], style: TextStyle, width: f32) -> Vec<Range<usize>> {
-    let text = &words.text;
-    // Hardly any letter is as wide as it is tall, so this fits on a line.
-    if text.chars().count() as f32 * style.size <= width && !text.contains('\n') {
-        return std::iter::once(0..text.len()).collect();
-    }
-    let options = RichLayoutOptions::new().wrap_anywhere();
-    measure_lines_styled(text, spans, style, Some(width), options).into_iter().map(|(line, _)| line).collect()
-}
-
-/// The parts of a range that are on each line.
-fn within(range: Range<usize>, lines: &[Range<usize>]) -> impl Iterator<Item = Range<usize>> {
-    let parts = lines.iter().map(move |line| line.start.max(range.start)..line.end.min(range.end));
-    parts.filter(|part| part.start < part.end)
-}
-
-/// Rune can't lay a gradient over part of a paragraph, so each letter gets its own step of it.
-fn gradient(text: &str, range: Range<usize>, colors: &[Rgb], paint: &mut impl FnMut(Range<usize>, Color)) {
-    let words = text[range.clone()].trim_end();
-    let letters = words.chars().count() as f64;
-    for (n, (at, letter)) in words.char_indices().enumerate() {
+/// Colours the part of a quote that is in this range. Rune can't lay a gradient over part of a
+/// paragraph, so each letter gets its own step of it.
+fn gradient(words: &Words, range: Range<usize>, colors: &[Rgb], paint: &mut impl FnMut(Range<usize>, Color)) {
+    let quotes = &words.speech;
+    let quote = quotes.get(quotes.partition_point(|quote| quote.end <= range.start)).unwrap_or(&range);
+    let letters = words.text[quote.clone()].chars().count() as f64;
+    let before = words.text[quote.start..range.start].chars().count();
+    for (n, (at, letter)) in words.text[range.clone()].char_indices().enumerate() {
         if !letter.is_whitespace()
-            && let Some(color) = along(colors, (n as f64 + 0.5) / letters)
+            && let Some(color) = along(colors, ((before + n) as f64 + 0.5) / letters)
         {
             let start = range.start + at;
             paint(start..start + letter.len_utf8(), solid(color));
@@ -241,18 +221,23 @@ fn gradient(text: &str, range: Range<usize>, colors: &[Rgb], paint: &mut impl Fn
 
 #[cfg(test)]
 mod tests {
+    use wackchatter_story::markdown::{Block, read};
+
     use super::*;
 
     #[test]
-    fn a_gradient_starts_again_on_every_line() {
-        let lines = [0..10, 11..20, 21..30];
-        assert_eq!(within(5..25, &lines).collect::<Vec<_>>(), [5..10, 11..20, 21..25]);
-        assert_eq!(within(12..15, &lines).next(), Some(12..15));
-        assert_eq!(within(10..11, &lines).count(), 0);
+    fn a_gradient_goes_once_through_a_quote() {
+        let Some(Block::Paragraph(words)) = read("Then “I *never* said so,” and “no.”").pop() else { panic!() };
         let mut painted = Vec::new();
         let ends = [[0.0, 0.0, 0.0], [255.0, 255.0, 255.0]];
-        gradient("a \"b c\" d", 2..7, &ends, &mut |range, color: Color| painted.push((range, color.r)));
-        assert_eq!(painted.iter().map(|(range, _)| range.start).collect::<Vec<_>>(), [2, 3, 5, 6]);
-        assert!(painted.is_sorted_by(|a, b| a.1 < b.1));
+        for run in words.runs.iter().filter(|run| run.look.ink == Ink::Speech) {
+            gradient(&words, run.range.clone(), &ends, &mut |range, color: Color| painted.push((range, color.r)));
+        }
+        let letters: String = painted.iter().map(|(range, _)| &words.text[range.clone()]).collect();
+        assert_eq!(letters, "“Ineversaidso,”“no.”");
+        // Emphasis doesn't start it again. The next quote does.
+        let (first, second) = painted.split_at(15);
+        assert!(first.is_sorted_by(|a, b| a.1 < b.1) && second.is_sorted_by(|a, b| a.1 < b.1), "{painted:?}");
+        assert!(first[14].1 > 0.9 && second[0].1 < 0.2, "{painted:?}");
     }
 }
