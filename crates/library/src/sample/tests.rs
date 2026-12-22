@@ -1,0 +1,69 @@
+use super::*;
+
+#[test]
+fn the_calendar() {
+    assert_eq!(date(0), "1970-01-01T00:00:00.000Z");
+    assert_eq!(date(951_782_400_000), "2000-02-29T00:00:00.000Z");
+    assert_eq!(date(START), "2026-10-03T20:15:00.000Z");
+    assert_eq!(date(-1), "1969-12-31T23:59:59.999Z");
+}
+
+#[test]
+fn the_lamp_room_has_one_of_everything() {
+    let chat = lamp_room();
+    let all: Vec<_> = chat.messages.iter().flat_map(Message::swipes).collect();
+    let text = |needle: &str| all.iter().any(|swipe| swipe.text.contains(needle));
+    for needle in [
+        "\"", "“", "*", "**", "~~", "`", "```", "> ", "| ---", "---\n", "### ", "1. ", "- ", "https://", "<status>",
+        "{{user}}", "😶", "שלום", "灯台", "?!",
+    ] {
+        assert!(text(needle), "{needle}");
+    }
+    assert!(!text("@@"));
+    assert!(all.iter().any(|swipe| swipe.reasoning().is_some()));
+    assert!(all.iter().any(|swipe| swipe.cut_short()) && all.iter().any(|swipe| swipe.filtered()));
+    assert!(chat.messages.iter().any(|message| message.hidden));
+    assert!(chat.messages.iter().any(|message| message.yours && message.sender == Sender::NotRecorded));
+    let last = chat.messages.last().unwrap();
+    assert_eq!((last.swipes().len(), last.selected(), last.yours), (3, 0, false));
+}
+
+#[test]
+fn a_long_chat_is_the_size_of_a_real_one() {
+    let chat = long::watch(LONG, "", ORSOLYA, 600);
+    assert_eq!(chat.messages.len(), 600);
+    assert_eq!(chat, long::watch(LONG, "", ORSOLYA, 600), "the same every time");
+    let mut sizes: Vec<_> = chat.messages.iter().filter(|m| !m.yours).map(|m| m.text().chars().count()).collect();
+    sizes.sort_unstable();
+    let middle = sizes[sizes.len() / 2];
+    assert!((1500..2300).contains(&middle), "{middle}");
+}
+
+#[test]
+fn it_opens_as_a_library() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = write(&folder.path().join("sample"), false).unwrap();
+    let chats = library.chats().unwrap();
+    let list = chats.list().unwrap();
+    assert_eq!(list.len(), 3);
+    assert_eq!(chats.get(LAMP_ROOM).unwrap().unwrap(), lamp_room());
+    assert_eq!(chats.get("no such chat").unwrap(), None);
+
+    let files = library.character_files().unwrap();
+    assert_eq!(
+        files.iter().map(|f| (&*f.avatar, &*f.folder)).collect::<Vec<_>>(),
+        [(MIRA, ""), (ORSOLYA, ""), (ARCHIVIST, "Small hours")]
+    );
+    let mira = library.character(MIRA).unwrap().unwrap();
+    assert_eq!((mira.name(), mira.card.texts("alternate_greetings").count()), ("Mira Vale", 1));
+    assert_eq!(mira.card.text("first_mes"), lamp_room().messages[0].text());
+
+    let personas = library.personas().unwrap();
+    assert_eq!(
+        personas.iter().map(|p| (&*p.name, p.face.is_some())).collect::<Vec<_>>(),
+        [("Nobody in particular", false), ("Sam", true), ("Wren", true)]
+    );
+    let settings = library.settings().unwrap();
+    assert_eq!(settings.regex_scripts().len(), 2);
+    assert!(library.background("harbour.png").is_some() && library.background("../settings.json").is_none());
+}

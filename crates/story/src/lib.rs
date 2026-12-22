@@ -4,6 +4,8 @@
 //! Nothing here opens a file, talks to a server or draws. The formats are SillyTavern's, and the
 //! rules that keep other people's cards and presets working are pinned by tests beside the code.
 
+pub mod card;
+pub mod chat;
 pub mod dice;
 pub mod js;
 pub mod macros;

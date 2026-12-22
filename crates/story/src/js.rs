@@ -53,6 +53,29 @@ pub fn number(text: &str) -> Option<f64> {
     value.is_finite().then_some(value)
 }
 
+/// `Number(value)` for something read from JSON, when that is a finite number.
+pub fn to_number(value: &Value) -> Option<f64> {
+    match value {
+        Value::Null => Some(0.0),
+        Value::Bool(on) => Some(f64::from(u8::from(*on))),
+        Value::Number(n) => n.as_f64().filter(|n| n.is_finite()),
+        Value::String(text) if trim(text).is_empty() => Some(0.0),
+        Value::String(text) => number(text),
+        Value::Array(_) | Value::Object(_) => None,
+    }
+}
+
+/// `Boolean(value)`: everything but false, nought, null and empty text. `"false"` is true.
+pub fn truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(on) => *on,
+        Value::Number(n) => n.as_f64().is_some_and(|n| n != 0.0),
+        Value::String(text) => !text.is_empty(),
+        Value::Array(_) | Value::Object(_) => true,
+    }
+}
+
 /// `String(value)`: the shortest digits that read back the same, with an exponent only for the
 /// very large and the very small.
 pub fn number_to_string(value: f64) -> String {
