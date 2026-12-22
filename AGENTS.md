@@ -14,7 +14,7 @@ Roleplay and character chat as a native app: Rust, drawn with [Rune](https://git
 ## Other people's data
 
 - **This repository is public.** Only made-up chats and cards go in it. `data/` is a real library with real keys, and stays ignored.
-- **4.0 never writes to a 3.x library.** It copies one (`crates/library/src/copy.rs`) and works on the copy. The designer's daily library is `~/wackchatter/data`: read it only to copy it, and never print what is in a chat.
+- **4.0 never writes to a 3.x library.** It copies one (`crates/library/src/backup.rs`) and works on the copy. The designer's daily library is `~/wackchatter/data`: read it only to copy it, and never print what is in a chat.
 - **Real-model tests** go through the **"For Agents to Use"** connection, never another one. Don't rename or delete it. The Claude caching checks need the OpenRouter key: ask first, with the likely cost.
 
 ## Commands
@@ -25,6 +25,7 @@ Roleplay and character chat as a native app: Rust, drawn with [Rune](https://git
 | `cargo test --workspace` | Everything. Nothing reaches the internet. |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Lints, as CI runs them. |
 | `cargo fmt --all` | Formatting, which CI checks. |
+| `bun tools/answers/run.ts ../WackChatter-3` | Asks 3.3's code for the answers `crates/story/tests` compares with. |
 
 `WACKCHATTER_LIBRARY` points the app and the benchmarks at another library.
 

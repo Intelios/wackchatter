@@ -6,8 +6,11 @@
 
 pub mod card;
 pub mod chat;
+pub mod color;
+pub mod dialogue;
 pub mod dice;
 pub mod js;
 pub mod macros;
+pub mod palette;
 pub mod random;
 pub mod regex;

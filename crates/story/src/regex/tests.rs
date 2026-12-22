@@ -81,6 +81,14 @@ fn patterns_a_browser_lets_through() {
     }
 }
 
+/// A browser sees two characters in an emoji and can keep one of them, which isn't text any more.
+#[test]
+fn an_emoji_is_one_character() {
+    assert_eq!(on(&replacing("/./gu", "X"), "a😀"), "XX");
+    assert_eq!(on(&replacing("/./g", "X"), "a😀"), "XX");
+    assert_eq!(on(&replacing("/^.(.*)/", "$1"), "😀 hi"), " hi");
+}
+
 #[test]
 fn replacements() {
     assert_eq!(on(&replacing(r"/(\w+) (\w+)/", "$2 $1"), "hello world"), "world hello");
@@ -89,7 +97,8 @@ fn replacements() {
     assert_eq!(on(&replacing("/world/", "[$&] $$ $"), "hello world"), "hello [$&] $$ $");
     assert_eq!(on(&replacing("/cat(s)?/", "dog$1"), "cat"), "dog");
     assert_eq!(on(&replacing("/cat(s)?/", "dog$1"), "cats"), "dogs");
-    assert_eq!(on(&replacing("/cat/", "[$1$<x>$99999999999999999999]"), "a cat"), "a []");
+    // 3.3 pastes the whole message in for that `$2`.
+    assert_eq!(on(&replacing("/cat/", "[$1$2$<x>$99999999999999999999]"), "a cat"), "a []");
     assert_eq!(on(&replacing(r"/<think>[\s\S]*?<\/think>/g", ""), "a<think>hm</think>b"), "ab");
 }
 
