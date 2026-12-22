@@ -4,14 +4,15 @@
 //! with every block that is moved, and it miscounts them.
 
 use serde_json::{Value, json};
-use wackchatter_story::draft::{Change, Draft, Kind, SETTINGS, Setting};
+use wackchatter_story::draft::{Change, Draft, Kind as Takes, SETTINGS, Setting};
 use wackchatter_story::js;
 use wackchatter_story::preset::built_in;
 use wackchatter_story::random::Random;
 use wackcore::ToolDef;
 
 use super::tools::{
-    Args, Bench, Done, Outcome, Test, meant, news as text_news, plain, quoted, reference, switch, tool,
+    Among, Args, Bench, Done, Outcome, Test, Text, edited, left_out, listed, meant, news as text_news, plain,
+    reference, switch, tool,
 };
 
 const ROLES: [&str; 4] = ["system", "user", "assistant", DOCUMENTATION];
@@ -26,7 +27,8 @@ pub(super) fn tools() -> Vec<ToolDef> {
     let block = json!({ "type": "string", "description": "The block's name." });
     let role = json!({ "type": "string", "enum": ROLES });
     let on = json!({ "type": "boolean", "description": "Whether it is switched on." });
-    let depth = json!({ "type": "integer", "description": "Puts it into the chat, this many messages from the end: 0 is after the last one. -1 puts it where it stands in the list." });
+    let depth = json!({ "type": "integer", "description": "Puts it into the chat instead of where it stands in the list, this many messages from the end: 0 is after the last message, 1 before it." });
+    let depth_again = json!({ "type": "integer", "description": "Puts it into the chat, this many messages from the end. -1 takes it back to where it stands in the list." });
     let settings: Vec<&str> = SETTINGS.iter().map(|setting| setting.key).collect();
     vec![
         tool(
@@ -39,12 +41,12 @@ pub(super) fn tools() -> Vec<ToolDef> {
             "edit_block",
             "Change part of a block's text: old_text makes way for new_text, and the rest stays as it is.",
             json!({
-                "block": block,
+                "block": { "type": "string", "description": "The block's name. It can be left out when only one says old_text." },
                 "old_text": { "type": "string", "description": "The words to replace, copied from the block. Just enough of them to find the place." },
                 "new_text": { "type": "string", "description": "What to put there instead. Empty takes the words out." },
-                "everywhere": { "type": "boolean", "description": "Change every place that says old_text. Otherwise there must be only one." },
+                "everywhere": { "type": "boolean", "description": "Change every place that says old_text: in the block, or in the whole preset when no block is given. Otherwise there must be only one." },
             }),
-            &["block", "old_text", "new_text"],
+            &["old_text", "new_text"],
         ),
         tool(
             "write_block",
@@ -73,7 +75,7 @@ pub(super) fn tools() -> Vec<ToolDef> {
                 "name": { "type": "string", "description": "A new name for it." },
                 "role": role,
                 "on": on,
-                "depth": depth,
+                "depth": depth_again,
                 "order": { "type": "integer", "description": "Among blocks at the same depth, lower ones go first. 100 unless it was changed." },
                 "only": { "type": "array", "items": { "type": "string", "enum": OCCASIONS }, "description": "Send it only for these kinds of reply. An empty list is all of them." },
                 "final": { "type": "boolean", "description": "Main Prompt and Post-History Instructions only: a character card can't put its own text in its place." },
@@ -177,24 +179,27 @@ pub(super) fn run(name: &str, args: &Args, bench: &Bench<'_>) -> Outcome {
         "read_block" if args.get("block").is_none() => Ok(Done::Told(show(draft))),
         "read_block" => Ok(Done::Told(shown(draft, block()?))),
         "edit_block" => {
-            let id = written(draft, block()?)?;
-            let what = called(draft, id);
-            let content = place(id, "content");
-            let text = quoted(&what, draft.text(&content), args, |words| holding(draft, words))?;
-            Ok(Done::edit(&what, draft.changing(content, text), format!("{what} changed.")))
+            let named = match args.get("block") {
+                Some(_) => Some(text(draft, written(draft, block()?)?)),
+                None => None,
+            };
+            let texts = draft.list("prompts").into_iter().filter(|id| !filled(draft, id)).map(|id| text(draft, id));
+            let among = Among { whole: "the preset", which: "block", texts: texts.collect() };
+            let edited = edited(among, named, args)?;
+            let what = listed(edited.iter().map(|(text, _)| &*text.what));
+            let changes = edited.iter().filter_map(|(text, says)| draft.changing(&*text.place, says.as_str()));
+            Ok(Done::edit(&what, changes, format!("{what} changed.")))
         }
         "write_block" => {
-            let id = written(draft, block()?)?;
-            let what = called(draft, id);
-            let content = place(id, "content");
-            if draft.text(&content) != bench.seen.text(&content) {
+            let Text { what, place, says } = text(draft, written(draft, block()?)?);
+            if says != bench.seen.text(&place) {
                 return Err(format!(
                     "The user has just changed {what}, so it wasn't written over. What they changed comes with this \
                      answer. Take it in, and write again if it is still needed."
                 ));
             }
             let text = meant(args.needed("text")?);
-            Ok(Done::edit(&what, draft.changing(content, text.trim()), format!("{what} written.")))
+            Ok(Done::edit(&what, draft.changing(place, text.trim()), format!("{what} written.")))
         }
         "add_block" => add(draft, args),
         "set_block" => set(draft, block()?, args),
@@ -252,10 +257,9 @@ fn written<'a>(draft: &Draft, id: &'a str) -> Result<&'a str, String> {
     Ok(id)
 }
 
-fn holding(draft: &Draft, words: &str) -> Option<String> {
-    let holds = |id: &&str| draft.text(&place(id, "content")).contains(words.trim());
-    let blocks: Vec<String> = draft.list("prompts").into_iter().filter(holds).map(|id| called(draft, id)).collect();
-    (!blocks.is_empty()).then(|| blocks.join(" and "))
+fn text(draft: &Draft, id: &str) -> Text {
+    let place = place(id, "content");
+    Text { what: called(draft, id), says: draft.text(&place).to_owned(), place }
 }
 
 fn role(asked: &str) -> Result<&'static str, String> {
@@ -325,15 +329,14 @@ fn set(draft: &Draft, id: &str, args: &Args) -> Outcome {
         if role == DOCUMENTATION && filled(draft, id) {
             return Err(format!("{what} is filled in by the app, so it can't hold notes for people."));
         }
-        change("role", role.into(), format!("the role {role}"));
+        change("role", role.into(), format!("role {role}"));
     }
     if let Some(on) = args.flag("on") {
         change("on", on.into(), format!("switched {}", if on { "on" } else { "off" }));
     }
     if let Some(asked) = args.number("depth") {
         let depth = depth(asked);
-        let news =
-            if depth.is_null() { "in its place in the list".into() } else { format!("in the chat at depth {depth}") };
+        let news = if depth.is_null() { "back in the list".into() } else { format!("in the chat at depth {depth}") };
         change("depth", depth, news);
     }
     if let Some(order) = args.number("order") {
@@ -358,7 +361,7 @@ fn set(draft: &Draft, id: &str, args: &Args) -> Outcome {
         change("final", last.into(), news.into());
     }
     let told = told.join(", ");
-    Ok(Done::edit(format!("{what}: {told}"), changes, format!("{what} is now {told}.")))
+    Ok(Done::edit(format!("{what}: {told}"), changes, format!("{what} changed: {told}.")))
 }
 
 fn setting(draft: &Draft, args: &Args) -> Outcome {
@@ -371,10 +374,10 @@ fn setting(draft: &Draft, args: &Args) -> Outcome {
         let keys: Vec<&str> = SETTINGS.iter().map(|setting| setting.key).collect();
         return Err(format!("“{asked}” isn't a setting you can change. There are {}.", keys.join(", ")));
     };
-    let value = args.get("value").ok_or("value is missing, so nothing was done.")?;
+    let value = args.get("value").ok_or_else(|| left_out("value"))?;
     let value = match setting.kind {
-        Kind::Switch => switch(value).map_or(value.clone(), Value::from),
-        Kind::OneOf(_) => value.as_str().map_or(value.clone(), |word| word.trim().to_lowercase().into()),
+        Takes::Switch => switch(value).map_or(value.clone(), Value::from),
+        Takes::OneOf(_) => value.as_str().map_or(value.clone(), |word| word.trim().to_lowercase().into()),
         _ => value.clone(),
     };
     let value = setting.read(&value).map_err(|takes| format!("{} takes {takes}.", setting.key))?;

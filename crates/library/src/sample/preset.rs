@@ -127,7 +127,7 @@ pub fn preset() -> Value {
         order.push(json!({ "identifier": id, "enabled": true }));
     }
     json!({
-        "temperature": 0.95, "top_p": 0.98, "openai_max_context": 128_000, "openai_max_tokens": 1_200,
+        "temperature": 0.95, "top_p": 0.98, "openai_max_context": 128_000, "openai_max_tokens": 8_192,
         "prompts": prompts, "prompt_order": [{ "character_id": 100_001, "order": order }],
     })
 }

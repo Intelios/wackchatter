@@ -65,7 +65,7 @@ A model works on a card or a preset with its tools, and every edit shows at once
 - **Every call gets one answer,** in the same line as the edit it made. An answer that says no also says what would work: that is what gets the next try right.
 - Blocks go by name and greetings by the number the person sees, never by a place in a list.
 - `card.md` is the designer's text, and a person can write their own. `card_work.md` and `preset.md` say how the app works, and change with the tools.
-- `cargo test -p wackchatter-engine --test cocreator -- --nocapture` plays ten turns on a card and on a large preset, and prints what they would cost. After the first, a request may read no less than 85% from the cache. `cargo run -p wackchatter-engine --example cocreator` does it with a real model.
+- `cargo test -p wackchatter-engine --test cocreator -- --nocapture` plays ten turns on a card and on a large preset, and prints what they would cost. After the first, a request may read no less than 85% from the cache. `cargo run -p wackchatter-engine --example live -- card --library <a copy> --model <id>` does it with a real model, and `preset` and `chat` try the other two.
 
 ## Code
 

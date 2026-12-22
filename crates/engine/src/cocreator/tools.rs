@@ -124,7 +124,7 @@ impl Args {
     }
 
     pub fn needed(&self, name: &str) -> Result<&str, String> {
-        self.text(name).ok_or_else(|| format!("{name} is missing, so nothing was done."))
+        self.text(name).ok_or_else(|| left_out(name))
     }
 
     pub fn number(&self, name: &str) -> Option<i64> {
@@ -136,6 +136,10 @@ impl Args {
     }
 }
 
+pub(super) fn left_out(name: &str) -> String {
+    format!("The argument “{name}” was left out, so nothing was done. Make the call again with it.")
+}
+
 /// `true` and `false`, and the words for them.
 pub(super) fn switch(value: &Value) -> Option<bool> {
     match value.as_str().map(|word| word.trim().to_lowercase()).as_deref() {
@@ -143,6 +147,15 @@ pub(super) fn switch(value: &Value) -> Option<bool> {
         Some("true" | "on" | "yes") => Some(true),
         Some("false" | "off" | "no") => Some(false),
         Some(_) => None,
+    }
+}
+
+/// Several things in one sentence: `a, b and c`.
+pub(super) fn listed<'a>(things: impl Iterator<Item = &'a str>) -> String {
+    let things: Vec<&str> = things.collect();
+    match &things[..] {
+        [several @ .., last] if !several.is_empty() => format!("{} and {last}", several.join(", ")),
+        few => few.concat(),
     }
 }
 
@@ -161,25 +174,84 @@ fn unescaped(text: &str) -> String {
     text.replace("\\n", "\n").replace("\\\"", "\"")
 }
 
-/// `text` changed where the model quoted it, and in how many places. `elsewhere` says what else
-/// holds words that aren't in it.
-pub(super) fn quoted(
-    what: &str,
-    text: &str,
-    args: &Args,
-    elsewhere: impl Fn(&str) -> Option<String>,
-) -> Result<String, String> {
+/// A text the model can change.
+pub(super) struct Text {
+    /// What it is called.
+    pub what: String,
+    /// Where it is in the draft.
+    pub place: String,
+    pub says: String,
+}
+
+/// Where a model's words may be when it doesn't say.
+pub(super) struct Among {
+    /// All of it, in a word or two.
+    pub whole: &'static str,
+    /// The argument that says which text of it is meant.
+    pub which: &'static str,
+    pub texts: Vec<Text>,
+}
+
+/// The texts that change where the model quoted them, and what they say then. It names the one it
+/// means, or leaves finding the words to the app: in the only text that says them, or in all that
+/// do with `everywhere`.
+pub(super) fn edited(among: Among, named: Option<Text>, args: &Args) -> Result<Vec<(Text, String)>, String> {
+    let Among { whole, which, texts } = among;
     let everywhere = args.flag("everywhere").unwrap_or_default();
+    let names = |texts: &[Text]| listed(texts.iter().map(|text| &*text.what));
+    let new = args.text("new_text").unwrap_or_default();
+    let saying = |texts: Vec<Text>, words: &str| -> Vec<Text> {
+        texts.into_iter().filter(|text| passage::says(&text.says, words, new, everywhere)).collect()
+    };
+    if let Some(text) = named {
+        let others = names(&saying(texts, args.text("old_text").unwrap_or_default()));
+        let says = changed(&text, args, everywhere, &others)?;
+        return Ok(vec![(text, says)]);
+    }
+    if args.get("edits").is_some() {
+        return Err(format!("Say which {which} to change."));
+    }
+    let words = args.needed("old_text")?;
+    let near = texts.iter().rev().filter_map(|text| Some((passage::alike(&text.says, words)?, text.what.clone())));
+    let near = near.max_by_key(|((words, _), _)| *words);
+    let found = saying(texts, words);
+    let names = names(&found);
+    match (&found[..], near) {
+        ([], Some(((_, passage), what))) => {
+            return Err(format!(
+                "These words aren't in {whole}, so nothing was changed. The nearest passage is in {what}:\n<text>\n{passage}\n</text>"
+            ));
+        }
+        ([], None) => return Err(format!("Nothing like these words is in {whole}, so nothing was changed.")),
+        ([_, _, ..], _) if !everywhere => {
+            return Err(format!(
+                "These words are in {names}, so nothing was changed. Say which {which}, or set everywhere to true to \
+                 change them all."
+            ));
+        }
+        _ => {}
+    }
+    let edited = found.into_iter().map(|text| changed(&text, args, everywhere, "").map(|says| (text, says)));
+    edited.collect()
+}
+
+/// What `text` says with its quoted words changed. `others` say them too.
+fn changed(text: &Text, args: &Args, everywhere: bool, others: &str) -> Result<String, String> {
+    let what = &text.what;
     // Asked for one change, some models send a list of them.
     let several = args.get("edits").and_then(Value::as_array);
     let each: Vec<Args> = match several {
         Some(edits) => edits.iter().filter_map(Value::as_object).cloned().map(Args).collect(),
         None => vec![Args(args.0.clone())],
     };
-    let mut now = text.to_owned();
+    let mut now = text.says.clone();
     for edit in &each {
         let (old, new) = (edit.needed("old_text")?, edit.needed("new_text")?);
-        if text.trim().is_empty() {
+        if now.trim().is_empty() && old.trim().is_empty() {
+            now = meant(new);
+            continue;
+        }
+        if text.says.trim().is_empty() {
             return Err(format!("{what} is empty, so there is nothing in it to change. Write it instead."));
         }
         let mut done = passage::replace(&now, old, &meant(new), everywhere);
@@ -193,13 +265,15 @@ pub(super) fn quoted(
                 "These words are in {what} {times} times, so nothing was changed. Quote a little more to say which, \
                  or set everywhere to true to change them all."
             ),
+            Miss::Absent(_) if !others.is_empty() => {
+                format!("These words aren't in {what}, so nothing was changed. They are in {others}.")
+            }
             Miss::Absent(Some(nearest)) => format!(
                 "These words aren't in {what}, so nothing was changed. The nearest passage there is:\n<text>\n{nearest}\n</text>"
             ),
-            Miss::Absent(None) => match elsewhere(old) {
-                Some(place) => format!("These words aren't in {what}, so nothing was changed. They are in {place}."),
-                None => format!("Nothing like these words is in {what}, so nothing was changed. Read it again."),
-            },
+            Miss::Absent(None) => {
+                format!("Nothing like these words is in {what}, so nothing was changed. Read it again.")
+            }
         })?;
     }
     Ok(now)

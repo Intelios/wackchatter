@@ -110,6 +110,8 @@ fn part_of_a_field_is_changed_by_quoting_it() {
     assert!(miss.contains("nearest passage") && miss.contains("\nWren keeps the lamp at Farrow Point.\n"), "{miss}");
     let miss = refused(&mut desk, "edit_field", json!({ "field": "personality", "old_text": "x", "new_text": "y" }));
     assert!(miss.contains("personality is empty"), "{miss}");
+    done(&mut desk, "edit_field", json!({ "field": "personality", "old_text": "", "new_text": "Dry." }));
+    assert_eq!(desk.draft().text("personality"), "Dry.", "nothing in place of nothing is a way to write it");
     let miss =
         refused(&mut desk, "edit_field", json!({ "field": "scenario", "old_text": "You’re late", "new_text": "y" }));
     assert!(miss.contains("They are in first_message."), "{miss}");
@@ -119,6 +121,42 @@ fn part_of_a_field_is_changed_by_quoting_it() {
     let input = json!({ "field": "scenario", "edits": [{ "old_text": "The lamp", "new_text": "Her lamp" }, { "old_text": "gone out", "new_text": "died" }] });
     done(&mut desk, "edit_field", input);
     assert_eq!(desk.draft().text("scenario"), "Her lamp has died.");
+}
+
+#[test]
+fn an_edit_finds_its_own_field() {
+    let (_folder, mut desk) = begun(Kind::Card, wren());
+    let told = done(&mut desk, "edit_field", json!({ "old_text": "and tired", "new_text": "and awake" }));
+    assert_eq!(told, "Edit 1: description changed.");
+    let told = done(&mut desk, "edit_field", json!({ "number": 2, "old_text": "glass", "new_text": "roof" }));
+    assert_eq!(told, "Edit 2: alternate greeting 2 changed.");
+
+    let input = json!({ "field": "alternate_greeting", "old_text": "Rain", "new_text": "Hail" });
+    assert_eq!(done(&mut desk, "edit_field", input), "Edit 3: alternate greeting 2 changed.");
+    let input = json!({ "field": "alternate_greeting", "old_text": "lamp", "new_text": "light" });
+    let miss = refused(&mut desk, "edit_field", input);
+    assert_eq!(miss, "Nothing like these words is in any alternate greeting, so nothing was changed.");
+
+    let lamp = json!({ "old_text": "lamp", "new_text": "light" });
+    let several = refused(&mut desk, "edit_field", lamp);
+    assert!(several.starts_with("These words are in description and scenario, so nothing was changed."), "{several}");
+    let miss = refused(&mut desk, "edit_field", json!({ "old_text": "The harbour is quite empty", "new_text": "x" }));
+    assert!(miss.contains("nearest passage is in alternate greeting 1:\n<text>\nThe harbour is empty.\n"), "{miss}");
+    let miss = refused(&mut desk, "edit_field", json!({ "old_text": "a dragon asleep", "new_text": "x" }));
+    assert_eq!(miss, "Nothing like these words is in the card, so nothing was changed.");
+    let miss = refused(&mut desk, "write_field", json!({ "text": "Dry." }));
+    assert!(miss.contains("“field” was left out"), "{miss}");
+
+    // A new name is one edit, which one undo takes back.
+    let before = desk.draft().clone();
+    let told = done(&mut desk, "edit_field", json!({ "old_text": "Wren", "new_text": "Merrin", "everywhere": true }));
+    assert_eq!(told, "Edit 4: name and description changed.");
+    assert_eq!(desk.draft().text("name"), "Merrin");
+    desk.undo(4).unwrap();
+    assert_eq!(*desk.draft(), before);
+    done(&mut desk, "edit_field", json!({ "field": "scenario", "old_text": "The lamp", "new_text": "Wren’s lamp" }));
+    let told = done(&mut desk, "edit_field", json!({ "old_text": "Wren", "new_text": "Merrin", "everywhere": true }));
+    assert_eq!(told, "Edit 7: name, description and scenario changed.");
 }
 
 #[test]
@@ -149,7 +187,7 @@ fn a_whole_field_is_written() {
     let wrong = refused(&mut desk, "write_field", json!({ "field": "backstory", "text": "x" }));
     assert!(wrong.contains("description, personality"), "{wrong}");
     let wrong = refused(&mut desk, "write_field", json!({ "field": "scenario" }));
-    assert!(wrong.contains("text is missing"), "{wrong}");
+    assert_eq!(wrong, "The argument “text” was left out, so nothing was done. Make the call again with it.");
     let wrong = refused(&mut desk, "write_field", json!("{\"field\": \"scen"));
     assert!(wrong.contains("couldn't be read as JSON"), "{wrong}");
     let wrong = refused(&mut desk, "save_card", json!({}));
@@ -193,12 +231,12 @@ fn greetings_are_numbered_as_the_person_sees_them() {
     desk.undo(1).unwrap();
     assert_eq!(texts(&desk), ["Rain on the glass.", "The harbour is empty."]);
 
-    let which = refused(
-        &mut desk,
-        "edit_field",
-        json!({ "field": "alternate_greeting", "old_text": "Rain", "new_text": "Snow" }),
-    );
-    assert!(which.contains("2 alternate greetings. Say which"), "{which}");
+    let which = refused(&mut desk, "read_field", json!({ "field": "alternate_greeting" }));
+    assert_eq!(which, "The card has 2 alternate greetings. Say which with number.");
+    let input = json!({ "field": "alternate_greeting", "old_text": "s", "new_text": "x" });
+    let which = refused(&mut desk, "edit_field", input);
+    assert!(which.contains("are in alternate greeting 1 and alternate greeting 2,"), "{which}");
+    assert!(which.contains("Say which number, or set everywhere"), "{which}");
     let none = refused(&mut desk, "remove_greeting", json!({ "number": 7 }));
     assert!(none.contains("There is no alternate greeting 7"), "{none}");
 }
@@ -220,7 +258,7 @@ fn a_block_goes_by_its_name() {
     assert!(again.contains("already"), "{again}");
 
     let told = done(&mut desk, "set_block", json!({ "block": "Pacing", "on": "false", "depth": -1, "role": "User" }));
-    assert_eq!(told, "Edit 3: “Pacing” is now the role user, switched off, in its place in the list.");
+    assert_eq!(told, "Edit 3: “Pacing” changed: role user, switched off, back in the list.");
     let told = done(&mut desk, "move_block", json!({ "block": "Pacing", "before": "Main Prompt" }));
     assert_eq!(told, "Edit 4: “Pacing” is now before “Main Prompt”.");
     assert_eq!(desk.draft().list("prompts")[..3], [&*new, "main", "a1"]);
@@ -761,7 +799,7 @@ fn a_session_from_another_version_is_told_apart() {
     // Other instructions stand before what it thought then, so that can't be sent back.
     let path = folder.path().join("session.jsonl");
     let file = std::fs::read_to_string(&path).unwrap();
-    std::fs::write(&path, file.replacen("\"print\":", "\"print\":1", 1)).unwrap();
+    std::fs::write(&path, file.replacen(&desk.now.print.to_string(), "7", 1)).unwrap();
     let desk = reopened(&folder);
     assert!(!desk.messages_sent().contains("Hm.") && desk.messages_sent().contains("Hi."));
     assert!(matches!(desk.entries().last(), Some(Entry::Setup { .. })));

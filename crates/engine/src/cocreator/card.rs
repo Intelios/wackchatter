@@ -4,7 +4,10 @@ use serde_json::{Value, json};
 use wackchatter_story::draft::{Change, Draft};
 use wackcore::ToolDef;
 
-use super::tools::{Args, Bench, Done, Outcome, beginning, meant, news as text_news, plain, quoted, reference, tool};
+use super::tools::{
+    Among, Args, Bench, Done, Outcome, Text, beginning, edited, left_out, listed, meant, news as text_news, plain,
+    reference, tool,
+};
 
 /// A card's fields by the names the model uses, where each is in a draft, and what models that
 /// know other formats call them.
@@ -41,13 +44,13 @@ pub(super) fn tools() -> Vec<ToolDef> {
             "edit_field",
             "Change part of a field: old_text makes way for new_text, and the rest stays as it is.",
             json!({
-                "field": field,
+                "field": { "type": "string", "enum": names, "description": "Which field. It can be left out when only one of them says old_text." },
                 "number": number,
                 "old_text": { "type": "string", "description": "The words to replace, copied from the field. Just enough of them to find the place." },
                 "new_text": { "type": "string", "description": "What to put there instead. Empty takes the words out." },
-                "everywhere": { "type": "boolean", "description": "Change every place that says old_text, such as a name. Otherwise there must be only one." },
+                "everywhere": { "type": "boolean", "description": "Change every place that says old_text, such as a name: in the field, or in the whole card when no field is given. Otherwise there must be only one." },
             }),
-            &["field", "old_text", "new_text"],
+            &["old_text", "new_text"],
         ),
         tool(
             "write_field",
@@ -71,46 +74,56 @@ pub(super) fn tools() -> Vec<ToolDef> {
     ]
 }
 
-/// A text of the card: what to call it, and where it is in the draft.
-struct Spot {
-    what: String,
-    place: String,
+fn text(draft: &Draft, what: &str, place: &str) -> Text {
+    let says = if place == TAGS { tags_shown(&draft.list(TAGS)) } else { draft.text(place).to_owned() };
+    Text { what: what.into(), place: place.into(), says }
 }
 
-impl Spot {
-    fn of(draft: &Draft, args: &Args) -> Result<Self, String> {
-        let field = field(args)?;
-        if field.0 != GREETING {
-            return Ok(Self { what: field.0.into(), place: field.1.into() });
+/// Every text of the card, in the order they are shown.
+fn texts(draft: &Draft) -> Vec<Text> {
+    let each = FIELDS.iter().flat_map(|(name, place, _)| match *name {
+        GREETING => {
+            let greetings = draft.list("greetings").into_iter().enumerate();
+            greetings.map(|(index, id)| text(draft, &called(index + 1), &format!("greeting/{id}"))).collect()
         }
-        let greetings = draft.list("greetings");
-        let number = args.number("number").or((greetings.len() == 1).then_some(1));
-        let (number, id) = greeting(draft, number)?;
-        Ok(Self { what: called(number), place: format!("greeting/{id}") })
-    }
-
-    fn text(&self, draft: &Draft) -> String {
-        if self.place == TAGS { tags_shown(&draft.list(TAGS)) } else { draft.text(&self.place).to_owned() }
-    }
-
-    /// What it takes for this to say `text`.
-    fn write(&self, draft: &Draft, text: &str) -> Option<Change> {
-        let text = text.trim();
-        let value = match self.place.as_str() {
-            TAGS => tags_read(text).into(),
-            // A greeting stays one of them even when there is nothing in it.
-            place if text.is_empty() && !place.starts_with("greeting/") => Value::Null,
-            _ => text.into(),
-        };
-        draft.changing(&*self.place, value)
-    }
+        _ => vec![text(draft, name, place)],
+    });
+    each.collect()
 }
 
-fn field(args: &Args) -> Result<&'static (&'static str, &'static str, &'static [&'static str]), String> {
+/// The text a model means, if it said.
+fn named(draft: &Draft, args: &Args) -> Result<Option<Text>, String> {
+    // Only greetings have numbers.
+    let field = match args.get("field") {
+        None if args.number("number").is_none() => return Ok(None),
+        None => (GREETING, "greetings"),
+        Some(_) => field(args)?,
+    };
+    if field.0 != GREETING {
+        return Ok(Some(text(draft, field.0, field.1)));
+    }
+    let number = args.number("number").or((draft.list("greetings").len() == 1).then_some(1));
+    let (number, id) = greeting(draft, number)?;
+    Ok(Some(text(draft, &called(number), &format!("greeting/{id}"))))
+}
+
+/// What it takes for the text in `place` to say something else.
+fn write(draft: &Draft, place: &str, text: &str) -> Option<Change> {
+    let text = text.trim();
+    let value = match place {
+        TAGS => tags_read(text).into(),
+        // A greeting stays one of them even when there is nothing in it.
+        place if text.is_empty() && !place.starts_with("greeting/") => Value::Null,
+        _ => text.into(),
+    };
+    draft.changing(place, value)
+}
+
+fn field(args: &Args) -> Result<(&'static str, &'static str), String> {
     let asked = args.needed("field")?;
     let same = |name: &str| plain(name) == plain(asked);
     let found = FIELDS.iter().find(|(name, _, others)| same(name) || others.iter().any(|other| same(other)));
-    found.ok_or_else(|| {
+    found.map(|(name, place, _)| (*name, *place)).ok_or_else(|| {
         let names: Vec<&str> = FIELDS.iter().map(|(name, ..)| *name).collect();
         format!("A card has no field called {asked}. It has {}.", names.join(", "))
     })
@@ -165,36 +178,42 @@ fn tags_read(text: &str) -> Vec<String> {
 pub(super) fn run(name: &str, args: &Args, bench: &Bench<'_>) -> Outcome {
     let draft = bench.draft;
     match name {
-        "read_field" => {
-            if args.get("field").is_none() {
-                return Ok(Done::Told(show(draft)));
-            }
-            let spot = Spot::of(draft, args)?;
-            let text = spot.text(draft);
-            Ok(Done::Told(if text.is_empty() { format!("{} is empty.", spot.what) } else { text }))
-        }
+        "read_field" => Ok(Done::Told(match named(draft, args)? {
+            None => show(draft),
+            Some(text) if text.says.is_empty() => format!("{} is empty.", text.what),
+            Some(text) => text.says,
+        })),
         "edit_field" => {
-            let spot = Spot::of(draft, args)?;
-            let text = quoted(&spot.what, &spot.text(draft), args, |words| holding(draft, words))?;
-            Ok(Done::edit(&spot.what, spot.write(draft, &text), format!("{} changed.", spot.what)))
+            let mut among = Among { whole: "the card", which: "field", texts: texts(draft) };
+            let unnumbered = args.get("field").is_some() && args.number("number").is_none();
+            let named = if unnumbered && draft.list("greetings").len() > 1 && field(args)?.0 == GREETING {
+                among.texts.retain(|text| text.place.starts_with("greeting/"));
+                among = Among { whole: "any alternate greeting", which: "number", ..among };
+                None
+            } else {
+                named(draft, args)?
+            };
+            let edited = edited(among, named, args)?;
+            let what = listed(edited.iter().map(|(text, _)| &*text.what));
+            let changes = edited.iter().filter_map(|(text, says)| write(draft, &text.place, says));
+            Ok(Done::edit(&what, changes, format!("{what} changed.")))
         }
         "write_field" => {
-            let text = meant(args.needed("text")?);
+            let words = meant(args.needed("text")?);
             let greetings = draft.list("greetings");
             let another = args.number("number").is_none_or(|number| number == greetings.len() as i64 + 1);
-            if field(args)?.0 == GREETING && another {
-                return Ok(add_greeting(draft, &text, bench.edit));
+            if another && field(args)?.0 == GREETING {
+                return Ok(add_greeting(draft, &words, bench.edit));
             }
-            let spot = Spot::of(draft, args)?;
+            let Some(Text { what, place, .. }) = named(draft, args)? else { return Err(left_out("field")) };
             // Writing over words the model has never seen would undo somebody's work.
-            if draft.get(&spot.place) != bench.seen.get(&spot.place) {
+            if draft.get(&place) != bench.seen.get(&place) {
                 return Err(format!(
-                    "The user has just changed {}, so it wasn't written over. What they changed comes with this answer. \
-                     Take it in, and write again if it is still needed.",
-                    spot.what
+                    "The user has just changed {what}, so it wasn't written over. What they changed comes with this \
+                     answer. Take it in, and write again if it is still needed."
                 ));
             }
-            Ok(Done::edit(&spot.what, spot.write(draft, &text), format!("{} written.", spot.what)))
+            Ok(Done::edit(&what, write(draft, &place, &words), format!("{what} written.")))
         }
         "remove_greeting" => {
             let (number, id) = greeting(draft, args.number("number"))?;
@@ -213,15 +232,6 @@ pub(super) fn run(name: &str, args: &Args, bench: &Bench<'_>) -> Outcome {
         "read_example" => Ok(Done::Told(show(&reference(bench, args.needed("card")?, "example card")?.draft))),
         _ => Err(format!("{name} can't be used on a card.")),
     }
-}
-
-/// The field, or fields, that hold these words.
-fn holding(draft: &Draft, words: &str) -> Option<String> {
-    let fields = FIELDS.iter().filter(|(_, place, _)| draft.text(place).contains(words.trim()));
-    let greetings = draft.list("greetings").into_iter().enumerate();
-    let greetings = greetings.filter(|(_, id)| draft.text(&format!("greeting/{id}")).contains(words.trim()));
-    let places = fields.map(|(name, ..)| (*name).to_owned()).chain(greetings.map(|(index, _)| called(index + 1)));
-    Some(places.collect::<Vec<_>>().join(" and ")).filter(|places| !places.is_empty())
 }
 
 /// A greeting keeps the name it is given here for as long as the session lasts, whatever number it
@@ -258,10 +268,9 @@ pub(super) fn show(draft: &Draft) -> String {
             }));
             continue;
         }
-        let spot = Spot { what: name.into(), place: place.into() };
-        match spot.text(draft) {
-            text if text.is_empty() => empty.push(name),
-            text => shown.push(format!("<field name=\"{name}\">\n{text}\n</field>")),
+        match text(draft, name, place).says {
+            says if says.is_empty() => empty.push(name),
+            says => shown.push(format!("<field name=\"{name}\">\n{says}\n</field>")),
         }
     }
     if !empty.is_empty() {
@@ -274,8 +283,7 @@ pub(super) fn show(draft: &Draft) -> String {
 pub(super) fn news(seen: &Draft, now: &Draft) -> Vec<String> {
     let mut news = Vec::new();
     for (name, place, _) in FIELDS.iter().filter(|(name, ..)| *name != GREETING) {
-        let spot = Spot { what: (*name).into(), place: (*place).into() };
-        let (before, after) = (spot.text(seen), spot.text(now));
+        let (before, after) = (text(seen, name, place).says, text(now, name, place).says);
         if before == after {
             continue;
         }

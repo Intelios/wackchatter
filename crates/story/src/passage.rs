@@ -27,16 +27,11 @@ pub fn replace(text: &str, old: &str, new: &str, everywhere: bool) -> Result<Str
         return Err(Miss::Nothing);
     }
     let mut new = new;
-    let mut places: Vec<_> = text.match_indices(old).map(|(at, _)| at..at + old.len()).collect();
-    if places.is_empty() {
-        places = Plain::new(text).find(&Plain::new(old.trim()).text);
+    let (places, exact) = places(text, old, new, everywhere);
+    if !exact {
         // Space around the quoted words was left where it is, so it isn't put in again.
         new = if old.starts_with(char::is_whitespace) { new.trim_start() } else { new };
         new = if old.ends_with(char::is_whitespace) { new.trim_end() } else { new };
-    }
-    if everywhere {
-        // Al is not in "also".
-        places.retain(|place| !inside_a_word(text, place.start) && !inside_a_word(text, place.end));
     }
     match places.len() {
         0 => return Err(Miss::Absent(nearest(text, old))),
@@ -49,11 +44,49 @@ pub fn replace(text: &str, old: &str, new: &str, everywhere: bool) -> Result<Str
     let mut from = 0;
     for place in places {
         changed.push_str(&text[from..place.start]);
-        changed.push_str(&new);
+        let capital = starts_large(&text[place.start..]) && !starts_large(old);
+        changed.push_str(&if capital { large(&new) } else { new.clone() });
         from = place.end;
     }
     changed.push_str(&text[from..]);
     if changed == text { Err(Miss::Same) } else { Ok(changed) }
+}
+
+/// Whether `replace` would find anything to change.
+pub fn says(text: &str, old: &str, new: &str, everywhere: bool) -> bool {
+    !old.trim().is_empty() && !places(text, old, new, everywhere).0.is_empty()
+}
+
+/// Where `text` says `old`, and whether it does to the letter.
+fn places(text: &str, old: &str, new: &str, everywhere: bool) -> (Vec<Range<usize>>, bool) {
+    // Everywhere is also where a sentence begins with the words. "Always" isn't taken out there
+    // together with "always": the sentence would be left without its capital.
+    let capital = everywhere && !starts_large(old) && new.starts_with(char::is_alphabetic);
+    let capital = capital.then(|| large(old)).filter(|large| large != old);
+    let both = || std::iter::once(old).chain(capital.as_deref());
+    let mut places: Vec<_> = both().flat_map(|old| text.match_indices(old).map(|(at, _)| at..at + old.len())).collect();
+    let exact = !places.is_empty();
+    if !exact {
+        let text = Plain::new(text);
+        places = both().flat_map(|old| text.find(&Plain::new(old.trim()).text)).collect();
+    }
+    if everywhere {
+        // Al is not in "also".
+        places.retain(|place| !inside_a_word(text, place.start) && !inside_a_word(text, place.end));
+    }
+    places.sort_by_key(|place| place.start);
+    places.dedup_by(|next, last| next.start < last.end);
+    (places, exact)
+}
+
+fn starts_large(text: &str) -> bool {
+    text.starts_with(char::is_uppercase)
+}
+
+/// `text` as it is at the start of a sentence.
+fn large(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect()
 }
 
 fn inside_a_word(text: &str, at: usize) -> bool {
@@ -136,16 +169,22 @@ const ALIKE: f64 = 0.5;
 
 /// The passage of `text` most like `wanted`, in whole sentences. `None` when nothing is much like it.
 pub fn nearest(text: &str, wanted: &str) -> Option<String> {
+    alike(text, wanted).map(|(_, passage)| passage)
+}
+
+/// The same, with how many of the wanted words it has.
+pub fn alike(text: &str, wanted: &str) -> Option<(usize, String)> {
     let wanted: Vec<String> = words(wanted).into_iter().map(|(_, word)| word).collect();
     let said = words(text);
     if wanted.is_empty() || said.is_empty() {
         return None;
     }
-    // How many of the wanted words are in each stretch as long as they are, counted as it slides.
+    // How many of the wanted words are in each stretch as long as they are, counted as it slides. In
+    // a list of like lines several have the most, so the first of those is kept and the last.
     let length = wanted.len().min(said.len());
     let mut missing: HashMap<&str, isize> = HashMap::new();
     wanted.iter().for_each(|word| *missing.entry(word).or_default() += 1);
-    let (mut shared, mut best) = (0_usize, (0_usize, 0_usize));
+    let (mut shared, mut most, mut best) = (0_usize, 0_usize, (0_usize, 0_usize));
     for (at, (_, word)) in said.iter().enumerate() {
         if let Some(left) = missing.get_mut(word.as_str()) {
             shared += usize::from(*left > 0);
@@ -157,34 +196,42 @@ pub fn nearest(text: &str, wanted: &str) -> Option<String> {
             *left += 1;
             shared -= usize::from(*left > 0);
         }
-        if shared > best.0 {
-            best = (shared, (at + 1).saturating_sub(length));
+        let start = (at + 1).saturating_sub(length);
+        if shared > most {
+            (most, best) = (shared, (start, start));
+        } else if shared == most {
+            best.1 = start;
         }
     }
-    let (shared, start) = best;
-    if (shared as f64) < ALIKE * wanted.len() as f64 {
+    if (most as f64) < ALIKE * wanted.len() as f64 {
         return None;
     }
     // It may have begun or ended in the sentences around: with words nobody wanted, or one too many.
-    let mut inside = &said[start..(start + length).min(said.len())];
-    let spare = |inside: &[(Range<usize>, String)], word: &String| {
-        inside.iter().filter(|(_, other)| other == word).count() > wanted.iter().filter(|other| *other == word).count()
+    let trimmed = |start: usize| {
+        let mut inside = &said[start..(start + length).min(said.len())];
+        let spare = |inside: &[(Range<usize>, String)], word: &String| {
+            let wanted = wanted.iter().filter(|other| *other == word).count();
+            inside.iter().filter(|(_, other)| other == word).count() > wanted
+        };
+        while let [(_, first), rest @ ..] = inside
+            && spare(inside, first)
+        {
+            inside = rest;
+        }
+        while let [rest @ .., (_, last)] = inside
+            && spare(inside, last)
+        {
+            inside = rest;
+        }
+        inside
     };
-    while let [(_, first), rest @ ..] = inside
-        && spare(inside, first)
-    {
-        inside = rest;
-    }
-    while let [rest @ .., (_, last)] = inside
-        && spare(inside, last)
-    {
-        inside = rest;
-    }
+    let (first, last) = (trimmed(best.0), trimmed(best.1));
+    let inside = if last.len() < first.len() { last } else { first };
     let (start, end) = (inside.first()?.0.start, inside.last()?.0.end);
     let pieces = pieces(text);
     let first = pieces.iter().rfind(|piece| piece.start <= start)?.start;
     let last = pieces.iter().find(|piece| piece.end >= end).map_or(text.len(), |piece| piece.end);
-    Some(text[first..last].trim().to_owned())
+    Some((most, text[first..last].trim().to_owned()))
 }
 
 /// Each word and where it is, in small letters.
@@ -361,6 +408,22 @@ mod tests {
         assert_eq!(replace("Al is late. Al's also “Al”.", "Al", "Bo", true).unwrap(), "Bo is late. Bo's also “Bo”.");
         assert_eq!(replace("灯台の灯", "灯", "火", true).unwrap(), "火台の火");
         assert_eq!(replace("Also.", "Al", "Bo", true), Err(Miss::Absent(None)));
+        assert!(says("Al’s late.", "Al's", "x", true) && says("Also.", "Al", "x", false));
+        assert!(!says("Also.", "Al", "x", true) && !says("Also.", " ", "x", true));
+    }
+
+    #[test]
+    fn everywhere_is_also_where_a_sentence_begins() {
+        let told = "The narrator waits. Then “the narrator” leaves, the narrators say.";
+        assert_eq!(
+            replace(told, "the narrator", "the storyteller", true).unwrap(),
+            "The storyteller waits. Then “the storyteller” leaves, the narrators say."
+        );
+        assert_eq!(replace("The narrator’s late.", "the narrator's", "her", true).unwrap(), "Her late.");
+        assert!(matches!(replace(told, "The narrator", "Nobody", true), Ok(done) if done.contains("“the narrator”")));
+        assert_eq!(replace("Always be kind, always.", ", always", "", true).unwrap(), "Always be kind.");
+        assert_eq!(replace("Always be kind.", "always ", "", true), Err(Miss::Absent(Some("Always be kind.".into()))));
+        assert!(matches!(replace(told, "then", "now", false), Err(Miss::Absent(_))), "only when it is everywhere");
         assert_eq!(replace("“So,” he said. “So.”", "\"So", "\"No", true).unwrap(), "\"No,” he said. \"No.”");
     }
 
@@ -398,6 +461,11 @@ mod tests {
         assert_eq!(near("A dragon sleeps beneath the harbour wall"), None);
         assert_eq!(near("…"), None);
         assert_eq!(nearest("", "lamp"), None);
+        // In a list of like lines, the ones that were meant and none before them.
+        let line = |what: &str, rather: &str| format!("- Never {what}. Rather {rather}.\n");
+        let jaws = line("a jaw that tightens", "a cup") + &line("a jaw that tightens", "the light somebody left on");
+        let list = line("knuckles that whiten", "a cup") + &line("knuckles that whiten", "the light somebody left on");
+        assert_eq!(nearest(&(list + &jaws), &format!("{jaws}- Never a heart")).as_deref(), Some(jaws.trim()));
         let Err(Miss::Absent(Some(near))) = replace(LAMP, "The stairs, all ninety of them, creak.", "x", false) else {
             panic!("it should have been told")
         };
