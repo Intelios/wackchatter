@@ -11,6 +11,7 @@ pub mod dialogue;
 pub mod dice;
 pub mod js;
 pub mod macros;
+pub mod markdown;
 pub mod palette;
 pub mod preset;
 pub mod random;

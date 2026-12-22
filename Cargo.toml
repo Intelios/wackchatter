@@ -31,6 +31,8 @@ serde_json = { version = "1", features = ["preserve_order"] }
 rusqlite = { version = "0.40.2", features = ["bundled"] }
 dirs = "6"
 jiff = "0.2"
+# Reads the same markdown as 3.x's parser, whose own port to Rust crashes on some lists.
+comrak = { version = "0.59", default-features = false }
 # JavaScript's own regular expressions: people's scripts and lore keys were written for them.
 regress = "0.12"
 tempfile = "3"
@@ -55,3 +57,13 @@ debug = 0
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+# As fast as a release, near enough, and rebuilt in seconds: for measuring between edits. It keeps
+# its symbols, so a profiler can name what it finds.
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+strip = "none"
+debug = "line-tables-only"

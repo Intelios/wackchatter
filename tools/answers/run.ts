@@ -160,6 +160,165 @@ await save(
   }),
 );
 
+// --- Markdown ---
+
+const { default: ReactMarkdown } = await from('node_modules/react-markdown/index.js');
+const { default: remarkBreaks } = await from('node_modules/remark-breaks/index.js');
+const { default: remarkGfm } = await from('node_modules/remark-gfm/index.js');
+const { rehypeDialogue } = await from('src/features/chat/dialogue.ts');
+
+type Look = { ink: string; strong: boolean; slanted: boolean; struck: boolean; code: boolean; url: string };
+type Letter = { text: string; look: Look };
+type Element = { type: unknown; props: Record<string, any> };
+const PLAIN: Look = { ink: '', strong: false, slanted: false, struck: false, code: false, url: '' };
+const INLINE = new Set(['em', 'strong', 'a', 'del', 'code', 'span', 'br', 'img', 'input']);
+const childrenOf = (node: Element): unknown[] => [node.props.children ?? []].flat(9);
+const isElement = (node: unknown): node is Element => typeof node === 'object' && node !== null && 'props' in node;
+
+/** What a browser shows of some text: spaces in a row are one, and a line neither starts nor ends in one. */
+function shown(nodes: unknown[]): unknown[] {
+  const letters: Letter[] = [];
+  const walk = (node: unknown, look: Look) => {
+    if (typeof node === 'string') {
+      for (const text of node) letters.push({ text, look });
+    } else if (isElement(node)) {
+      const inside = { ...look };
+      if (node.type === 'br') return void letters.push({ text: '\n', look: { ...PLAIN, ink: 'break' } });
+      // The port hasn't got pictures yet, and shows what they are called.
+      if (node.type === 'img') return walk(node.props.alt, { ...look, ink: 'Link', url: node.props.src });
+      if (node.type === 'em') Object.assign(inside, { slanted: true, ink: 'Emphasis' });
+      if (node.type === 'strong') Object.assign(inside, { strong: true, ink: 'Strong' });
+      if (node.type === 'del') inside.struck = true;
+      if (node.type === 'a') Object.assign(inside, { ink: 'Link', url: node.props.href });
+      if (node.type === 'code') Object.assign(inside, { code: true, ink: 'Code' });
+      if (node.type === 'span') inside.ink = 'Speech';
+      for (const child of childrenOf(node)) walk(child, inside);
+    }
+  };
+  for (const node of nodes) walk(node, PLAIN);
+  const out: Letter[] = [];
+  const space = (letter?: Letter) => letter?.text === ' ' && !letter.look.code;
+  for (const letter of letters) {
+    const last = out.at(-1);
+    if (letter.look.ink === 'break') {
+      if (space(last)) out.pop();
+      out.push({ text: '\n', look: PLAIN });
+    } else if (!letter.look.code && /[ \t\n\r\f]/.test(letter.text)) {
+      if (last && last.text !== '\n' && !space(last)) out.push({ text: ' ', look: letter.look });
+    } else out.push(letter);
+  }
+  if (space(out.at(-1))) out.pop();
+  const runs: { text: string; look: Look }[] = [];
+  for (const { text, look } of out) {
+    const last = runs.at(-1);
+    if (last && JSON.stringify(last.look) === JSON.stringify(look)) last.text += text;
+    else runs.push({ text, look });
+  }
+  return runs.map(({ text, look }) => {
+    const flags = ['strong', 'slanted', 'struck', 'code'].filter((flag) => look[flag as keyof Look]);
+    return [text, [look.ink, ...flags].join(' ').trim(), ...(look.url ? [look.url] : [])];
+  });
+}
+
+type Hast = { type: string; tagName?: string; properties?: Record<string, unknown>; children?: Hast[] };
+
+/**
+ * 3.3 never looks for speech in a list whose items stand close together, though it does in every
+ * other. The port does, so its answer is what 3.3 says when the items' words are a paragraph.
+ */
+function rehypeClose() {
+  return (tree: Hast) => {
+    const visit = (node: Hast) => {
+      if (node.tagName === 'li') {
+        const children: Hast[] = [];
+        for (const child of node.children!) {
+          const last = children.at(-1);
+          if (child.type === 'element' && !INLINE.has(child.tagName!)) children.push(child);
+          else if (last?.properties?.className === 'close') last.children!.push(child);
+          else children.push({ type: 'element', tagName: 'p', properties: { className: 'close' }, children: [child] });
+        }
+        node.children = children;
+      }
+      node.children?.forEach(visit);
+    };
+    visit(tree);
+  };
+}
+
+/** What 3.3 draws for a message, block by block. */
+function blocks(nodes: unknown[]): unknown[] {
+  const out: unknown[] = [];
+  let line: unknown[] = [];
+  const flush = () => {
+    const words = shown(line);
+    if (words.length) out.push(['line', words]);
+    line = [];
+  };
+  for (const node of nodes) {
+    if (!isElement(node) || INLINE.has(node.type as string)) {
+      line.push(node);
+      continue;
+    }
+    flush();
+    const inside = childrenOf(node);
+    const only = (type: string) => inside.filter((child): child is Element => isElement(child) && child.type === type);
+    if (node.type === 'p') {
+      // A box to tick sits in its item's first paragraph.
+      const words = shown(inside.filter((child) => !(isElement(child) && child.type === 'input')));
+      const close = node.props.className === 'close';
+      if (!close || words.length) out.push([close ? 'line' : 'p', words]);
+    } else if (/^h\d$/.test(node.type as string)) out.push(['h', Number((node.type as string)[1]), shown(inside)]);
+    else if (node.type === 'pre') out.push(['code', childrenOf(inside[0] as Element).join('').replace(/\n$/, '')]);
+    else if (node.type === 'blockquote') out.push(['quote', blocks(inside)]);
+    else if (node.type === 'hr') out.push(['rule']);
+    else if (node.type === 'ul' || node.type === 'ol') {
+      const items = only('li').map((item) => {
+        const box = JSON.stringify(item).match(/^.*?"type":"checkbox","checked":(true|false)/);
+        const own = item.props.className === 'task-list-item' && box ? box[1] === 'true' : null;
+        return [own, blocks(childrenOf(item))];
+      });
+      out.push(['list', node.type === 'ol' ? (node.props.start ?? 1) : null, items]);
+    } else if (node.type === 'table') {
+      const rows = [...only('thead'), ...only('tbody')].flatMap(childrenOf).filter(isElement);
+      out.push(['table', rows.map((row) => childrenOf(row).filter(isElement).map((cell) => shown(childrenOf(cell))))]);
+    } else throw new Error(`3.3 drew a ${String(node.type)}`);
+  }
+  flush();
+  return out;
+}
+
+// 3.3 looks for addresses twice, and the second time also finds one that starts with www right after
+// other punctuation. The port looks once, so none here does.
+const PIECES = [
+  '*She nods.*', '**Fine**', '***both***', '"No," he said', '“Quiet.”', '`x = "1"`', '~~gone~~', '~once~', '* not a list', '_so_ it goes',
+  '<b>bold</b>', '<!-- note -->', '[here](https://a.b/c "t")', '[bad](javascript:x)', 'https://d.e/f?g=h&i.', ' www.j.k ', 'me@l.m', '&amp;', '\\*kept\\*',
+  'a  b', '5 * 3 * 2', '**"Loud,"** she said', '*thinks "why"*', '"half *open"* here"', 'don\'t', '…', '—', '灯台守', '[^1]', '![map](https://n.o/p.png)', '$5 and $6',
+];
+const STARTS = [
+  '', '', '', '', '', '# ', '### ', '###### ', '> ', '> > ', '- ', '- ', '* ', '1. ', '7) ', '  - ', '    ', '- [x] ', '- [ ] ', '\t', '   1. ', '> - ',
+];
+const WHOLE = [
+  '---', '***', '```', '```rust', '~~~', '| a | "b" |\n| - | :-: |\n| 1 | *2* |', '| x |\n| - |', '===', '<div>', '</div>', '| 1 |', '<!--', '-->',
+];
+await save(
+  'markdown',
+  () => many(600, () => {
+    const line = () => pick(STARTS) + many(1 + Math.floor(random() * 3), () => pick(PIECES)).join(pick([' ', ' ', '', '  ']));
+    const message = () =>
+      many(1 + Math.floor(random() * 7), () => (random() < 0.15 ? pick(WHOLE) : line()) + pick(['\n', '\n', '\n\n', '\n\n', '  \n', '\r\n']))
+        // 3.3 misses a list that starts past 1 when indented code comes right before it.
+        .map((part, i, all) => (/^( {4}|\t)/.test(all[i - 1] ?? '') ? part.replace('7) ', '1) ') : part))
+        .join('');
+    let text = message();
+    // Where these touch, 3.3's parser and the port's read them differently, and neither is wrong.
+    while (/~[*_]|[*_]~|\*{4}|&i\.\[/.test(text)) text = message();
+    const drawn = ReactMarkdown({ children: text, remarkPlugins: [remarkGfm, remarkBreaks], rehypePlugins: [rehypeClose, rehypeDialogue] });
+    // How a line ends inside code shows nowhere.
+    const answer = JSON.stringify(blocks(childrenOf(drawn))).replaceAll('\\r\\n', '\\n');
+    return { text, blocks: JSON.parse(answer) };
+  }),
+);
+
 // --- Regex scripts ---
 
 const regex = await from('shared/regex/engine.ts');

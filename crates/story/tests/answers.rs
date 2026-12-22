@@ -1,12 +1,13 @@
 //! The port against 3.3 itself. `tools/answers/run.ts` asked 3.3's code these questions and wrote
 //! down what it said.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use wackchatter_story::card::intro;
 use wackchatter_story::color::{self, Oklch, Rgb};
 use wackchatter_story::dialogue::speech;
 use wackchatter_story::js;
 use wackchatter_story::macros::{Environment, Moment, Runtime, Variable, Variables, substitute, substitute_with};
+use wackchatter_story::markdown::{Block, Ink, Words, read};
 use wackchatter_story::palette::Palette;
 use wackchatter_story::random::Random;
 use wackchatter_story::regex::{Macros, Patterns, Script, escape, run};
@@ -43,6 +44,56 @@ fn speech_is_found_in_the_same_places() {
         let text = text(answer, "text");
         let ours: Vec<_> = speech(text, &[]).into_iter().map(|range| &text[range]).collect();
         same(text, &ours, &texts(&answer["speech"]))
+    });
+}
+
+/// Our blocks, in the words `run.ts` put 3.3's in.
+fn drawn(blocks: &[Block]) -> Value {
+    let shown = |words: &Words| -> Value {
+        let mut runs: Vec<(String, String, &str)> = Vec::new();
+        for (at, letter) in words.text.char_indices() {
+            let look = words.runs.iter().find(|run| run.range.contains(&at)).map(|run| run.look).unwrap_or_default();
+            let ink = if look.ink == Ink::Inherit { String::new() } else { format!("{:?}", look.ink) };
+            let flags =
+                [(look.strong, "strong"), (look.slanted, "slanted"), (look.struck, "struck"), (look.code, "code")];
+            let flags = flags.into_iter().filter_map(|(on, name)| on.then_some(name));
+            let look = std::iter::once(&*ink).filter(|ink| !ink.is_empty()).chain(flags).collect::<Vec<_>>().join(" ");
+            let link = words.links.iter().find(|link| link.range.contains(&at)).map_or("", |link| &link.url);
+            match runs.last_mut() {
+                Some(last) if (&last.1, last.2) == (&look, link) => last.0.push(letter),
+                _ => runs.push((letter.into(), look, link)),
+            }
+        }
+        let runs = runs.into_iter().map(|(text, look, link)| match link {
+            "" => json!([text, look]),
+            url => json!([text, look, url]),
+        });
+        runs.collect()
+    };
+    let one = |block: &Block| match block {
+        Block::Paragraph(words) => json!(["p", shown(words)]),
+        Block::Line(words) => json!(["line", shown(words)]),
+        Block::Heading(depth, words) => json!(["h", depth, shown(words)]),
+        Block::Code(text) => json!(["code", text]),
+        Block::Quote(blocks) => json!(["quote", drawn(blocks)]),
+        Block::Rule => json!(["rule"]),
+        Block::Table(rows) => {
+            let rows = rows.iter().map(|row| row.iter().map(&shown).collect::<Vec<_>>());
+            json!(["table", rows.collect::<Vec<_>>()])
+        }
+        Block::List(list) => {
+            let items = list.items.iter().map(|item| json!([item.ticked, drawn(&item.blocks)]));
+            json!(["list", list.from, items.collect::<Vec<_>>()])
+        }
+    };
+    blocks.iter().map(one).collect()
+}
+
+#[test]
+fn markdown_reads_the_same() {
+    ask("messages", include_str!("answers/markdown.json"), |answer| {
+        let text = text(answer, "text");
+        same(text, &drawn(&read(text)), &answer["blocks"])
     });
 }
 
