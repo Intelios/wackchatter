@@ -1,12 +1,42 @@
 //! Chat-completion presets, in SillyTavern's format.
 //!
-//! Only the sizes and the sampling settings are read so far.
+//! A preset is a list of prompts, the order they go in, and the settings of a request. It is held as
+//! the JSON it came as, with the gaps SillyTavern would fill filled the same way, so that whatever
+//! else its author's tools keep in there is still in there when it is saved.
+
+mod normal;
+
+pub(crate) use normal::live as is_live;
 
 use serde_json::{Map, Value};
 
-/// A preset, held as the JSON it came as.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Preset(Map<String, Value>);
+use crate::js;
+
+/// A preset, always with every built-in prompt and each of them in the order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Preset(pub(crate) Map<String, Value>);
+
+/// Whose order a preset's live one is, in a format that once had an order for each character.
+const LIVE: f64 = 100_001.0;
+
+/// The prompts the app writes itself when a request is made. They hold no text.
+pub const FILLED: [&str; 8] = [
+    "dialogueExamples",
+    "chatHistory",
+    "worldInfoBefore",
+    "worldInfoAfter",
+    "charDescription",
+    "charPersonality",
+    "scenario",
+    "personaDescription",
+];
+/// The built-in prompts with a text of their own.
+pub const WRITTEN: [&str; 4] = ["main", "nsfw", "jailbreak", "enhanceDefinitions"];
+
+/// Whether this is one of the twelve prompts every preset has to have.
+pub fn built_in(id: &str) -> bool {
+    FILLED.contains(&id) || WRITTEN.contains(&id)
+}
 
 /// SillyTavern's context for a preset that names none.
 const CONTEXT: u64 = 4095;
@@ -61,9 +91,43 @@ impl Effort {
     }
 }
 
+impl Default for Preset {
+    /// SillyTavern's own, as it comes.
+    fn default() -> Self {
+        Self(normal::normal(Map::new()))
+    }
+}
+
 impl Preset {
     pub fn read(raw: Value) -> Option<Self> {
-        if let Value::Object(preset) = raw { Some(Self(preset)) } else { None }
+        if let Value::Object(preset) = raw { Some(Self(normal::normal(preset))) } else { None }
+    }
+
+    /// The file SillyTavern would write: four spaces, and no line end after the last bracket.
+    pub fn to_json(&self) -> String {
+        js::stringify_pretty(&self.0)
+    }
+
+    /// Everything the app reads from a preset but its prompts, by the format's own names.
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        self.0.get(key).filter(|value| !value.is_null())
+    }
+
+    /// The prompts in the order they go in, and whether each is switched on. That is kept beside
+    /// the order: the `enabled` in a prompt itself means nothing.
+    pub fn prompts(&self) -> impl Iterator<Item = (&Map<String, Value>, bool)> {
+        let all = || self.0.get("prompts").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_object);
+        self.order().filter_map(move |entry| {
+            let id = entry.get("identifier")?;
+            let prompt = all().find(|prompt| prompt.get("identifier") == Some(id))?;
+            Some((prompt, entry.get("enabled").is_some_and(js::truthy)))
+        })
+    }
+
+    fn order(&self) -> impl Iterator<Item = &Map<String, Value>> {
+        let lists = self.0.get("prompt_order").and_then(Value::as_array).into_iter().flatten();
+        let live = lists.filter(|list| is_live(list)).take(1);
+        live.filter_map(|list| list.get("order")?.as_array()).flatten().filter_map(Value::as_object)
     }
 
     fn number(&self, key: &str) -> Option<f64> {

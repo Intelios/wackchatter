@@ -9,6 +9,7 @@ use wackchatter_story::js;
 use wackchatter_story::macros::{Environment, Moment, Runtime, Variable, Variables, substitute, substitute_with};
 use wackchatter_story::markdown::{Block, Ink, Words, read};
 use wackchatter_story::palette::Palette;
+use wackchatter_story::preset::Preset;
 use wackchatter_story::random::Random;
 use wackchatter_story::regex::{Macros, Patterns, Script, escape, run};
 
@@ -207,5 +208,15 @@ fn regex_scripts_do_the_same() {
         let ours = run(&script, question, &mut Filled, &mut patterns).unwrap_or_else(|| question.to_owned());
         let asked = format!("{question} — {}", js::stringify(&answer["script"]));
         same(&asked, &ours.as_str(), &text(answer, "answer"))
+    });
+}
+
+/// To the letter, and in the same order: this is what a preset's file will say once it is saved.
+#[test]
+fn a_presets_gaps_are_filled_the_same_way() {
+    ask("presets", include_str!("answers/presets.json"), |answer| {
+        let preset = Preset::read(answer["raw"].clone()).unwrap();
+        let read: Value = serde_json::from_str(&preset.to_json()).unwrap();
+        same(&answer["raw"].to_string(), &js::stringify(&read).as_str(), &text(answer, "read"))
     });
 }

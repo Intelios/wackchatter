@@ -18,14 +18,31 @@ impl Random {
         Self(seed)
     }
 
-    /// The next number, from 0 up to but not including 1, like JavaScript's `Math.random()`.
-    pub fn unit(&mut self) -> f64 {
+    fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^= z >> 31;
-        (z >> 11) as f64 / (1u64 << 53) as f64
+        z ^ (z >> 31)
+    }
+
+    /// The next number, from 0 up to but not including 1, like JavaScript's `Math.random()`.
+    pub fn unit(&mut self) -> f64 {
+        (self.next() >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    /// A name nobody else comes up with, in the form 3.x gives them (a version 4 UUID).
+    pub fn uuid(&mut self) -> String {
+        let (a, b) = (self.next(), self.next());
+        let (a, b) = (a & !0xf000 | 0x4000, b & !(0xc << 60) | (0x8 << 60));
+        format!(
+            "{:08x}-{:04x}-{:04x}-{:04x}-{:012x}",
+            a >> 32,
+            a >> 16 & 0xffff,
+            a & 0xffff,
+            b >> 48,
+            b & 0xffff_ffff_ffff
+        )
     }
 
     /// One of `count` things, by index. `None` when there is nothing to choose from.
@@ -53,6 +70,8 @@ mod tests {
             assert!((0.0..1.0).contains(&next));
             assert_eq!(next, b.unit());
         }
+        let ids = [a.uuid(), a.uuid()];
+        assert!(ids[0] != ids[1] && ids.iter().all(|id| id.len() == 36 && &id[14..15] == "4"), "{ids:?}");
         assert_eq!(a.index(0), None);
         assert!((0..100).all(|_| a.index(3).is_some_and(|i| i < 3)));
     }

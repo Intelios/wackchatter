@@ -360,6 +360,40 @@ await save(
   }),
 );
 
+// --- Presets ---
+
+const { normalizePreset } = await from('shared/prompt/preset-io.ts');
+const { DEFAULT_PROMPTS } = await from('shared/prompt/defaults.ts');
+const some = (chance: number, fields: Record<string, () => unknown>) =>
+  Object.fromEntries(Object.entries(fields).filter(() => random() < chance).map(([key, value]) => [key, value()]));
+
+await save(
+  'presets',
+  () => many(300, () => {
+    const own = many(Math.floor(random() * 4), (i) => ({ identifier: pick([`custom-${i}`, `c${i}`]), name: pick(['Style', '🖋️ Style', '']), role: 'system', content: 'Be brief.', odd: i }));
+    const built = DEFAULT_PROMPTS.filter(() => random() < 0.8).map((prompt: object) => ({ ...prompt, ...some(0.2, { enabled: () => false, content: () => 'x' }) }));
+    const prompts = [...built, ...own].sort(() => random() - 0.5);
+    const entry = (identifier: string) => ({ identifier, enabled: pick([true, false]), ...some(0.1, { note: () => 'kept' }) });
+    const order = prompts.filter(() => random() < 0.8).map((prompt) => entry(prompt.identifier));
+    if (random() < 0.2) order.push(entry('gone'));
+    const lists = pick([
+      [{ character_id: 100001, order }], [{ character_id: 100000, order: [entry('main')] }, { character_id: 100001, order, own: 1 }],
+      [{ character_id: '100001', order }], [{ character_id: 100000, order }], [],
+    ]);
+    const settings = some(0.3, {
+      temperature: () => pick([0.7, 1, 2, null]), top_p: () => 0.92, openai_max_context: () => 32000, names_in_completion: () => pick([true, false]),
+      names_behavior: () => 2, chat_completion_source: () => pick(['palm', 'openai']), custom_prompt_post_processing: () => pick(['claude', 'strict']),
+      image_inlining: () => pick([true, false]), video_inlining: () => pick([true, false]), claude_use_sysprompt: () => pick([true, false]),
+      openrouter_sort_models: () => 'pricing.prompt', openrouter_group_models: () => pick([true, false]), ai21_model: () => pick(['j2-ultra', 'jamba']),
+      extensions: () => ({ theirs: { deep: [1, 2] } }), someones_own: () => 'kept', wi_format: () => '[{0}]',
+    });
+    const raw = random() < 0.2
+      ? { ...settings, version: 1, type: 'full', data: some(0.8, { prompts: () => prompts, prompt_order: () => pick([order, lists]) }) }
+      : { ...settings, ...some(0.9, { prompts: () => prompts, prompt_order: () => lists }) };
+    return { raw, read: JSON.stringify(normalizePreset(structuredClone(raw))) };
+  }),
+);
+
 // --- Requests ---
 
 const { prepareChatRequest } = await from('src/features/chat/chatRequest.ts');

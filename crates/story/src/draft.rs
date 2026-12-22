@@ -1,0 +1,230 @@
+//! A card or a preset while somebody works on it.
+//!
+//! Either is a flat list of places and what stands in each: `description`, `greeting/2`,
+//! `prompt/main/content`. That makes an edit, taking it back, and what changed since somebody last
+//! looked the same few lines for both. What no place holds, such as another tool's keys, stays in
+//! the original, and a finished draft is laid over that.
+
+mod card;
+mod preset;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+pub use card::TEXTS;
+pub use preset::{Kind, SETTINGS, Setting};
+
+use crate::passage;
+
+/// The places, and what is in each. One with nothing in it isn't there.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Draft(Map<String, Value>);
+
+/// What one place held and what it holds now. `null` is nothing at all.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Change {
+    pub place: String,
+    pub before: Value,
+    pub after: Value,
+}
+
+impl Change {
+    fn reversed(&self) -> Self {
+        Self { place: self.place.clone(), before: self.after.clone(), after: self.before.clone() }
+    }
+
+    /// The same change made to what stands there now, which may have been changed since. `None`
+    /// when the part it is about is gone.
+    fn carried(&self, now: &Value) -> Option<Value> {
+        match (now, &self.before, &self.after) {
+            (now, before, after) if now == before => Some(after.clone()),
+            (Value::String(now), Value::String(before), Value::String(after)) => {
+                passage::carry(now, before, after).map(Value::String)
+            }
+            (Value::Array(now), Value::Array(before), Value::Array(after)) => {
+                Some(reordered(now, before, after).into())
+            }
+            _ => None,
+        }
+    }
+}
+
+impl Draft {
+    pub fn get(&self, place: &str) -> &Value {
+        self.0.get(place).unwrap_or(&Value::Null)
+    }
+
+    /// What a place says, empty when it says nothing.
+    pub fn text(&self, place: &str) -> &str {
+        self.get(place).as_str().unwrap_or_default()
+    }
+
+    /// A place that holds a list, such as the order of a card's greetings.
+    pub fn list(&self, place: &str) -> Vec<&str> {
+        self.get(place).as_array().into_iter().flatten().filter_map(Value::as_str).collect()
+    }
+
+    /// Every place whose name begins like this, such as the parts of one prompt.
+    pub fn under(&self, beginning: &str) -> Vec<&str> {
+        self.0.keys().map(String::as_str).filter(|place| place.starts_with(beginning)).collect()
+    }
+
+    fn put(&mut self, place: impl Into<String>, value: impl Into<Value>) {
+        self.make(&Change { place: place.into(), before: Value::Null, after: value.into() });
+    }
+
+    /// What it would change to have `value` there, if anything.
+    pub fn changing(&self, place: impl Into<String>, value: impl Into<Value>) -> Option<Change> {
+        let (place, after) = (place.into(), value.into());
+        let before = self.get(&place).clone();
+        (before != after).then_some(Change { place, before, after })
+    }
+
+    pub fn make(&mut self, change: &Change) {
+        if change.after.is_null() {
+            self.0.shift_remove(&change.place);
+        } else {
+            self.0.insert(change.place.clone(), change.after.clone());
+        }
+    }
+
+    /// Makes a change that was made to another copy of this draft, which may have been further on.
+    /// What doesn't fit here stays as it is.
+    pub fn follow(&mut self, change: &Change) {
+        if let Some(after) = change.carried(self.get(&change.place)) {
+            self.make(&Change { after, ..change.clone() });
+        }
+    }
+
+    /// What it takes to undo `changes`, whatever else has been changed since. The error is the
+    /// place where something newer is in the way.
+    pub fn undoing(&self, changes: &[Change]) -> Result<Vec<Change>, String> {
+        let mut then = self.clone();
+        let mut undoing = Vec::new();
+        for change in changes.iter().rev().map(Change::reversed) {
+            let after = change.carried(then.get(&change.place)).ok_or_else(|| change.place.clone())?;
+            if let Some(change) = then.changing(change.place, after) {
+                then.make(&change);
+                undoing.push(change);
+            }
+        }
+        Ok(undoing)
+    }
+
+    /// Every place that isn't the same in the two, in `now`'s order.
+    pub fn differences(&self, now: &Self) -> Vec<Change> {
+        let gone = self.0.keys().filter(|place| !now.0.contains_key(*place));
+        now.0.keys().chain(gone).filter_map(|place| self.changing(place, now.get(place).clone())).collect()
+    }
+}
+
+/// `now` with what was put in, taken out or moved between `before` and `after`. Each goes behind
+/// the one it went behind then.
+fn reordered(now: &[Value], before: &[Value], after: &[Value]) -> Vec<Value> {
+    let stayed = in_both(before, after);
+    let mut list: Vec<Value> =
+        now.iter().filter(|item| after.contains(item) || !before.contains(item)).cloned().collect();
+    for (at, item) in after.iter().enumerate().filter(|(_, item)| !stayed.contains(item)) {
+        list.retain(|other| other != item);
+        let ahead = after[..at].iter().rev().find_map(|ahead| list.iter().position(|other| other == ahead));
+        list.insert(ahead.map_or(0, |ahead| ahead + 1), item.clone());
+    }
+    list
+}
+
+/// The most of the items two lists share that are in the same order in both.
+fn in_both<'a>(a: &'a [Value], b: &[Value]) -> Vec<&'a Value> {
+    let mut most = vec![vec![0_usize; b.len() + 1]; a.len() + 1];
+    for i in (0..a.len()).rev() {
+        for j in (0..b.len()).rev() {
+            most[i][j] = if a[i] == b[j] { most[i + 1][j + 1] + 1 } else { most[i + 1][j].max(most[i][j + 1]) };
+        }
+    }
+    let (mut i, mut j) = (0, 0);
+    let mut both = Vec::new();
+    while i < a.len() && j < b.len() {
+        if a[i] == b[j] {
+            both.push(&a[i]);
+            (i, j) = (i + 1, j + 1);
+        } else if most[i + 1][j] >= most[i][j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    both
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn draft(places: Value) -> Draft {
+        let Value::Object(places) = places else { unreachable!() };
+        Draft(places)
+    }
+
+    fn change(draft: &mut Draft, place: &str, value: Value) -> Vec<Change> {
+        let change = draft.changing(place, value).unwrap();
+        draft.make(&change);
+        vec![change]
+    }
+
+    #[test]
+    fn an_edit_is_taken_back_from_under_a_newer_one() {
+        let mut card =
+            draft(json!({ "description": "Tall. Tired. She keeps the lamp at the point, alone.", "name": "Wren" }));
+        let first =
+            change(&mut card, "description", json!("Tall. Wide awake. She keeps the lamp at the point, alone."));
+        change(&mut card, "description", json!("Tall. Wide awake. She keeps the lamp at the point, with a dog."));
+        let undoing = card.undoing(&first).unwrap();
+        assert_eq!(undoing[0].after, json!("Tall. Tired. She keeps the lamp at the point, with a dog."));
+
+        // The same words were changed again.
+        change(&mut card, "description", json!("Tall. Half asleep. She keeps the lamp at the point, with a dog."));
+        assert_eq!(card.undoing(&first), Err("description".to_owned()));
+        // Nothing is left of it.
+        change(&mut card, "description", json!("Tall. Tired. She keeps the lamp."));
+        assert!(card.undoing(&[]).unwrap().is_empty());
+        change(&mut card, "description", Value::Null);
+        assert_eq!(card.undoing(&first), Err("description".to_owned()));
+    }
+
+    #[test]
+    fn an_order_takes_changes_from_two_sides() {
+        let list = |items: &str| -> Vec<Value> { items.chars().map(|item| json!(item.to_string())).collect() };
+        let after = |now: &str, before: &str, after: &str| -> String {
+            reordered(&list(now), &list(before), &list(after)).iter().filter_map(Value::as_str).collect()
+        };
+        assert_eq!(after("abc", "abc", "abxc"), "abxc");
+        assert_eq!(after("dabc", "abc", "abxc"), "dabxc", "behind the one it was put behind");
+        assert_eq!(after("abd", "abc", "ab"), "abd", "somebody took it out already");
+        assert_eq!(after("abcd", "abc", "cab"), "cabd", "one that was moved");
+        assert_eq!(after("abxc", "abxc", "abc"), "abc");
+        assert_eq!(after("acd", "ab", "axb"), "axcd", "what it stood in front of is gone");
+    }
+
+    #[test]
+    fn differences_are_what_it_takes_to_catch_up() {
+        let before = draft(json!({ "name": "Wren", "scenario": "Night.", "tags": ["a"] }));
+        let now = draft(json!({ "name": "Wren", "tags": ["a", "b"], "personality": "Dry." }));
+        let differences = before.differences(&now);
+        let places: Vec<_> = differences.iter().map(|change| change.place.as_str()).collect();
+        assert_eq!(places, ["tags", "personality", "scenario"]);
+        let mut caught_up = before;
+        differences.iter().for_each(|change| caught_up.make(change));
+        assert!(caught_up.differences(&now).is_empty() && now.differences(&caught_up).is_empty());
+    }
+
+    #[test]
+    fn following_a_change_keeps_what_the_other_side_doesnt_know() {
+        // The model believes the first sentence is as it was, and changes the last.
+        let mut believed = draft(json!({ "scenario": "The lamp room is cold. Rain on the glass." }));
+        let mut now = draft(json!({ "scenario": "The lamp room is warm. Rain on the glass." }));
+        let edit = change(&mut now, "scenario", json!("The lamp room is warm. Snow on the glass."));
+        believed.follow(&edit[0]);
+        assert_eq!(believed.text("scenario"), "The lamp room is cold. Snow on the glass.");
+        assert_eq!(believed.differences(&now).len(), 1, "and the first is still news");
+    }
+}
