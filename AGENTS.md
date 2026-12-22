@@ -45,7 +45,7 @@ Roleplay and character chat as a native app: Rust, drawn with [Rune](https://git
 - **The window never waits.** A file, the network, a regex or a big layout happens on the engine's threads. The app sends a command and later gets a snapshot, which it draws as it is.
 - The engine uses Rune's picture decoder and nothing else of it, so everything it does can be tested without a window.
 - **WackCore is read from `../WackCore`, on its `chat` branch,** until that is on GitHub. Pin a revision in `Cargo.toml` then, before anything here is pushed: nobody else can build it as it is.
-- **Rune is pre-release and pinned.** Move the revision on purpose, together with `rust-toolchain.toml`, and look at the app afterwards. Its API is listed in `docs/api-index.md` of its checkout. They take issues, not pull requests: ask the designer before posting one. A workaround for it goes in one file with a comment saying what it works around.
+- **Rune is pre-release and pinned.** Move the revision on purpose, together with `rust-toolchain.toml`, and look at the real window afterwards: put another one over all of it, minimise it, hide it, and bring it back each time. One revision left it black for good on macOS 27, and no test can see that. Its API is listed in `docs/api-index.md` of its checkout. They take issues, not pull requests: ask the designer before posting one. A workaround for it goes in one file with a comment saying what it works around.
 
 ## The transcript
 
