@@ -2,6 +2,7 @@
 //! down what it said.
 
 use serde_json::Value;
+use wackchatter_story::card::intro;
 use wackchatter_story::color::{self, Oklch, Rgb};
 use wackchatter_story::dialogue::speech;
 use wackchatter_story::js;
@@ -123,6 +124,14 @@ fn macros_fill_in_the_same() {
         same(question, &Value::Array(changed.into()), &answer["changed"])?;
         let warnings: Vec<_> = runtime.warnings.iter().map(|warning| warning.text.as_str()).collect();
         same(question, &warnings, &texts(&answer["warnings"]))
+    });
+}
+
+#[test]
+fn a_card_gets_the_same_line() {
+    ask("cards", include_str!("answers/intros.json"), |answer| {
+        let description = text(answer, "description");
+        same(description, &intro(description).as_str(), &text(answer, "intro"))
     });
 }
 

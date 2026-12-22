@@ -12,7 +12,8 @@ publish.workspace = true
 [dependencies]
 wackchatter-library.workspace = true
 wackchatter-story.workspace = true
-serde.workspace = true
+jiff.workspace = true
+rune-image.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]

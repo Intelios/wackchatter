@@ -150,14 +150,25 @@ impl Default for Choice {
     }
 }
 
+/// How a speaker's words between quotes are coloured.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Speech {
+    /// Like the rest of the message.
+    Plain,
+    /// In the app's own colour for it, since this speaker has none.
+    #[default]
+    Theirs,
+    /// One colour, or a gradient of several from left to right.
+    Colors(Vec<Rgb>),
+}
+
 /// The colours a speaker ends up with.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SpeakerColors {
     /// What their light in the room is made of, the main colour first. Empty for nobody in
     /// particular.
     pub aura: Vec<Rgb>,
-    /// None for plain speech, one for a colour, more for a gradient from left to right.
-    pub speech: Vec<Rgb>,
+    pub speech: Speech,
 }
 
 impl SpeakerColors {
@@ -169,19 +180,21 @@ impl SpeakerColors {
             (None, None) => &[],
         };
         let first = |treatment| if treatment == Treatment::Gradient { colors } else { &colors[..colors.len().min(1)] };
-        let speech = match choice.speech {
-            _ if !coloured => Vec::new(),
-            Treatment::Off => Vec::new(),
+        let speech = if !coloured || choice.speech == Treatment::Off {
+            Speech::Plain
+        } else {
+            let mut speech = first(choice.speech).to_vec();
             // Colours somebody picked are used as picked. Only a portrait's are made readable.
-            treatment if choice.colors.is_some() => first(treatment).to_vec(),
-            treatment => color::readable(first(treatment)),
+            if choice.colors.is_none() {
+                speech = color::readable(&speech);
+            }
+            // A gradient from a colour to itself is that colour.
+            if speech.iter().all(|color| *color == speech[0]) {
+                speech.truncate(1);
+            }
+            if speech.is_empty() { Speech::Theirs } else { Speech::Colors(speech) }
         };
-        // A gradient from a colour to itself is that colour.
-        let plain = speech.iter().all(|color| *color == speech[0]);
-        Self {
-            aura: first(choice.aura).to_vec(),
-            speech: if plain { speech.into_iter().take(1).collect() } else { speech },
-        }
+        Self { aura: first(choice.aura).to_vec(), speech }
     }
 }
 
@@ -196,28 +209,33 @@ mod tests {
         Palette { colors: vec![NAVY, RED], candidates: Vec::new() }
     }
 
+    fn colors(colors: &[Rgb]) -> Speech {
+        Speech::Colors(colors.to_vec())
+    }
+
     #[test]
     fn a_portrait_lends_its_colours_and_speech_stays_readable() {
-        let colors = SpeakerColors::new(true, &Choice::default(), Some(&portrait()));
-        assert_eq!(colors.aura, [NAVY]);
-        assert_eq!(colors.speech, color::readable(&[NAVY]));
+        let solid = SpeakerColors::new(true, &Choice::default(), Some(&portrait()));
+        assert_eq!(solid, SpeakerColors { aura: vec![NAVY], speech: Speech::Colors(color::readable(&[NAVY])) });
         let gradient = Choice { aura: Treatment::Gradient, speech: Treatment::Gradient, colors: None };
-        let colors = SpeakerColors::new(true, &gradient, Some(&portrait()));
-        assert_eq!((colors.aura.len(), colors.speech.len()), (2, 2));
+        let gradient = SpeakerColors::new(true, &gradient, Some(&portrait()));
+        assert_eq!(
+            gradient,
+            SpeakerColors { aura: vec![NAVY, RED], speech: Speech::Colors(color::readable(&[NAVY, RED])) }
+        );
     }
 
     #[test]
     fn picked_colours_are_used_as_they_are() {
         let choice = |speech| Choice { aura: Treatment::Solid, speech, colors: Some(vec![NAVY, RED]) };
-        assert_eq!(SpeakerColors::new(true, &choice(Treatment::Solid), Some(&portrait())).speech, [NAVY]);
-        assert_eq!(SpeakerColors::new(true, &choice(Treatment::Gradient), None).speech, [NAVY, RED]);
-        assert_eq!(
-            SpeakerColors::new(true, &choice(Treatment::Off), None),
-            SpeakerColors { aura: vec![NAVY], speech: vec![] }
-        );
-        assert_eq!(SpeakerColors::new(false, &choice(Treatment::Gradient), None).speech, [[0.0; 3]; 0]);
+        let speech = |coloured, treatment| SpeakerColors::new(coloured, &choice(treatment), Some(&portrait())).speech;
+        assert_eq!(speech(true, Treatment::Solid), colors(&[NAVY]));
+        assert_eq!(speech(true, Treatment::Gradient), colors(&[NAVY, RED]));
+        assert_eq!(speech(true, Treatment::Off), Speech::Plain);
+        assert_eq!(speech(false, Treatment::Gradient), Speech::Plain);
         let same = Choice { colors: Some(vec![RED, RED]), ..choice(Treatment::Gradient) };
-        assert_eq!(SpeakerColors::new(true, &same, None).speech, [RED]);
+        assert_eq!(SpeakerColors::new(true, &same, None).speech, colors(&[RED]));
+        assert_eq!(SpeakerColors::new(false, &choice(Treatment::Off), None).aura, [NAVY], "the light stays");
     }
 
     #[test]

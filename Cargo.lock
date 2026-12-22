@@ -1433,7 +1433,8 @@ dependencies = [
 name = "wackchatter-engine"
 version = "4.0.0-dev"
 dependencies = [
- "serde",
+ "jiff",
+ "rune-image",
  "serde_json",
  "tempfile",
  "wackchatter-library",

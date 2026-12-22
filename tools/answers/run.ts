@@ -14,8 +14,8 @@ if (!old) throw new Error('Say where 3.3 is checked out.');
 const from = (path: string) => import(join(resolve(old), path));
 const out = join(import.meta.dir, '../../crates/story/tests/answers');
 
-/** The same numbers every time. */
-let state = 0x2f6e2b1;
+/** The same numbers every time, for each file on its own: adding a question to one leaves the rest. */
+let state = 0;
 const random = () => {
   state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
   return state / 2 ** 32;
@@ -23,7 +23,9 @@ const random = () => {
 const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)]!;
 const many = <T>(count: number, make: (i: number) => T): T[] => Array.from({ length: count }, (_, i) => make(i));
 
-async function save(name: string, answers: unknown[]) {
+async function save(name: string, ask: () => unknown[]) {
+  state = [...name].reduce((seed, letter) => Math.imul(seed, 31) + letter.charCodeAt(0), 0x2f6e2b1) >>> 0;
+  const answers = ask();
   await Bun.write(join(out, `${name}.json`), `[\n${answers.map((a) => JSON.stringify(a)).join(',\n')}\n]\n`);
   console.log(`${name}: ${answers.length}`);
 }
@@ -34,7 +36,7 @@ const { dialogueRanges } = await from('src/features/chat/dialogue.ts');
 const SCRAPS = ['"', '“', '”', '"', ' said ', 'no', '\n', '…', "don't", '😶‍🌫️', ' ', '\r\n', 'ü', '—', "'"];
 await save(
   'speech',
-  many(300, () => {
+  () => many(300, () => {
     const text = many(2 + Math.floor(random() * 14), () => pick(SCRAPS)).join('');
     const speech = dialogueRanges(text).map((r: { start: number; end: number }) => text.slice(r.start, r.end));
     return { text, speech };
@@ -47,7 +49,7 @@ const color = await from('shared/colors/color.ts');
 const hex = () => `#${many(6, () => Math.floor(random() * 16).toString(16)).join('')}`;
 await save(
   'colors',
-  many(120, (i) => {
+  () => many(120, (i) => {
     const colors = many(1 + (i % 3), hex);
     const { l, c, h } = color.hexToOklch(colors[0]);
     return {
@@ -66,7 +68,7 @@ await save(
 const { selectAvatarPalette } = await from('src/features/chat/portraitPalette.ts');
 await save(
   'palettes',
-  many(12, (i) => {
+  () => many(12, (i) => {
     const [width, height] = [24 + (i % 4) * 5, 36 - (i % 3) * 7];
     const blobs = many(5, () => ({
       x: random(),
@@ -125,7 +127,7 @@ const MACROS = [
 const FILLER = [' ', '\n\n', ' and ', '"', ', ', '  \n', 'ünïcode — ', '1', ''];
 await save(
   'macros',
-  many(400, (i) => {
+  () => many(400, (i) => {
     const text = many(1 + Math.floor(random() * 9), () => pick(MACROS) + pick(FILLER)).join('');
     const runtime = createMacroRuntime({ b: 3, seed: '12' }, {});
     const seed = `chat-${i % 7}`;
@@ -139,6 +141,22 @@ await save(
       changed: [runtime.localChanged, runtime.globalChanged],
       warnings: runtime.warnings.map((w: { macro: string }) => w.macro),
     };
+  }),
+);
+
+// --- A card in a line ---
+
+const { introLine } = await from('src/shell/intro.ts');
+const SAID = [
+  'Mira keeps the light.', 'Name: Mira', 'Age: 34 ', '[Mira= "dry"', ' Dry, exact and', 'Is she?', 'She rows out every evening and',
+  '\n\n', 'A lighthouse keeper of the old kind! ', 'Traits: [calm', '{{char}} is ', '<b>', 'known for 3.5 things ', 'over the harbour',
+  "Dr. O'Hara: ", '—', '“Quiet.” ', '\t',
+];
+await save(
+  'intros',
+  () => many(300, () => {
+    const description = many(Math.floor(random() * 12), () => pick(SAID)).join(pick(['', ' ']));
+    return { description, intro: introLine(description) };
   }),
 );
 
@@ -163,7 +181,7 @@ const TEXTS = [
 ];
 await save(
   'regex',
-  many(600, (i) => {
+  () => many(600, (i) => {
     const script = {
       id: 's', scriptName: 's', findRegex: pick(FINDS), replaceString: pick(REPLACES),
       trimStrings: i % 4 ? [] : [pick(['a', '{{user}}', '"', ' '])], placement: [2], disabled: false,

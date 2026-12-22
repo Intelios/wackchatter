@@ -8,6 +8,7 @@
 use serde_json::{Map, Value};
 
 use crate::js;
+use crate::macros::{Variables, read_variables};
 
 /// One take on a message: its text, and everything recorded about it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -219,6 +220,11 @@ impl Chat {
             Some(Value::Null | Value::String(_)) => Sender::NoPersona,
             _ => Sender::NotRecorded,
         }
+    }
+
+    /// The variables that belong to this chat alone.
+    pub fn variables(&self) -> Variables {
+        self.metadata.get("variables").map(read_variables).unwrap_or_default()
     }
 }
 

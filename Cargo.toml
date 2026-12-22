@@ -19,6 +19,8 @@ wackchatter-engine = { path = "crates/engine" }
 # Rune is pre-release: one pinned revision, bumped on purpose and never by accident (AGENTS.md).
 # The kit comes without its studio widgets and code lexers, which the chat never uses.
 rune = { git = "https://github.com/anomalyco/rune", rev = "2452f87e143997ca2e38d8c907566a22aa3d06ca", features = ["woff2", "native-file-dialog"] }
+# Rune's picture decoders on their own, which the engine uses without the rest.
+rune-image = { git = "https://github.com/anomalyco/rune", rev = "2452f87e143997ca2e38d8c907566a22aa3d06ca", default-features = false, features = ["png", "jpeg", "webp", "gif", "icc"] }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "2452f87e143997ca2e38d8c907566a22aa3d06ca", default-features = false, features = ["markdown"] }
 
 # `preserve_order` is what lets a card, preset or book keep the keys we don't know, in the order

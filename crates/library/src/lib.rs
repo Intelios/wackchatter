@@ -24,7 +24,8 @@ pub use characters::{Character, CharacterFile};
 pub use chats::{ChatSummary, Chats};
 pub use error::Error;
 pub use personas::Persona;
-pub use settings::{DialogueColor, Settings, Source, Treatment};
+pub use settings::Settings;
+use wackchatter_story::preset::Preset;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -86,6 +87,14 @@ impl Library {
 
     pub fn personas(&self) -> Result<Vec<Persona>> {
         personas::list(&self.root.join("personas"))
+    }
+
+    /// A preset by its id, which is its file's name without the ending.
+    pub fn preset(&self, id: &str) -> Result<Option<Preset>> {
+        let Some(path) = file_in(&self.root.join("presets"), &format!("{id}.json")) else { return Ok(None) };
+        let text = std::fs::read_to_string(&path).map_err(Error::file(&path))?;
+        let preset = serde_json::from_str(&text).map_err(|error| Error::damaged(&path, error))?;
+        Preset::read(preset).map(Some).ok_or_else(|| Error::damaged(&path, "it doesn't hold a preset"))
     }
 
     /// A background of the user's own, by the name in the settings.

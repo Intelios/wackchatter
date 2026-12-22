@@ -205,6 +205,11 @@ impl<F: serde_json::ser::Formatter> serde_json::ser::Formatter for Numbers<F> {
     }
 }
 
+/// How many words there are, going by the spaces between them.
+pub fn words(text: &str) -> usize {
+    text.split(is_space).filter(|word| !word.is_empty()).count()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

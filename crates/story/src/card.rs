@@ -6,6 +6,9 @@
 //! and an edit is laid over that. Rebuilding one from a list of known fields would quietly delete
 //! whatever its author's other tools had stored.
 
+use std::sync::LazyLock;
+
+use regress::Regex;
 use serde_json::{Map, Value, json};
 
 use crate::js;
@@ -171,6 +174,40 @@ impl Card {
         for (key, value) in copies {
             self.0.insert(key.into(), value);
         }
+    }
+}
+
+/// One readable line about somebody: the first sentence of their description, whose macros are filled
+/// in already.
+///
+/// Many descriptions are a list of fields or a block of markup. A piece of that under a name
+/// reads as a fault, so those cards have no line at all.
+pub fn intro(description: &str) -> String {
+    const LONGEST: usize = 160;
+    static LAYOUT: LazyLock<[Regex; 2]> = LazyLock::new(|| {
+        // `[Mira= "caring"`, `{ "name":`, `Something: [x`.
+        [r#"^(?:[\[{(<]|.{0,60}[=:]\s*["\[{(])"#, r"(?:^|\s)[A-Z][\w' ]{0,20}:\s"]
+            .map(|p| Regex::new(p).expect("a pattern of our own"))
+    });
+    static SENTENCE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^.{20,160}?[.!?](?=\s|$)").expect("a pattern of our own"));
+
+    let words: Vec<&str> = description.split(js::is_space).filter(|word| !word.is_empty()).collect();
+    let line = words.join(" ");
+    let start = line.char_indices().nth(200).map_or(line.as_str(), |(end, _)| &line[..end]);
+    // `Name: Mira Age: 34`: two labels in a row are a list.
+    if LAYOUT[0].find(&line).is_some() || LAYOUT[1].find_iter(start).nth(1).is_some() {
+        return String::new();
+    }
+    if let Some(sentence) = SENTENCE.find(&line) {
+        return line[sentence.range()].to_owned();
+    }
+    match line.char_indices().nth(LONGEST) {
+        Some(_) => {
+            let end = line.char_indices().nth(LONGEST - 1).map_or(line.len(), |(end, _)| end);
+            format!("{}…", js::trim_end(&line[..end]))
+        }
+        None => line,
     }
 }
 

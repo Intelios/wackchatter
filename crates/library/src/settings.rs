@@ -7,40 +7,15 @@ use std::fs;
 use std::path::Path;
 
 use serde_json::{Map, Value};
-use wackchatter_story::macros::Variables;
+use wackchatter_story::color;
+use wackchatter_story::macros::{Variables, read_variables};
+use wackchatter_story::palette::{Choice, Treatment};
 use wackchatter_story::regex::Script;
 
 use crate::{Error, Result};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings(Map<String, Value>);
-
-/// How somebody's speech is coloured, and their light in the background.
-#[derive(Clone, Debug, PartialEq)]
-pub enum DialogueColor {
-    /// One colour for both.
-    Fixed(String),
-    /// Speech left plain. The light still follows the portrait.
-    Off,
-    Palette {
-        aura: Treatment,
-        dialogue: Treatment,
-        source: Source,
-    },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Treatment {
-    Off,
-    Solid,
-    Gradient,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Source {
-    Portrait,
-    Colors(Vec<String>),
-}
 
 impl Settings {
     pub(crate) fn read(path: &Path) -> Result<Self> {
@@ -108,40 +83,37 @@ impl Settings {
         on.and_then(Value::as_bool).unwrap_or(true)
     }
 
-    pub fn character_color(&self, avatar: &str) -> Option<DialogueColor> {
+    /// How a character's speech is coloured, and their light in the background.
+    pub fn character_color(&self, avatar: &str) -> Choice {
         self.color("characters", avatar)
     }
 
-    pub fn persona_color(&self, id: &str) -> Option<DialogueColor> {
+    pub fn persona_color(&self, id: &str) -> Choice {
         self.color("personas", id)
     }
 
-    fn color(&self, group: &str, key: &str) -> Option<DialogueColor> {
+    fn color(&self, group: &str, key: &str) -> Choice {
+        let color = |hex: &Value| hex.as_str().and_then(color::from_hex);
         let treatment = |raw: &Value, key: &str| match raw.get(key).and_then(Value::as_str) {
             Some("gradient") => Treatment::Gradient,
             Some("off") => Treatment::Off,
             _ => Treatment::Solid,
         };
-        match self.get("dialogueColors")?.get(group)?.get(key)? {
-            Value::Null => Some(DialogueColor::Off),
-            Value::String(hex) => Some(DialogueColor::Fixed(hex.clone())),
-            raw @ Value::Object(_) => {
+        match self.get("dialogueColors").and_then(|colors| colors.get(group)?.get(key)) {
+            // Before there were palettes: one colour for both, or none for speech.
+            Some(hex @ Value::String(_)) => Choice { colors: color(hex).map(|color| vec![color]), ..Choice::default() },
+            Some(Value::Null) => Choice { speech: Treatment::Off, ..Choice::default() },
+            Some(raw @ Value::Object(_)) => {
                 let colors = raw.get("colors").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
-                let colors: Vec<String> = colors.iter().filter_map(|c| c.as_str().map(str::to_owned)).collect();
-                let custom = raw.get("source").and_then(Value::as_str) == Some("custom") && !colors.is_empty();
-                Some(DialogueColor::Palette {
+                let colors: Vec<_> = colors.iter().filter_map(color).collect();
+                let picked = raw.get("source").and_then(Value::as_str) == Some("custom") && !colors.is_empty();
+                Choice {
                     aura: treatment(raw, "aura"),
-                    dialogue: treatment(raw, "dialogue"),
-                    source: if custom { Source::Colors(colors) } else { Source::Portrait },
-                })
+                    speech: treatment(raw, "dialogue"),
+                    colors: picked.then_some(colors),
+                }
             }
-            _ => None,
+            _ => Choice::default(),
         }
     }
-}
-
-/// Variables as they are saved. Anything that is neither text nor a number is left out.
-pub(crate) fn read_variables(raw: &Value) -> Variables {
-    let Some(raw) = raw.as_object() else { return Variables::new() };
-    raw.iter().filter_map(|(name, value)| Some((name.clone(), serde_json::from_value(value.clone()).ok()?))).collect()
 }

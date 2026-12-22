@@ -74,6 +74,12 @@ fn whole_numbers<S: serde::Serializer>(value: &f64, serializer: S) -> Result<S::
 
 pub type Variables = BTreeMap<String, Variable>;
 
+/// Variables as they are saved. Anything that is neither text nor a number is left out.
+pub fn read_variables(raw: &Value) -> Variables {
+    let Some(raw) = raw.as_object() else { return Variables::new() };
+    raw.iter().filter_map(|(name, value)| Some((name.clone(), serde_json::from_value(value.clone()).ok()?))).collect()
+}
+
 /// A macro nobody knew, and what it was in. It stays in the text, readable, and never stops a
 /// message from being sent.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

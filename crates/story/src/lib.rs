@@ -12,5 +12,7 @@ pub mod dice;
 pub mod js;
 pub mod macros;
 pub mod palette;
+pub mod preset;
 pub mod random;
 pub mod regex;
+pub mod scene;
