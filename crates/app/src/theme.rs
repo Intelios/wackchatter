@@ -8,7 +8,8 @@ use rune::{Color, Family, TextStyle, oklcha};
 use wackchatter_story::color::{Rgb, to_oklch};
 
 /// Names and titles.
-pub const DISPLAY: Family = Family::Named("Bricolage Grotesque");
+/// What the file calls itself. Asked for any other name, Rune says nothing and uses Instrument Sans.
+pub const DISPLAY: Family = Family::Named("Bricolage Grotesque 96pt ExtraBold");
 
 /// How wide a chat's column gets.
 pub const COLUMN: f32 = 740.0;

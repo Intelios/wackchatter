@@ -5,9 +5,10 @@ use std::f32::consts::PI;
 use std::sync::Arc;
 
 use rune::{
-    Align, Anim, Color, Cursor, Curve, Easing, El, Icon, ScrollSpec, Spring, TextStyle, Tx, col, oklcha, row, text,
+    Align, Anim, Color, Cursor, Curve, Easing, Effect, El, Icon, ScrollSpec, Spring, TextStyle, Transition, Tx, Vec2,
+    col, oklcha, row, text,
 };
-use wackchatter_engine::{Command, Ending, HiddenBy, Reasoning, Row};
+use wackchatter_engine::{Ending, HiddenBy, Reasoning, Row};
 
 use super::blocks::{After, Setting};
 use super::words::Voice;
@@ -33,6 +34,38 @@ pub struct Stance {
     pub last: bool,
     /// Its reasoning is unfolded.
     pub unfolded: bool,
+    /// It has just shown another take.
+    pub turned: Option<Turn>,
+}
+
+/// A change from one take of a message to another.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Turn {
+    /// Tells one from the next.
+    pub count: u32,
+    pub way: Way,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Way {
+    Next,
+    Previous,
+}
+
+impl Turn {
+    /// The new words slide in from the side they were on. Nothing else moves, and the old ones are
+    /// gone.
+    fn arrive(self, words: El) -> El {
+        const SLIDE: f32 = 18.0;
+        const ARRIVE: Anim = Anim::new(Curve::tween(0.42, Easing::cubic(0.32, 0.72, 0.0, 1.0)));
+        let from = if self.way == Way::Next { SLIDE } else { -SLIDE };
+        let insertion = Effect { offset: Vec2::new(from, 0.0), ..Effect::opacity(0.0) };
+        words
+            .key(format!("turn {}", self.count))
+            .transition(Transition { insertion, ..Transition::none() })
+            .transition_motion(ARRIVE, Anim::INSTANT)
+            .enter_in_instant()
+    }
 }
 
 /// Above and below every message.
@@ -78,7 +111,11 @@ pub fn piece(said: &Arc<Row>, n: usize, stance: Stance, sight: Sight<'_>) -> El 
             bubble = bubble.child(thoughts.mt(UNDER_HEAD).opacity(faded));
         }
     }
-    bubble = bubble.children(words.into_iter().map(|block| block.opacity(faded)));
+    let words = words.into_iter().map(|block| block.opacity(faded));
+    bubble = match stance.turned {
+        Some(turn) => bubble.child(turn.arrive(col().w_full().children(words))),
+        None => bubble.children(words),
+    };
     if said.yours {
         bubble = framed(bubble, first, last, theme);
         if said.hidden.is_some() {
@@ -116,21 +153,21 @@ fn framed(bubble: El, first: bool, last: bool, theme: &Theme) -> El {
 
 fn head(said: &Row, Sight { theme, dates, .. }: Sight<'_>) -> El {
     let small = body(12.0, 400.0);
-    let mut head = row().w_full().items_baseline().gap(10.0).min_h(24.0).child(
-        text(said.name.as_str()).font(display(15.0, 650.0)).color(if said.yours { theme.me } else { theme.accent }),
-    );
+    let name = text(said.name.as_str()).font(display(15.0, 650.0));
+    // In a row of its own, so that all of it sits as the date does.
+    let mut about = row().items_center().gap(10.0).min_w(0.0);
     let on_hover = |words: El| words.font(small).color(theme.faint).group_opacity(0.0, 1.0).group_motion(QUICK, QUICK);
     if let Some(sent) = said.sent
         && let (Some(short), Some(full)) = (dates.short(sent), dates.full(sent))
     {
-        head = head.child(on_hover(text(short)).help(full));
+        about = about.child(on_hover(text(short)).help(full));
     }
     if let Some(model) = &said.model {
         let help = match said.provider {
             Some(provider) => format!("{provider} · {model}"),
             None => model.clone(),
         };
-        head = head.child(on_hover(text(model.as_str())).shrink().truncate().help(help));
+        about = about.child(on_hover(text(model.as_str())).shrink().truncate().help(help));
     }
     let flag = |words: &'static str, color: Color, help: &'static str| text(words).font(small).color(color).help(help);
     if let Some(by) = said.hidden {
@@ -139,7 +176,7 @@ fn head(said: &Row, Sight { theme, dates, .. }: Sight<'_>) -> El {
             HiddenBy::Memory => "Hidden by a memory. Deleting or revealing that memory brings it back.",
             HiddenBy::Hand => "Hidden from the prompt by hand, shown here",
         };
-        head = head.child(
+        about = about.child(
             row().items_center().gap(5.0).child(icon(&icons::EYE_OFF, icons::TINY, theme.faint)).child(flag(
                 "Hidden from the prompt",
                 theme.faint,
@@ -149,10 +186,10 @@ fn head(said: &Row, Sight { theme, dates, .. }: Sight<'_>) -> El {
     }
     match said.ending {
         Some(Ending::CutShort) => {
-            head = head.child(flag("Stopped early", theme.accent, "Generation stopped early"));
+            about = about.child(flag("Stopped early", theme.accent, "Generation stopped early"));
         }
         Some(Ending::Filtered) => {
-            head = head.child(flag(
+            about = about.child(flag(
                 "Filtered",
                 theme.accent,
                 "The provider's safety filter stopped this reply mid-sentence. \
@@ -161,7 +198,8 @@ fn head(said: &Row, Sight { theme, dates, .. }: Sight<'_>) -> El {
         }
         None => {}
     }
-    head
+    let name = name.color(if said.yours { theme.me } else { theme.accent });
+    row().w_full().items_baseline().gap(10.0).min_h(24.0).child(name).child(about)
 }
 
 /// The model's thoughts: one line, unfolded when it is asked for.
@@ -269,8 +307,8 @@ fn tool(sign: &'static Icon, label: &'static str, theme: &Theme) -> El {
 /// Which take is showing, and the way to the others.
 fn takes(said: &Row, theme: &Theme) -> El {
     let to = |take: usize| {
-        let message = Arc::clone(&said.id);
-        move |app: &mut App, _: &mut Tx| app.send(Command::Swipe { message: Arc::clone(&message), to: take })
+        let (message, from) = (Arc::clone(&said.id), said.swipe);
+        move |app: &mut App, _: &mut Tx| app.turn(&message, from, take)
     };
     let mut before = tool(&icons::CHEVRON_LEFT, "Previous alternative", theme);
     before = if said.swipe == 0 { before.opacity(0.0).inert() } else { before.on_press(to(said.swipe - 1)) };

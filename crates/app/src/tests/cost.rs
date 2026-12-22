@@ -55,6 +55,13 @@ fn longest(root: &Path, wanted: &[&str]) -> Vec<View> {
         .collect()
 }
 
+/// What a frame is drawn for. It counts towards what the frame takes.
+enum Input {
+    None,
+    Wheel(f32),
+    Pointer(f32, f32),
+}
+
 /// A stretch of frames, and what each cost in milliseconds.
 #[derive(Default)]
 struct Stretch {
@@ -66,14 +73,20 @@ struct Stretch {
 }
 
 impl Stretch {
-    fn of(window: &mut Window, frames: impl FnOnce(&mut Window, &mut dyn FnMut(&mut Window))) -> Self {
+    fn of(window: &mut Window, frames: impl FnOnce(&mut Window, &mut dyn FnMut(&mut Window, Input))) -> Self {
         let mut stretch = Self::default();
         let before = gpu_time();
-        frames(window, &mut |window| {
+        frames(window, &mut |window, input| {
             let started = Instant::now();
+            match input {
+                Input::None => {}
+                Input::Wheel(by) => window.runtime_mut().wheel(WINDOW.0 / 2.0, WINDOW.1 / 2.0, by),
+                Input::Pointer(x, y) => window.runtime_mut().pointer_move(x, y),
+            }
+            let input = started.elapsed().as_secs_f64() * 1000.0;
             let timings = window.step_frame().expect("a frame");
             stretch.whole.push(started.elapsed().as_secs_f64() * 1000.0);
-            stretch.cpu.push(timings.total_cpu_ms());
+            stretch.cpu.push(input + timings.total_cpu_ms());
         });
         stretch.gpu = gpu_time() - before;
         stretch
@@ -123,8 +136,7 @@ fn fling(window: &mut Window, speed: f32) -> Stretch {
         for _ in 0..2 {
             let mut speed = speed;
             while speed.abs() > 200.0 {
-                window.runtime_mut().wheel(WINDOW.0 / 2.0, WINDOW.1 / 2.0, speed / FPS);
-                step(window);
+                step(window, Input::Wheel(speed / FPS));
                 speed *= 0.965;
             }
         }
@@ -186,8 +198,7 @@ fn drag(window: &mut Window, up: bool) -> Stretch {
         let mut before = rows_in_view(window).0;
         for step in 1..=steps {
             let y = from + (to - from) * step as f32 / steps as f32;
-            window.runtime_mut().pointer_move(x, y);
-            frame(window);
+            frame(window, Input::Pointer(x, y));
             let now = rows_in_view(window).0;
             assert!(if up { now <= before } else { now >= before }, "it jumped back, from row {before} to {now}");
             before = now;
@@ -213,14 +224,13 @@ fn scroll_cost() {
     if let Some(root) = std::env::var_os("WACKCHATTER_LIBRARY") {
         chats.extend(longest(Path::new(&root), &[]));
     }
-    let app = crate::spec().with_init(App::new).srgb_blend(true).compositor(crate::backdrop::Room::default());
     let config = HeadlessStepperConfig::default()
         .size(WINDOW.0, WINDOW.1)
         .scale(2.0)
         .fps(FPS.into())
         .dark(true)
         .gpu_timestamps(true);
-    let mut window = app.headless_stepper(config).expect("a GPU");
+    let mut window = crate::window(crate::spec()).headless_stepper(config).expect("a GPU");
     window.step_frames(10).expect("frames");
 
     println!("\nms a frame: the middle one, 99 in 100, and the worst; for the graphics chip, on average");
@@ -241,11 +251,11 @@ fn scroll_cost() {
         let settling = Stretch::of(&mut window, |window, step| {
             let mut frames = 0;
             while window.state().is_busy() || frames < 60 {
-                step(window);
+                step(window, Input::None);
                 frames += 1;
             }
             // What was measured last is taken in by the next frame.
-            step(window);
+            step(window, Input::None);
         });
         println!("  ready in {:.0} ms", started.elapsed().as_secs_f64() * 1000.0);
         kept &= settling.report("settling");

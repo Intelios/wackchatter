@@ -1,5 +1,6 @@
 //! What `--snap` and the tests draw: made-up chats, read by the real engine.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
@@ -28,7 +29,10 @@ pub const SCENES: &[Scene] = &[
 
 /// A made-up library with this chat open, and everything about it ready.
 fn read(chat: &str, endless: bool) -> View {
-    let root = std::env::temp_dir().join(format!("wackchatter-scene-{}", std::process::id()));
+    // Tests draw several at once.
+    static SCENES: AtomicU32 = AtomicU32::new(0);
+    let name = format!("wackchatter-scene-{}-{}", std::process::id(), SCENES.fetch_add(1, Ordering::Relaxed));
+    let root = std::env::temp_dir().join(name);
     let _ = std::fs::remove_dir_all(&root);
     sample::write(&root, endless).expect("a made-up library");
     let (wake, woken) = channel();

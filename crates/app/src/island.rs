@@ -12,6 +12,12 @@ use crate::theme::{Theme, body, display};
 
 const HEIGHT: f32 = 50.0;
 
+/// Under the open list and over the rest: a press anywhere else closes it.
+pub fn beneath(app: &App) -> Option<El> {
+    let all = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).a11y_hidden();
+    app.picking.then(|| all.cursor(Cursor::Default).on_press(|app: &mut App, _: &mut Tx| app.picking = false))
+}
+
 pub fn view(app: &App) -> El {
     let theme = &app.look.theme;
     let anchor = col().pin(Some(0.0), Some(12.0), Some(0.0), None).items_center().gap(10.0);
@@ -40,7 +46,7 @@ pub fn view(app: &App) -> El {
     let island = surface(theme, HEIGHT / 2.0).h(HEIGHT).items_center().justify_center().px(6.0).child(button);
     let mut anchor = anchor.child(island);
     if app.picking {
-        anchor = anchor.child(chats(app).key("list"));
+        anchor = anchor.child(chats(app).key("list").on_escape(|app: &mut App, _: &mut Tx| app.picking = false));
     }
     anchor
 }

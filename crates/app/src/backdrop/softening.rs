@@ -33,8 +33,10 @@ pub struct Softened {
     pub pixels: Vec<u8>,
 }
 
-/// How far the picture reaches past the window, in points. A blur is thinner at its edges.
-const PAST: f32 = 24.0;
+/// The picture covers the window and this much more on every side, in points, and is then enlarged a
+/// little, blur and all. A blur is thinner at its edges, and this puts them out of sight.
+const MARGIN: f32 = 24.0;
+const ENLARGED: f32 = 1.06;
 /// Blurred over this many pixels, a picture can be stretched to fit without anybody seeing it.
 const SOFT: f32 = 4.0;
 /// The fewest pixels a point.
@@ -57,7 +59,7 @@ impl Wanted {
         finest.clamp(COARSEST.min(whole), whole)
     }
 
-    /// It covers the window and `PAST` on every side, and is blurred with nothing beyond.
+    /// Fitted as 3.3 fits it, and blurred with nothing beyond its edges.
     fn cover(&self, w: u32, h: u32, pixels: &[u8]) -> Softened {
         let (width, height) = (self.window.0.max(1.0), self.window.1.max(1.0));
         let detail = self.detail();
@@ -65,13 +67,14 @@ impl Wanted {
         let down = ((height * detail).round() as usize).max(1);
         // Pixels a point, now that both are whole.
         let step = [across as f32 / width, down as f32 / height];
-        let past = step.map(|step| PAST * step);
+        let past = [width, height].map(|side| ((side + 2.0 * MARGIN) * ENLARGED - side) / 2.0);
+        let past = [past[0] * step[0], past[1] * step[1]];
         let (reach_x, reach_y) = (across as f32 + 2.0 * past[0], down as f32 + 2.0 * past[1]);
         // Pixels of the picture to one of the window.
         let shrink = f32::min(w as f32 / reach_x, h as f32 / reach_y);
         let from = |size: u32, reach: f32, past: f32| (size as f32 - reach * shrink) / 2.0 + past * shrink;
         // The window is blurred with this much of what is around it.
-        let sigma = step.map(|step| self.blur * step);
+        let sigma = step.map(|step| self.blur * ENLARGED * step);
         let margin = |sigma: f32, past: f32| (3.0 * sigma).ceil().min(past.floor()).max(0.0) as usize;
         let (mx, my) = (margin(sigma[0], past[0]), margin(sigma[1], past[1]));
 

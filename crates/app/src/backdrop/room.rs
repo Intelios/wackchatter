@@ -40,7 +40,8 @@ struct Lights {
 }
 
 impl Lights {
-    fn head_for(&mut self, to: [Tint; 3], seconds: f32) {
+    /// `still` is for somebody who asked their Mac for less motion: they are there at once.
+    fn head_for(&mut self, to: [Tint; 3], seconds: f32, still: bool) {
         if self.to == Some(to) {
             self.since += seconds;
         } else {
@@ -48,7 +49,7 @@ impl Lights {
             self.to = Some(to);
             self.since = 0.0;
         }
-        if self.since >= GLIDE {
+        if still || self.since >= GLIDE {
             self.from = None;
         }
     }
@@ -80,17 +81,17 @@ impl Compositor<App> for Room {
         let (device, queue, seconds) = (frame.device, frame.queue, frame.dt as f32);
         let paint = frame.paint_frame();
         let (window, clear) = (paint.viewport(), paint.clear_color());
-        let app = &frame.rt.state;
+        let (app, still) = (&frame.rt.state, frame.rt.reduced_motion());
         let (theme, picture) = (&app.look.theme, app.backdrop.shown().cloned());
 
-        self.lights.head_for(theme.lights, seconds);
+        self.lights.head_for(theme.lights, seconds, still);
         let switches = app.backdrop.switches;
         if self.switches.replace(switches).is_some_and(|before| before != switches) {
             self.wash = Some(0.0);
         } else if let Some(since) = &mut self.wash {
             *since += seconds;
         }
-        self.wash = self.wash.filter(|since| *since < GLIDE);
+        self.wash = self.wash.filter(|since| !still && *since < GLIDE);
 
         let numbers = numbers(theme, app.view.background.dim, self.lights.now(), self.wash, window, picture.is_some());
         if self.gpu.as_ref().is_none_or(|gpu| gpu.format != frame.format) {
@@ -285,4 +286,35 @@ fn bind(
             entry(2, BindingResource::Sampler(sampler)),
         ],
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RED: [Tint; 3] = [Tint { hue: 30.0, chroma: 1.0 }; 3];
+    const BLUE: [Tint; 3] = [Tint { hue: 250.0, chroma: 0.5 }; 3];
+
+    #[test]
+    fn lights_set_off_from_where_they_are() {
+        let mut lights = Lights::default();
+        lights.head_for(RED, 0.0, false);
+        assert_eq!((lights.from, lights.now()), (None, RED), "the first are there at once");
+        lights.head_for(BLUE, 0.1, false);
+        lights.head_for(BLUE, 0.1, false);
+        let on_the_way = lights.now();
+        assert!(on_the_way != RED && on_the_way != BLUE);
+        lights.head_for(RED, 0.1, false);
+        assert_eq!(lights.now(), on_the_way, "turning back starts from there");
+        lights.head_for(RED, GLIDE, false);
+        assert_eq!((lights.from, lights.now()), (None, RED));
+    }
+
+    #[test]
+    fn with_less_motion_lights_are_there_at_once() {
+        let mut lights = Lights::default();
+        lights.head_for(RED, 0.0, true);
+        lights.head_for(BLUE, 0.0, true);
+        assert_eq!((lights.from, lights.now()), (None, BLUE));
+    }
 }

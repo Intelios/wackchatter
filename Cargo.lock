@@ -839,7 +839,6 @@ dependencies = [
  "procwatch",
  "rune",
  "rune-headless",
- "rune-markdown",
  "rune-motion",
  "rune-unicode",
 ]
@@ -847,11 +846,6 @@ dependencies = [
 [[package]]
 name = "rune-layout"
 version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=2452f87e143997ca2e38d8c907566a22aa3d06ca#2452f87e143997ca2e38d8c907566a22aa3d06ca"
-
-[[package]]
-name = "rune-markdown"
-version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=2452f87e143997ca2e38d8c907566a22aa3d06ca#2452f87e143997ca2e38d8c907566a22aa3d06ca"
 
 [[package]]

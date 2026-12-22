@@ -8,11 +8,10 @@ use std::sync::Arc;
 use jiff::Zoned;
 use rune::{Cx, Tx, Waker};
 use wackchatter_engine::{Command, Engine, Speaker, View};
-use wackchatter_library::Library;
 use wackchatter_story::color::Rgb;
 
 use crate::backdrop::Backdrop;
-use crate::chat::Plan;
+use crate::chat::{Plan, Turn, Way};
 use crate::dates::Dates;
 use crate::theme::Theme;
 
@@ -38,6 +37,10 @@ pub struct App {
     pub dates: RefCell<Dates>,
     /// Messages whose reasoning is unfolded.
     pub unfolded: HashSet<Arc<str>>,
+    /// The message another take was asked for, and the one it showed.
+    turning: Option<(Arc<str>, usize)>,
+    /// The last message that got one, which comes in from its side.
+    pub turned: Option<(Arc<str>, Turn)>,
     /// The list of chats is open.
     pub picking: bool,
 }
@@ -54,16 +57,19 @@ impl App {
             width: Cell::new(0.0),
             dates: RefCell::new(Dates::new(&Zoned::now(), None, true)),
             unfolded: HashSet::new(),
+            turning: None,
+            turned: None,
             picking: false,
         }
     }
 
-    /// Starts the engine on the user's library.
-    pub fn start(&mut self, wake: Waker) {
+    /// Starts the engine, on a library if there is one. `cache` is where it keeps what takes long to
+    /// make again.
+    pub fn start(&mut self, library: Option<PathBuf>, cache: Option<PathBuf>, wake: Waker) {
         self.backdrop.start(Arc::clone(&wake));
         self.plan.start(Arc::clone(&wake));
-        let engine = Engine::start(Library::cache_root(), move || wake());
-        if let Some(root) = Library::default_root() {
+        let engine = Engine::start(cache, move || wake());
+        if let Some(root) = library {
             engine.send(Command::OpenLibrary(root));
         }
         self.engine = Some(engine);
@@ -76,11 +82,18 @@ impl App {
     }
 
     /// Takes whatever other threads have finished, and says whether there was anything.
-    pub fn poll(&mut self) -> bool {
+    pub fn poll(&mut self, tx: &mut Tx) -> bool {
         let mut changed = self.plan.poll();
         if let Some((number, view)) = self.engine.as_ref().and_then(|engine| engine.newer(self.seen)) {
             self.seen = number;
+            let turns = self.turns();
             self.show(view);
+            if self.turns() != turns {
+                // Rune moves nothing on its own for news from another thread. Asked for motion and
+                // then for none, it moves what enters even so, and that is only the new words.
+                tx.animated();
+                tx.instant();
+            }
             changed = true;
         }
         self.backdrop.poll() || changed
@@ -90,6 +103,18 @@ impl App {
         let (now, before) = (view.chat.as_ref(), self.view.chat.as_ref());
         if now.map(|chat| &chat.chat) != before.map(|chat| &chat.chat) {
             self.unfolded.clear();
+            (self.turning, self.turned) = (None, None);
+        }
+        if let Some((message, from)) = &self.turning
+            && let Some(row) = now.and_then(|chat| chat.rows.iter().rfind(|row| row.id == *message))
+            && row.swipe != *from
+        {
+            let way = if row.swipe > *from { Way::Next } else { Way::Previous };
+            let count = self.turns() + 1;
+            // Another take has other thoughts.
+            self.unfolded.remove(message);
+            self.turned = Some((Arc::clone(message), Turn { count, way }));
+            self.turning = None;
         }
         if let (Some(now), Some(before)) = (now, before)
             && now.card != before.card
@@ -127,6 +152,16 @@ impl App {
         if !self.unfolded.remove(message) {
             self.unfolded.insert(Arc::clone(message));
         }
+    }
+
+    fn turns(&self) -> u32 {
+        self.turned.as_ref().map_or(0, |(_, turn)| turn.count)
+    }
+
+    /// Shows another take of a message.
+    pub fn turn(&mut self, message: &Arc<str>, from: usize, to: usize) {
+        self.turning = Some((Arc::clone(message), from));
+        self.send(Command::Swipe { message: Arc::clone(message), to });
     }
 
     pub fn open_chat(&mut self, id: String, _: &mut Tx) {

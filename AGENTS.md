@@ -27,6 +27,7 @@ Roleplay and character chat as a native app: Rust, drawn with [Rune](https://git
 | `cargo fmt --all` | Formatting, which CI checks. |
 | `bun tools/answers/run.ts ../WackChatter-3` | Asks 3.3's code for the answers `crates/story/tests` compares with. |
 | `cargo test --release -p wackchatter scroll_cost -- --ignored --nocapture` | What scrolling costs, frame by frame. `--profile quick` builds sooner and measures nearly the same. |
+| `RUNE_FRAME_LOG=frames.jsonl cargo run --profile quick -p wackchatter --features frame-log` | The real window, with what every frame of it took written to that file. |
 | `cargo run -p wackchatter -- --snap chat.png --scene chat --size 1680x1050 --settle` | A picture of a made-up chat, without a window. `--list-scenes` names the others. |
 
 `WACKCHATTER_LIBRARY` points the app and the benchmarks at another library.

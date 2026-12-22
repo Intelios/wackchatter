@@ -16,8 +16,6 @@ use wackchatter_story::palette::Palette;
 const SIDE: u32 = 160;
 /// Colours are read from a copy this long on its longer side, as in 3.x.
 const COLOURS: u32 = 96;
-/// How far down a tall picture its square sits. Faces are near the top.
-const DOWN: f64 = 0.2;
 
 /// Somebody's picture, ready to draw.
 #[derive(Clone, Debug)]
@@ -36,17 +34,12 @@ impl Portrait {
         let (across, down) = if width <= height { (SIDE, u32::MAX) } else { (u32::MAX, SIDE) };
         let (width, height, pixels) = raster_rgba_contain(bytes, across, down, limits)?;
 
+        // The top of a tall picture, where the face is, and the middle of a wide one.
         let side = width.min(height);
         let left = ((width - side) / 2) as usize * 4;
-        let top = (f64::from(height - side) * DOWN).round() as usize;
         let (stride, row) = (width as usize * 4, side as usize * 4);
-        let square: Vec<u8> = pixels
-            .chunks_exact(stride)
-            .skip(top)
-            .take(side as usize)
-            .flat_map(|line| &line[left..left + row])
-            .copied()
-            .collect();
+        let square: Vec<u8> =
+            pixels.chunks_exact(stride).take(side as usize).flat_map(|line| &line[left..left + row]).copied().collect();
 
         let palette = {
             let scale = f64::min(1.0, f64::from(COLOURS) / f64::from(width.max(height)));
@@ -134,7 +127,7 @@ struct Kept {
 }
 
 /// Counted up when a square is made differently, so that old ones aren't used.
-const MADE: u32 = 1;
+const MADE: u32 = 2;
 
 impl Kept {
     /// One file for each picture, whichever version of it that is.
@@ -205,9 +198,10 @@ mod tests {
     fn a_tall_picture_keeps_its_top() {
         let portrait = Portrait::decode(&picture(320, 640)).unwrap().picture;
         assert_eq!(portrait.size(), (160, 160));
-        // Scaled to 160 by 320, and cut 32 rows down: a tenth of the way.
-        let first = portrait.rgba()[0];
-        assert!((20..=32).contains(&first), "{first}");
+        // Scaled to 160 by 320, so the last row is half the way down.
+        let greys = portrait.rgba();
+        let (first, last) = (greys[0], greys[greys.len() - 4]);
+        assert!(first <= 1 && (125..=128).contains(&last), "{first} to {last}");
     }
 
     #[test]

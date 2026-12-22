@@ -189,6 +189,25 @@ pub fn widths(words: &Words, style: TextStyle, pen: Pen<'_>) -> (f32, f32) {
     (whole, (measure(longest, &[span], &[]) + shape.room.min(2.0 * CODE_GAP + CODE_PAD[0] * style.size)).min(whole))
 }
 
+/// How wide a heading should be for its lines to come out about as long as each other: as narrow as
+/// it goes without taking another. Rune only fills them one by one.
+pub fn balanced(text: &str, style: TextStyle, most: f32) -> f32 {
+    let size = |width| measure_styled(text, &[], &[], style, Some(width), RichLayoutOptions::new());
+    let (_, tall) = size(most);
+    if tall < 1.5 * style.line_height {
+        return most;
+    }
+    let (mut narrow, mut wide) = (0.0, most);
+    while wide - narrow > 1.0 {
+        let middle = (narrow + wide) / 2.0;
+        let (across, down) = size(middle);
+        // A word that is too long sticks out instead of taking another line.
+        let fits = down <= tall + 0.5 && across <= middle;
+        *(if fits { &mut wide } else { &mut narrow }) = middle;
+    }
+    wide
+}
+
 /// The lines a paragraph wraps to.
 fn lines_of(words: &Words, spans: &[Span], style: TextStyle, width: f32) -> Vec<Range<usize>> {
     let text = &words.text;

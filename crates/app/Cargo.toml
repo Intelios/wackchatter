@@ -12,6 +12,8 @@ publish.workspace = true
 [features]
 # `rune dev -p wackchatter`: change the look while the app runs.
 hot = ["rune/hot"]
+# For looking into a slow frame of a real window: `RUNE_FRAME_LOG=<file>` writes down every one.
+frame-log = ["rune/frame-profile"]
 
 [dependencies]
 wackchatter-engine.workspace = true

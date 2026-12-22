@@ -18,7 +18,8 @@ mod welcome;
 
 use std::time::Duration;
 
-use rune::{AppSpec, Chrome, Cursor, Cx, El, el};
+use rune::{AppSpec, Chrome, Cursor, Cx, El, FontSmoothing, el};
+use wackchatter_library::Library;
 
 use crate::app::App;
 
@@ -38,16 +39,23 @@ fn main() {
 
     let mut spec = spec();
     if !headless {
-        spec.setup = Some(|app, wake| app.start(wake));
+        spec.setup = Some(|app, wake| app.start(Library::default_root(), Library::cache_root(), wake));
     }
+    window(spec)
+        // A picture taken without a window waits for all of it.
+        .settle_ready(Duration::from_secs(5), |app| !app.is_busy())
+        .chrome(Chrome { drag_regions: true, traffic_lights: Some((20.0, 30.0)), ..Chrome::DEFAULT })
+        .run();
+}
+
+/// How the window is drawn, on a screen or for a test.
+fn window(spec: AppSpec<App>) -> rune::App<App> {
     spec.with_init(App::new)
         // Colours were picked in a browser, which mixes them this way.
         .srgb_blend(true)
-        // A picture taken without a window waits for all of it.
-        .settle_ready(Duration::from_secs(5), |app| !app.is_busy())
+        // And it drew letters as they are, where a Mac makes them a little heavier.
+        .font_smoothing(FontSmoothing::Off)
         .compositor(backdrop::Room::default())
-        .chrome(Chrome { drag_regions: true, traffic_lights: Some((20.0, 28.0)), ..Chrome::DEFAULT })
-        .run();
 }
 
 fn spec() -> AppSpec<App> {
@@ -56,7 +64,7 @@ fn spec() -> AppSpec<App> {
     spec.fonts = fonts::FONTS;
     spec.families = fonts::FAMILIES;
     spec.scenes = scenes::SCENES;
-    spec.poll = Some(|app, _, _| app.poll());
+    spec.poll = Some(|app, _, tx| app.poll(tx));
     spec
 }
 
@@ -73,5 +81,6 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
         .child(backdrop::view(app, cx))
         .child(rune::col().w_full().h_full().child(page))
         .child(backdrop::wash())
+        .children(island::beneath(app))
         .child(island::view(app))
 }

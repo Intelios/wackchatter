@@ -9,5 +9,5 @@ pub static FONTS: &[&[u8]] = &[
     include_bytes!("../assets/fonts/bricolage-grotesque-vietnamese-opsz-normal.woff2"),
 ];
 
-/// Text, and code.
-pub const FAMILIES: (&str, &str) = ("Instrument Sans", "ui-monospace");
+/// Text, and code. Chromium has always found Menlo for 3.3's list of code faces, on every Mac.
+pub const FAMILIES: (&str, &str) = ("Instrument Sans", "Menlo");
