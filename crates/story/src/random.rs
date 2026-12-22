@@ -1,0 +1,59 @@
+//! Chance, kept in one place so a test can decide how the dice fall.
+
+use std::hash::{BuildHasher, Hasher};
+
+/// A stream of random numbers (SplitMix64).
+#[derive(Clone, Debug)]
+pub struct Random(u64);
+
+impl Random {
+    /// Different every time.
+    pub fn new() -> Self {
+        // The standard library seeds its hash maps from the system's randomness.
+        Self(std::hash::RandomState::new().build_hasher().finish())
+    }
+
+    /// The same numbers for the same seed.
+    pub fn seeded(seed: u64) -> Self {
+        Self(seed)
+    }
+
+    /// The next number, from 0 up to but not including 1, like JavaScript's `Math.random()`.
+    pub fn unit(&mut self) -> f64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^= z >> 31;
+        (z >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    /// One of `count` things, by index. `None` when there is nothing to choose from.
+    pub fn index(&mut self, count: usize) -> Option<usize> {
+        (count > 0).then(|| ((self.unit() * count as f64) as usize).min(count - 1))
+    }
+}
+
+impl Default for Random {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_stay_below_one_and_repeat_for_a_seed() {
+        let mut a = Random::seeded(7);
+        let mut b = Random::seeded(7);
+        for _ in 0..1000 {
+            let next = a.unit();
+            assert!((0.0..1.0).contains(&next));
+            assert_eq!(next, b.unit());
+        }
+        assert_eq!(a.index(0), None);
+        assert!((0..100).all(|_| a.index(3).is_some_and(|i| i < 3)));
+    }
+}

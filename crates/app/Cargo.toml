@@ -1,0 +1,30 @@
+[package]
+name = "wackchatter"
+description = "Roleplay and character chat, as a native app."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# `rune dev -p wackchatter`: change the look while the app runs.
+hot = ["rune/hot"]
+
+[dependencies]
+wackchatter-engine.workspace = true
+wackchatter-library.workspace = true
+wackchatter-story.workspace = true
+jiff.workspace = true
+rune.workspace = true
+rune-kit.workspace = true
+
+[dev-dependencies]
+# A chosen clock and hand-built input in tests.
+rune = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true

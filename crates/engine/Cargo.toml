@@ -1,0 +1,22 @@
+[package]
+name = "wackchatter-engine"
+description = "The service behind WackChatter's window: it reads, writes, saves and runs replies, and needs no window to do it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+wackchatter-library.workspace = true
+wackchatter-story.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -1,12 +1,17 @@
-node_modules/
-dist/
-data/
-# A cross-disk move renames the old library aside rather than deleting it.
-data.moved-*/
+target/
 *.log
 .DS_Store
 .env
 .env.local
-bun.lockb
+
+# Your library, your keys and your notes. This repository is public.
+data/
+# A cross-disk move renames the old library aside rather than deleting it.
+data.moved-*/
 todo.md
 /.zcode
+
+# Left behind by the 3.x web app.
+node_modules/
+dist/
+bun.lockb

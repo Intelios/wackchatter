@@ -1,0 +1,11 @@
+//! What a roleplay is made of: characters, presets, macros, lore, regex scripts, and how a chat
+//! becomes a request.
+//!
+//! Nothing here opens a file, talks to a server or draws. The formats are SillyTavern's, and the
+//! rules that keep other people's cards and presets working are pinned by tests beside the code.
+
+pub mod dice;
+pub mod js;
+pub mod macros;
+pub mod random;
+pub mod regex;
