@@ -11,6 +11,7 @@
 mod backup;
 mod characters;
 mod chats;
+mod connections;
 mod error;
 mod personas;
 pub mod png;
@@ -22,6 +23,7 @@ use std::path::{Path, PathBuf};
 pub use backup::{Copied, copy};
 pub use characters::{Character, CharacterFile};
 pub use chats::{ChatSummary, Chats};
+pub use connections::{Connection, Key, Routing};
 pub use error::Error;
 pub use personas::Persona;
 pub use settings::Settings;
@@ -88,6 +90,11 @@ impl Library {
 
     pub fn settings(&self) -> Result<Settings> {
         Settings::read(&self.root.join("settings.json"))
+    }
+
+    /// The key for the connection with this id. Read when it is needed, and not kept.
+    pub fn key(&self, connection: &str) -> Result<Option<Key>> {
+        connections::key(&self.root.join("secrets.json"), connection)
     }
 
     pub fn personas(&self) -> Result<Vec<Persona>> {

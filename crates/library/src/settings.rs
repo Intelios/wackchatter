@@ -12,7 +12,7 @@ use wackchatter_story::macros::{Variables, read_variables};
 use wackchatter_story::palette::{Choice, Treatment};
 use wackchatter_story::regex::Script;
 
-use crate::{Error, Result};
+use crate::{Connection, Error, Result};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings(Map<String, Value>);
@@ -65,6 +65,10 @@ impl Settings {
 
     pub fn preset(&self) -> Option<&str> {
         self.text("presetId")
+    }
+
+    pub fn connections(&self) -> Vec<Connection> {
+        Connection::list(self.get("connections"))
     }
 
     /// Variables shared by every chat.

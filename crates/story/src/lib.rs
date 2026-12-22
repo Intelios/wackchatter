@@ -14,6 +14,7 @@ pub mod macros;
 pub mod markdown;
 pub mod palette;
 pub mod preset;
+pub mod prompt;
 pub mod random;
 pub mod regex;
 pub mod scene;
