@@ -204,8 +204,9 @@ impl<'a> Setting<'a> {
 
     fn item(&self, item: &Item, number: Option<u32>, deep: usize, width: f32) -> El {
         /// How far left of the text a mark's middle is, and how far down the line.
-        const MARK: [f32; 2] = [11.0, 13.9];
-        const ACROSS: f32 = 5.0;
+        const MARK: [f32; 2] = [14.5, 14.9];
+        // The hollow one has its line around it, not in it.
+        let across = if deep == 1 { 6.0 } else { 5.0 };
         let indent = self.lists.indent;
         let mark = match number {
             Some(number) => {
@@ -215,13 +216,13 @@ impl<'a> Setting<'a> {
                 row().absolute(-SPARE, 0.0).w(SPARE + indent).justify_end().child(number)
             }
             None => {
-                let mark = el().size(ACROSS, ACROSS);
+                let mark = el().size(across, across);
                 let mark = match deep {
-                    0 => mark.radius(ACROSS / 2.0).fill(self.color),
-                    1 => mark.radius(ACROSS / 2.0).border(1.0, self.color),
+                    0 => mark.radius(across / 2.0).fill(self.color),
+                    1 => mark.radius(across / 2.0).border(1.0, self.color),
                     _ => mark.fill(self.color),
                 };
-                mark.absolute(indent - MARK[0] - ACROSS / 2.0, MARK[1] - ACROSS / 2.0)
+                mark.absolute(indent - MARK[0] - across / 2.0, MARK[1] - across / 2.0)
             }
         };
         let mut blocks = self.inside(&item.blocks, deep + 1, width - indent);

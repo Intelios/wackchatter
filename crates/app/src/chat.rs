@@ -170,7 +170,9 @@ fn cover(chat: &Transcript, theme: &Theme, width: f32) -> El {
         .child(portrait)
         .child(centred(&who.name, name, width).color(theme.text));
     if !chat.intro.is_empty() {
-        cover = cover.child(centred(&chat.intro, body(14.5, 400.0), INTRO.min(width)).color(theme.muted));
+        let intro = centred(&chat.intro, body(14.5, 400.0), INTRO.min(width)).color(theme.muted);
+        // Chrome sets these lines a pixel higher.
+        cover = cover.child(intro.mt(-1.0).mb(1.0));
     }
     let count = if chat.rows.len() == 1 { "1 message".into() } else { format!("{} messages", chat.rows.len()) };
     let about = format!("{} · {count}", chat.title);

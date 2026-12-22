@@ -25,13 +25,14 @@ use crate::app::App;
 
 const APP_ID: &str = "com.intelios.wackchatter";
 
-/// Rune's own flags for drawing without a window. Those runs draw made-up chats, never a library.
+/// Rune's own flags for drawing without a window, which a release doesn't have. Those runs draw
+/// made-up chats, never a library.
 const HEADLESS: &[&str] =
     &["--snap", "--tree", "--script", "--list-scenes", "--strip", "--video", "--trace", "--html", "--list-windows"];
 
 fn main() {
     rune::set_app_id(APP_ID);
-    let headless = std::env::args().any(|arg| HEADLESS.contains(&arg.as_str()));
+    let headless = cfg!(debug_assertions) && std::env::args().any(|arg| HEADLESS.contains(&arg.as_str()));
     if !headless && !rune::single_instance(APP_ID) {
         return;
     }
