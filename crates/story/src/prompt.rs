@@ -7,9 +7,10 @@
 //! the end alone, a chat writes its whole prompt again every turn and reads none of it.
 
 mod build;
+mod examples;
 mod fit;
+mod history;
 mod parts;
-mod stable;
 
 use std::collections::HashSet;
 
@@ -17,9 +18,9 @@ use serde_json::Value;
 
 use crate::chat;
 
-pub use build::{Kind, Parts, Prompt, build};
+pub use build::{Parts, Prompt, build};
 pub use fit::fit;
-pub use parts::{Guidance, Guide, Memory, Note, PersonaPlace, Place};
+pub use parts::{Guidance, Guide, Kind, Memory, Note, PersonaPlace, Place};
 
 /// The part of a prompt that is the chat itself, by the name presets have for it.
 pub const HISTORY: &str = "chatHistory";

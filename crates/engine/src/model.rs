@@ -39,14 +39,14 @@ pub struct Model {
     /// What the catalogue knows about it, if anything.
     listing: Option<Listing>,
     shows_thinking: bool,
+    /// How hard to think in a chat, when that was set for this model. It goes before the preset's.
+    effort: Option<Effort>,
 }
 
 /// What a request asks for beside its prompt.
 #[derive(Clone, Copy, Debug)]
 pub struct Ask<'a> {
     pub preset: &'a Preset,
-    /// How hard to think, when that was picked for this model. It goes before the preset's.
-    pub effort: Option<Effort>,
     /// How many replies to write at once.
     pub replies: u32,
     /// The messages Claude's cache is marked after ([`wackchatter_story::prompt::cache_marks`]).
@@ -107,7 +107,19 @@ impl Model {
                 middle_out: routing.middle_out,
             });
         let takes = provider.takes(id);
-        Ok(Self { provider, id: id.to_owned(), takes, listing, shows_thinking: connection.shows_thinking })
+        Ok(Self {
+            provider,
+            id: id.to_owned(),
+            takes,
+            listing,
+            shows_thinking: connection.shows_thinking,
+            effort: None,
+        })
+    }
+
+    #[must_use]
+    pub fn with_effort(self, effort: Option<Effort>) -> Self {
+        Self { effort, ..self }
     }
 
     pub fn id(&self) -> &str {
@@ -140,7 +152,7 @@ impl Model {
 
     /// A prompt as a request to this model.
     pub fn ask(&self, prompt: &[Message], ask: &Ask<'_>) -> Outgoing {
-        let thought = self.think(ask.effort.unwrap_or_else(|| ask.preset.effort()));
+        let thought = self.think(self.effort.unwrap_or_else(|| ask.preset.effort()));
         let mut outgoing = self.outgoing(thought, ask.conversation);
         for (index, message) in prompt.iter().enumerate() {
             outgoing.request.messages.push(match message.role {

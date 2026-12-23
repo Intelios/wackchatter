@@ -13,65 +13,21 @@
 //! fits. Here the caller says, from what the model can really read ([`super::fit`]).
 
 use std::collections::BTreeMap;
-use std::sync::LazyLock;
 
-use regress::Regex;
 use serde_json::{Map, Value};
 
-use super::parts::{Guidance, Guide, Memory, Note, PersonaPlace, Place};
-use super::stable::start;
+use super::history::History;
+use super::parts::{Guidance, Guide, Kind, Memory, Note, PersonaPlace, Place};
 use super::{HISTORY, Injection, Message, Role};
 use crate::chat;
 use crate::js;
 use crate::lore::Lore;
-use crate::macros::{Extra, Runtime, Variables, Warning, substitute, substitute_with};
+use crate::macros::{Extra, Runtime, Variables, Warning, substitute};
 use crate::preset::Preset;
 use crate::random::Random;
-use crate::regex::{self, At, Macros, On, Patterns, Script, placement};
+use crate::regex::Script;
 use crate::scene::Scene;
 use crate::tokens::{Counter, REPLY};
-
-/// What a reply is asked for as. A preset can have prompts that only go with some of these.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Kind {
-    #[default]
-    Send,
-    /// Another take on the last reply.
-    Swipe,
-    /// The last reply again, in its place.
-    Regenerate,
-    /// More of the last reply.
-    Continue,
-    /// The next message, written as you.
-    Impersonate,
-}
-
-impl Kind {
-    /// What a preset calls it.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Send => "normal",
-            Self::Swipe => "swipe",
-            Self::Regenerate => "regenerate",
-            Self::Continue => "continue",
-            Self::Impersonate => "impersonate",
-        }
-    }
-
-    /// The messages a reply of this kind goes on from, and what it is really asked for as. `None`
-    /// where there is no reply to take again or to carry on.
-    pub fn from(self, messages: &[chat::Message]) -> Option<(Self, &[chat::Message])> {
-        let reply = messages.last().is_some_and(|last| !last.yours);
-        match self {
-            Self::Send | Self::Impersonate => Some((self, messages)),
-            // The last try came to nothing, or its reply was deleted.
-            Self::Regenerate if !messages.is_empty() && !reply => Some((Self::Send, messages)),
-            _ if !reply => None,
-            Self::Continue => Some((self, messages)),
-            Self::Swipe | Self::Regenerate => Some((self, &messages[..messages.len() - 1])),
-        }
-    }
-}
 
 /// What a prompt is made from.
 #[derive(Clone, Debug)]
@@ -103,7 +59,8 @@ pub struct Prompt {
     pub parts: BTreeMap<String, usize>,
     /// How many of the oldest messages were left out.
     pub dropped: usize,
-    /// Something was left out for want of room: messages, or examples.
+    /// Not all of it fitted. Examples or messages were left out, or what has to go in is too long
+    /// by itself.
     pub short: bool,
     pub warnings: Vec<Warning>,
     /// The variables its macros left behind, where they changed any. They count from when the
@@ -126,7 +83,6 @@ struct Aside {
 }
 
 const NEW_CHAT: &str = "[Start a new Chat]";
-const NEW_EXAMPLE: &str = "[Example Chat]";
 const NUDGE: &str = "[Continue your last message without repeating its original content.]";
 const IMPERSONATE: &str = "[Write your next reply from the point of view of {{user}}, using the chat history so far as a guideline for the writing style of {{user}}. Don't write as {{char}} or system. Don't describe actions of {{char}}.]";
 
@@ -134,10 +90,10 @@ const IMPERSONATE: &str = "[Write your next reply from the point of view of {{us
 const DEPTH: i64 = 4;
 const ORDER: f64 = 100.0;
 
-struct Build<'a> {
-    parts: &'a Parts<'a>,
-    counter: &'a Counter,
-    runtime: Runtime,
+pub(super) struct Build<'a> {
+    pub parts: &'a Parts<'a>,
+    pub counter: &'a Counter,
+    pub runtime: Runtime,
     sizes: BTreeMap<String, usize>,
     slots: Vec<Slot>,
     /// Where the messages go, once the preset has said.
@@ -182,16 +138,16 @@ struct Frame {
     asides: Vec<Aside>,
 }
 
-fn message(role: Role, text: impl Into<String>, from: &str) -> Message {
+pub(super) fn message(role: Role, text: impl Into<String>, from: &str) -> Message {
     Message { role, text: text.into(), name: None, from: vec![from.to_owned()] }
 }
 
-fn blank(text: &str) -> bool {
+pub(super) fn blank(text: &str) -> bool {
     js::trim(text).is_empty()
 }
 
 impl Build<'_> {
-    fn fill(&mut self, text: &str, source: &str) -> String {
+    pub(super) fn fill(&mut self, text: &str, source: &str) -> String {
         let scene = self.parts.scene;
         // Most messages have none.
         if !text.contains("{{") && !text.contains('<') {
@@ -451,7 +407,7 @@ impl Build<'_> {
     }
 
     /// A line of the preset's own, unless its box is empty.
-    fn own(&mut self, key: &str, otherwise: &'static str, from: &str) -> Option<Message> {
+    pub(super) fn own(&mut self, key: &str, otherwise: &'static str, from: &str) -> Option<Message> {
         let words = self.words(key, otherwise);
         let words = self.fill(&words, from);
         (!blank(&words)).then(|| message(Role::System, words, from))
@@ -642,145 +598,6 @@ impl Build<'_> {
             global: global_changed.then_some(global),
         }
     }
-
-    /// The card's example messages, block by block, each with the preset's line in front.
-    fn examples(&mut self) -> Vec<Vec<Message>> {
-        let raw = self.parts.scene.environment.example_messages.clone();
-        let mut blocks: Vec<Vec<Message>> = Vec::new();
-        for block in example_blocks(&raw) {
-            let mut messages = Vec::new();
-            for (yours, text) in block {
-                let text = self.fill(text, "dialogueExamples");
-                if !text.is_empty() {
-                    let name = if yours { "example_user" } else { "example_assistant" };
-                    messages.push(Message {
-                        name: Some(name.to_owned()),
-                        ..message(Role::System, text, "dialogueExamples")
-                    });
-                }
-            }
-            if !messages.is_empty() {
-                blocks.push(messages);
-            }
-        }
-        if let Some(line) = self.own("new_example_chat_prompt", NEW_EXAMPLE, "newExampleChatPrompt") {
-            let line = Message { from: vec!["dialogueExamples".into()], ..line };
-            blocks.iter_mut().for_each(|block| block.insert(0, line.clone()));
-        }
-        blocks
-    }
-
-    /// The messages that fit, from the newest back.
-    fn pack(&mut self, room: Option<usize>, used: usize) -> History {
-        let parts = self.parts;
-        let visible: Vec<&chat::Message> = parts.messages.iter().filter(|message| !message.hidden).collect();
-
-        // Over all of it, whether it fits or not: a script for the last three messages means those.
-        let depths = regex::depths(visible.iter().map(|m| (false, m.text())), parts.kind == Kind::Continue);
-        let scripts: Vec<Script> =
-            parts.scripts.iter().filter(|script| script.prompt_only && !script.disabled).cloned().collect();
-        let mut patterns = Patterns::default();
-        let free = room.map(|room| room as i64 - used as i64);
-        let mut used = used;
-        let mut packed: Vec<(usize, Message)> = Vec::new();
-        let mut dropped = 0;
-        for (i, said) in visible.iter().enumerate().rev() {
-            let mut text = self.fill(said.text(), &format!("message:{}", said.id));
-            if !scripts.is_empty() {
-                // After the macros, so that a pattern meets what the model will read.
-                let placement = if said.yours { placement::USER } else { placement::CHARACTER };
-                let at = At { on: On::Prompt, placement, depth: depths[i] };
-                text = regex::apply(&text, &scripts, at, &mut InPrompt(self), &mut patterns);
-            }
-            // Looked at only now: a script can hide a message by leaving nothing of it.
-            if blank(&text) {
-                continue;
-            }
-            let mut message = message(if said.yours { Role::User } else { Role::Assistant }, text, HISTORY);
-            if parts.preset.names_in_text() {
-                message.text = format!("{}: {}", said.name, message.text);
-            } else if parts.preset.names_beside() {
-                message.name = name_beside(&said.name);
-            }
-            let cost = self.counter.message(&message);
-            if !packed.is_empty() && room.is_some_and(|room| used + cost > room) {
-                dropped = i + 1;
-                break;
-            }
-            used += cost;
-            packed.push((i, message));
-        }
-        packed.reverse();
-
-        if dropped > 0
-            && let (Some(room), Some(free)) = (room, free)
-        {
-            // Never past your own last message that fits, or a reply would answer nothing.
-            let last = packed.iter().rfind(|(i, _)| visible[*i].yours).or(packed.last()).map_or(0, |(i, _)| *i);
-            dropped = start(&visible, dropped, last, room, free);
-            packed.retain(|(i, _)| *i >= dropped);
-        }
-        History { messages: packed.into_iter().map(|(_, message)| message).collect(), dropped }
-    }
-}
-
-#[derive(Default)]
-struct History {
-    messages: Vec<Message>,
-    /// How many of the oldest aren't in it.
-    dropped: usize,
-}
-
-/// A name in the characters the format allows for one, and no more of them.
-fn name_beside(name: &str) -> Option<String> {
-    let units = name.encode_utf16().map(|unit| match u8::try_from(unit) {
-        Ok(byte) if byte.is_ascii_alphanumeric() => char::from(byte),
-        _ => '_',
-    });
-    Some(units.take(64).collect::<String>()).filter(|name| !name.is_empty())
-}
-
-/// Macros in a script that runs on the prompt. A `{{setvar}}` in one really sets the variable, as
-/// everywhere else in a prompt.
-struct InPrompt<'b, 'a>(&'b mut Build<'a>);
-
-impl Macros for InPrompt<'_, '_> {
-    fn expand(&mut self, text: &str, source: &str) -> String {
-        self.0.fill(text, source)
-    }
-
-    fn expand_escaped(&mut self, text: &str, source: &str) -> String {
-        let scene = self.0.parts.scene;
-        let runtime = &mut self.0.runtime;
-        substitute_with(text, &scene.environment, &scene.seed, runtime, source, Some(&regex::escape))
-    }
-}
-
-/// Splits a card's example messages at every `<START>`, and each block where a line begins with
-/// `{{user}}:` or `{{char}}:`. Lines before the first of those belong to nobody and are left out.
-fn example_blocks(raw: &str) -> Vec<Vec<(bool, &str)>> {
-    static START: LazyLock<Regex> = LazyLock::new(|| Regex::with_flags("<START>", "i").expect("a pattern of our own"));
-    static SPEAKER: LazyLock<Regex> = LazyLock::new(|| {
-        let pattern = r"^\s*(?:\{\{(user|char)\}\}|<(user|bot|char)>)\s*:";
-        Regex::with_flags(pattern, "im").expect("a pattern of our own")
-    });
-    let mut out = Vec::new();
-    let mut from = 0;
-    let ends = START.find_iter(raw).map(|found| found.range()).chain(std::iter::once(raw.len()..raw.len()));
-    for end in ends {
-        let block = js::trim(&raw[from..end.start]);
-        from = end.end;
-        let lines: Vec<_> = SPEAKER
-            .find_iter(block)
-            .map(|found| {
-                let who = found.group(1).or_else(|| found.group(2)).map_or("", |who| &block[who]);
-                (found.start(), found.end(), who.eq_ignore_ascii_case("user"))
-            })
-            .collect();
-        let ends = lines.iter().skip(1).map(|(start, ..)| *start).chain([block.len()]);
-        out.push(lines.iter().zip(ends).map(|((_, from, yours), to)| (*yours, js::trim(&block[*from..to]))).collect());
-    }
-    out
 }
 
 /// Joins system messages that follow each other, for a preset that asks for it. A name between two

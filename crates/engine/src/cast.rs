@@ -150,7 +150,7 @@ impl Cast {
     pub fn ask(&self, chat: &Chat, wanted: &Wanted, shelf: &Shelf, model: &Model, counter: &Counter) -> Option<Ready> {
         let (Some(_), Some(preset)) = (&self.character, &self.preset) else { return None };
         let settings = &shelf.settings;
-        let (kind, messages) = wanted.kind.from(&chat.messages)?;
+        let (kind, messages) = wanted.kind.basis(&chat.messages)?;
         let mut scene = self.scene(chat, settings);
         model.id().clone_into(&mut scene.environment.model);
         if let Some(window) = model.context() {
@@ -183,10 +183,8 @@ impl Cast {
         let (prompt, lore) = fit(&parts, &search, model.context(), counter);
 
         let marks = cache_marks(&prompt.messages, marks_end(kind, &chat.messages));
-        let effort = settings.chat_model().filter(|pick| pick.model == model.id());
         let ask = Ask {
             preset,
-            effort: effort.and_then(|pick| settings.chat_effort(&pick)),
             replies: replies(kind, preset),
             marks: &marks,
             keep: Keep::FiveMinutes,

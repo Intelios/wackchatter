@@ -14,15 +14,17 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::Instant;
 
-use serde_json::{Map, Value};
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
+use wackchatter_engine::cast::{Cast, Shelf, Wanted};
 use wackchatter_engine::cocreator::{CARD, Desk, Entry, Event, Kind, Writer, run};
-use wackchatter_engine::model::{Ask, Model};
+use wackchatter_engine::model::Model;
 use wackchatter_library::{Library, copy, sample};
+use wackchatter_story::chat::{Chat, Message, Swipe};
 use wackchatter_story::draft::Draft;
 use wackchatter_story::preset::{Effort, Preset};
-use wackchatter_story::prompt::{HISTORY, Message, Role, cache_marks};
-use wackcore::{Delta, Details, Keep, answer_with_retry};
+use wackchatter_story::tokens::{Counter, Encoding};
+use wackcore::{Delta, Details, answer_with_retry};
 
 type Turn = (Option<fn(&mut Desk)>, &'static str);
 
@@ -161,7 +163,7 @@ async fn main() {
     let bill = match &*arguments.0[0] {
         "card" => cocreate(&model, effort, Kind::Card, &arguments).await,
         "preset" => cocreate(&model, effort, Kind::Preset, &arguments).await,
-        "chat" => chat(&model, effort, &arguments).await,
+        "chat" => chat(&model.with_effort(effort), &arguments).await,
         other => panic!("{other} is neither card, preset nor chat"),
     };
     println!("\n{} tokens in, {}. ${:.4}", bill.sent, share(bill.read, bill.sent), bill.cost);
@@ -244,50 +246,33 @@ fn happened(entries: &[Entry], quiet: bool) {
 
 /// A chat of sixty messages, a card and a large preset. Every turn something changes near the end
 /// of the prompt, as an author's note does.
-///
-/// The prompt is put together by hand, and will be by the prompt engine once that is ported.
-async fn chat(model: &Model, effort: Option<Effort>, arguments: &Arguments) -> Bill {
+async fn chat(model: &Model, arguments: &Arguments) -> Bill {
     let folder = std::env::temp_dir().join(format!("wackchatter-live-{}", std::process::id()));
     let library = sample::write(&folder, false).unwrap();
-    let chat = library.chats().unwrap().get(sample::LONG).unwrap().unwrap();
-    let card = library.character(&chat.character).unwrap().unwrap().card;
-    let preset = library.preset(sample::LONG_EVENINGS).unwrap().unwrap();
+    let mut chat = library.chats().unwrap().get(sample::LONG).unwrap().unwrap();
+    let shelf = Shelf::new(library).unwrap();
+    let mut cast = Cast::read(&chat, &shelf);
     std::fs::remove_dir_all(&folder).unwrap();
 
-    let name =
-        |raw: &Map<String, Value>, key: &str| raw.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
-    let card = card.data();
-    let character = name(card, "name");
-    let system = |from: &str, text: String| Message {
-        role: Role::System,
-        text: text.replace("{{char}}", &character).replace("{{user}}", "Sam"),
-        name: None,
-        from: vec![from.into()],
-    };
-    let line = |yours: bool, text: &str| Message {
-        role: if yours { Role::User } else { Role::Assistant },
-        text: text.into(),
-        name: None,
-        from: vec![HISTORY.into()],
-    };
-    let on = preset.prompts().filter(|(_, on)| *on).map(|(prompt, _)| prompt);
-    let mut fixed: Vec<Message> =
-        on.map(|prompt| system(&name(prompt, "identifier"), name(prompt, "content"))).collect();
-    fixed.extend(["description", "personality", "scenario"].map(|field| system(field, name(card, field))));
-    fixed.retain(|message| !message.text.is_empty());
-    let mut history: Vec<Message> =
-        chat.messages[chat.messages.len() - 60..].iter().map(|message| line(message.yours, message.text())).collect();
+    chat.messages.drain(..chat.messages.len() - 60);
+    let character = cast.character.as_mut().unwrap();
+    let last = json!({ "post_history_instructions": "Write {{char}}'s next reply. Two short paragraphs at most." });
+    character.card = character.card.with(last.as_object().unwrap().clone());
+    let name = character.name().to_owned();
+    let counter = Counter::new(Encoding::of(model.id(), shelf.settings.tokenizer()));
 
     let mut bill = Bill::default();
     for (number, says) in CHAT_TURNS.into_iter().enumerate() {
-        history.push(line(true, says));
-        let mut prompt = [&fixed[..], &history[..]].concat();
+        let say = |chat: &mut Chat, yours: bool, name: &str, text: &str| {
+            let id = format!("turn-{}", chat.messages.len());
+            chat.messages.push(Message::new(id, name, yours, Swipe::new(text, "")));
+        };
+        say(&mut chat, true, "Sam", says);
         let note = format!("[It is {} minutes past eleven. The wind is getting up.]", 5 + 4 * number);
-        prompt.insert(prompt.len() - 1, system("authorsNote", note));
-        prompt.push(system("jailbreak", "Write {{char}}'s next reply. Two short paragraphs at most.".into()));
-        let marks = cache_marks(&prompt, false);
-        let ask = Ask { preset: &preset, effort, replies: 1, marks: &marks, keep: Keep::Hour, conversation: "live" };
-        let outgoing = model.ask(&prompt, &ask);
+        chat.metadata.insert("authorNote".into(), json!({ "text": note, "depth": 1 }));
+        let ready = cast.ask(&chat, &Wanted::default(), &shelf, model, &counter).unwrap();
+        println!("\n   {} tokens by our own count", ready.prompt.tokens);
+        let outgoing = ready.outgoing;
         let first = Mutex::new(None);
         let start = Instant::now();
         let arrivals = |_: Delta| {
@@ -297,7 +282,7 @@ async fn chat(model: &Model, effort: Option<Effort>, arguments: &Arguments) -> B
         let (request, extras) = (&outgoing.request, &outgoing.extras);
         let answer = answer_with_retry(model.provider(), request, extras, &arrivals, &notify, 6, None).await;
         println!(
-            "\n── {} ── after {:.1?}, {:.1?} to the first word\n   > {says}",
+            "── {} ── after {:.1?}, {:.1?} to the first word\n   > {says}",
             number + 1,
             start.elapsed(),
             first.into_inner().unwrap().unwrap_or_default()
@@ -309,7 +294,7 @@ async fn chat(model: &Model, effort: Option<Effort>, arguments: &Arguments) -> B
             println!("   {}", reply.trim().replace('\n', "\n   "));
         }
         println!("   It ended with {:?}.", answer.details.stop);
-        history.push(line(false, reply.trim()));
+        say(&mut chat, false, &name, reply.trim());
     }
     bill
 }

@@ -34,6 +34,9 @@ The designer's rule since 3.0: the app never holds a model back. It caps no repl
 | `cargo clippy --workspace --all-targets -- -D warnings` | Lints, as CI runs them. |
 | `cargo fmt` | Formatting, which CI checks. Never with `--all`: that rewrites WackCore too, while it is read from its folder. |
 | `bun tools/answers/run.ts ../WackChatter-3` | Asks 3.3's code for the answers the tests in `crates/story` and `crates/engine` compare with. |
+| `SEED=2 TIMES=20 ANSWERS=<folder> bun tools/answers/run.ts ../WackChatter-3`, then `ANSWERS=<folder> cargo test -p wackchatter-story --test answers` | Twenty times as many other questions, outside the repository. After changing anything those tests hold. Of the markdown ones, about 30 in 12,000 differ: scraps run together without a space. |
+| `bun tools/compare/run.ts <a copy of a library> ../WackChatter-3` | Whether both versions would send the same for every chat of a real library. It prints counts, never words. After changing anything about a prompt. |
+| `bun tools/words/run.ts <folder>` | Packs OpenAI's word lists for counting tokens. Only when they publish others. |
 | `cargo test --release -p wackchatter scroll_cost -- --ignored --nocapture` | What scrolling costs, frame by frame. `--profile quick` builds sooner and measures nearly the same. |
 | `RUNE_FRAME_LOG=frames.jsonl cargo run --profile quick -p wackchatter --features frame-log` | The real window, with what every frame of it took written to that file. |
 | `cargo run -p wackchatter -- --snap chat.png --scene chat --size 1680x1050 --settle` | A picture of a made-up chat, without a window. `--list-scenes` names the others. A release build doesn't have these flags. |
@@ -111,13 +114,17 @@ These rules were checked against SillyTavern where they apply. Breaking one corr
 - `{{roll}}` is droll's `NdM±K`, and the caps on dice and sides are mandatory.
 - Only `{{…}}` counts as an unresolved macro. It stays in the text and is reported.
 
-## Assembly (`shared/prompt/assemble.ts`)
+## Prompts (`story::prompt`, `engine::cast`)
 
-- The budget is `openai_max_context` minus the reply's reserve. History packs **newest first** and stops at the first message that doesn't fit. Once anything is dropped the start snaps forward to a stable boundary, about a tenth of the history's own room apart, so a full chat keeps its start for many turns and its cache survives. The snap never passes the latest message of yours that fitted.
+- **What fits is the model's to say.** `openai_max_context` stays in the preset for SillyTavern and is never read as a limit. The window comes from WackCore's catalogue, and where nobody knows it, everything goes in. Only when a chat has outgrown its model does anything give way: first lore beyond its share, then examples, then the oldest messages.
+- History packs **newest first**, and the newest message always goes. Once anything is dropped, the start snaps forward to a stable boundary, about a tenth of the history's own room apart, so a full chat keeps its start for many turns and its cache survives. The snap never passes the latest message of yours that fitted.
+- **Order matters, because macros leave variables behind.** Prompts are filled in the preset's order, then what goes in at a depth, then the examples, then the messages from the newest back.
 - `injection_position: ABSOLUTE` goes in at `injection_depth` (0 is after the last message). Ties go by `injection_order`, low to high, then assistant, user, system.
-- A card's `system_prompt` and `post_history_instructions` override `main` and `jailbreak` unless `forbid_overrides`. `is_system` is hidden from the prompt and still shown.
+- A card's `system_prompt` and `post_history_instructions` override `main` and `jailbreak` unless `forbid_overrides`, and `{{original}}` in them is the preset's text, once. `is_system` is hidden from the prompt and still shown.
 - `continue` reshapes the finished array: `continue_prefill` moves the partial reply to the end, otherwise `continue_nudge_prompt` is appended. `continue_postfix` is the join.
-- Guidance is a depth injection, `{{input}}` a macro of one request, standing guides live in the chat's metadata, and both go in last. Impersonate appends `impersonation_prompt` **dead last** and writes to the composer. Recap uses no card, persona, lore, memory or macros.
+- Guidance is a depth injection, `{{input}}` a macro of one request, standing guides live in the chat's metadata, and both go in last. Impersonate appends `impersonation_prompt` **dead last** and writes to the composer. Recap (`shared/chat/recap.ts`) uses no card, persona, lore, memory or macros.
+- Where it differs from 3.3 on purpose, `prompt/build/tests.rs` says so. Anything else is a mistake.
+- `story::tokens` counts exactly for OpenAI's models. For all others it is a guess, as in SillyTavern, and what the provider reports afterwards is the truth.
 
 ## Regex scripts (`story::regex`)
 
@@ -128,13 +135,15 @@ These rules were checked against SillyTavern where they apply. Breaking one corr
 - They run **after** macros. A message they empty is dropped from the prompt.
 - Not wired: slash commands, lore, scripts embedded in cards, and text that is still streaming.
 
-## Lorebooks (`shared/worldinfo/`)
+## Lorebooks (`story::lore`)
 
 - A card's `character_book` (`entries` as a list) and a standalone book (`entries` keyed by uid) differ: `key`↔`keys`, `keysecondary`↔`secondary_keys`, `order`↔`insertion_order`, `disable`↔`!enabled`. **Everything else lives in `entries[i].extensions`**, `useProbability` and `selectiveLogic` included. Those spellings are load-bearing.
 - **`extensions.position` wins on read.** Writing a card's book starts from the original data so unknown keys survive. The next uid is one past the highest in the live entries **and** the original data.
 - `order` is a **weight** (higher is closer to the chat); `displayIndex` is a **position in the list**.
 - The scan joins messages newest first with `\n\x01` and starts with `\x01`, which whole-word matching depends on. `vectorized: true` leaves an entry out.
 - Chance is seeded on the chat and its last message of yours, so a swipe sees the same lore, and a skipped draw isn't used up.
+- **All the lore a chat sets off goes in.** `worldInfo.budget`, a share of the window, only holds when the whole prompt doesn't fit. `budgetCap` is a limit somebody set themselves, and always holds.
+- Not ported yet: how the editor splits and joins keys (`shared/worldinfo/keys.ts`).
 - `use_regex` is written and ignored: a key is a regex when it reads as `/…/flags`.
 
 ## Messages

@@ -1,11 +1,54 @@
-//! What goes into a prompt beside the preset, the card and the messages: memory, notes and
-//! guidance. They belong to a chat or to the app, and say themselves where they go.
+//! What a prompt can be for, and what goes into it beside the preset, the card and the messages:
+//! memory, notes and guidance. Those belong to a chat or to the app, and say themselves where they
+//! go.
 
 use serde_json::Value;
 
 use super::Role;
 use crate::chat;
 use crate::js;
+
+/// What a reply is asked for as. A preset can have prompts that only go with some of these.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Kind {
+    #[default]
+    Send,
+    /// Another take on the last reply.
+    Swipe,
+    /// The last reply again, in its place.
+    Regenerate,
+    /// More of the last reply.
+    Continue,
+    /// The next message, written as you.
+    Impersonate,
+}
+
+impl Kind {
+    /// What a preset calls it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Send => "normal",
+            Self::Swipe => "swipe",
+            Self::Regenerate => "regenerate",
+            Self::Continue => "continue",
+            Self::Impersonate => "impersonate",
+        }
+    }
+
+    /// The messages a reply of this kind goes on from, and what it is really asked for as. `None`
+    /// where there is no reply to take again or to carry on.
+    pub fn basis(self, messages: &[chat::Message]) -> Option<(Self, &[chat::Message])> {
+        let reply = messages.last().is_some_and(|last| !last.yours);
+        match self {
+            Self::Send | Self::Impersonate => Some((self, messages)),
+            // The last try came to nothing, or its reply was deleted.
+            Self::Regenerate if !messages.is_empty() && !reply => Some((Self::Send, messages)),
+            _ if !reply => None,
+            Self::Continue => Some((self, messages)),
+            Self::Swipe | Self::Regenerate => Some((self, &messages[..messages.len() - 1])),
+        }
+    }
+}
 
 /// Where something goes that no preset has a place for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

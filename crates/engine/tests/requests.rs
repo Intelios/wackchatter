@@ -277,6 +277,7 @@ fn text(message: &Value) -> &str {
 fn ours(case: &Value) -> Value {
     let connection = Connection::read(&case["connection"]).unwrap();
     let model = Model::new(&connection, None, case["model"].as_str().unwrap()).unwrap();
+    let model = model.with_effort(case["effort"].as_str().and_then(Effort::read));
     let preset = Preset::read(case["preset"].clone()).unwrap();
     let messages = case["body"]["messages"].as_array().unwrap();
     let prompt = messages.iter().zip(case["origins"].as_array().unwrap()).map(|(message, from)| Message {
@@ -315,7 +316,6 @@ fn ours(case: &Value) -> Value {
         &prompt,
         &Ask {
             preset: &preset,
-            effort: case["effort"].as_str().and_then(Effort::read),
             replies: replies(kind, &preset),
             marks: &marks,
             keep: Keep::FiveMinutes,
