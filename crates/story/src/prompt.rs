@@ -6,11 +6,20 @@
 //! history move on, so the marks go where it won't change. 3.3 measured the difference: marked at
 //! the end alone, a chat writes its whole prompt again every turn and reads none of it.
 
+mod build;
+mod fit;
+mod parts;
+mod stable;
+
 use std::collections::HashSet;
 
 use serde_json::Value;
 
 use crate::chat;
+
+pub use build::{Kind, Parts, Prompt, build};
+pub use fit::fit;
+pub use parts::{Guidance, Guide, Memory, Note, PersonaPlace, Place};
 
 /// The part of a prompt that is the chat itself, by the name presets have for it.
 pub const HISTORY: &str = "chatHistory";
@@ -20,6 +29,25 @@ pub enum Role {
     System,
     User,
     Assistant,
+}
+
+impl Role {
+    pub fn read(word: &str) -> Option<Self> {
+        Some(match word {
+            "system" => Self::System,
+            "user" => Self::User,
+            "assistant" => Self::Assistant,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::User => "user",
+            Self::Assistant => "assistant",
+        }
+    }
 }
 
 /// One message of a prompt.
@@ -36,7 +64,7 @@ pub struct Message {
 
 impl Message {
     /// A message of the chat as it is, with nothing joined to it.
-    fn is_history(&self) -> bool {
+    pub fn is_history(&self) -> bool {
         matches!(&*self.from, [from] if from == HISTORY)
     }
 }
@@ -104,23 +132,15 @@ pub fn asked_again(messages: &[chat::Message]) -> Option<f64> {
     (!replies.is_empty()).then(|| again as f64 / replies.len() as f64)
 }
 
-/// What asking for a reply is, to the cache.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Turn {
-    /// A new message was sent. Its reply may be asked for again.
-    New,
-    /// The same prompt again: another take, or the reply replaced.
-    Again,
-    /// A prompt nothing sends twice: carrying a reply on, or writing as the person.
-    Once,
-}
-
 /// Whether the end of a chat's prompt is worth marking.
-pub fn marks_end(turn: Turn, messages: &[chat::Message]) -> bool {
-    match turn {
-        Turn::New => asked_again(messages).is_some_and(|share| share > BREAK_EVEN),
-        Turn::Again => true,
-        Turn::Once => false,
+pub fn marks_end(kind: Kind, messages: &[chat::Message]) -> bool {
+    match kind {
+        // Its reply may be asked for again.
+        Kind::Send => asked_again(messages).is_some_and(|share| share > BREAK_EVEN),
+        // The prompt that made the last reply, once more.
+        Kind::Swipe | Kind::Regenerate => true,
+        // Nothing sends these twice.
+        Kind::Continue | Kind::Impersonate => false,
     }
 }
 
@@ -182,10 +202,10 @@ mod tests {
             let requests = |i| if i < again { reply(&["a", "b"]) } else { reply(&["a"]) };
             (0..10).map(requests).collect::<Vec<_>>()
         };
-        assert!(!marks_end(Turn::New, &chat(2)));
-        assert!(marks_end(Turn::New, &chat(3)));
-        assert!(!marks_end(Turn::New, &[]), "a new chat has nothing to go by");
-        assert!(marks_end(Turn::Again, &[]));
-        assert!(!marks_end(Turn::Once, &chat(10)));
+        assert!(!marks_end(Kind::Send, &chat(2)));
+        assert!(marks_end(Kind::Send, &chat(3)));
+        assert!(!marks_end(Kind::Send, &[]), "a new chat has nothing to go by");
+        assert!(marks_end(Kind::Swipe, &[]));
+        assert!(!marks_end(Kind::Continue, &chat(10)));
     }
 }

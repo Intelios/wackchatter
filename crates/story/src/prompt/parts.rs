@@ -1,0 +1,202 @@
+//! What goes into a prompt beside the preset, the card and the messages: memory, notes and
+//! guidance. They belong to a chat or to the app, and say themselves where they go.
+
+use serde_json::Value;
+
+use super::Role;
+use crate::chat;
+use crate::js;
+
+/// Where something goes that no preset has a place for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Place {
+    /// In front of the prompt it belongs to: the scenario for a note, the main prompt for memory.
+    Before,
+    After,
+    /// Among the messages, with this many after it.
+    Depth(i64),
+    #[default]
+    Nowhere,
+}
+
+/// The persona's description, in the place the persona names.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PersonaPlace {
+    /// Where the preset has it.
+    #[default]
+    Prompt,
+    /// In the author's note, in front of the rest or after it.
+    NoteTop,
+    NoteBottom,
+    Depth(i64, Role),
+    /// Only where `{{persona}}` is.
+    Nowhere,
+}
+
+impl PersonaPlace {
+    /// Reads it from a saved persona.
+    pub fn read(persona: &Value) -> Self {
+        match text(persona, "position") {
+            Some("topAuthorNote") => Self::NoteTop,
+            Some("bottomAuthorNote") => Self::NoteBottom,
+            Some("atDepth") => Self::Depth(depth(persona, "depth", 2), role(persona, "role")),
+            Some("none") => Self::Nowhere,
+            _ => Self::Prompt,
+        }
+    }
+}
+
+/// The author's note: said again and again near the end, so that it isn't forgotten.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Note {
+    pub text: String,
+    /// How many messages of yours from one time to the next. Nought is never.
+    pub every: f64,
+    pub place: Place,
+    pub role: Role,
+}
+
+impl Default for Note {
+    fn default() -> Self {
+        Self::read(&Value::Null)
+    }
+}
+
+impl Note {
+    /// Reads it from a chat's details.
+    pub fn read(note: &Value) -> Self {
+        Self {
+            text: text(note, "text").unwrap_or_default().to_owned(),
+            every: note.get("interval").and_then(Value::as_f64).unwrap_or(1.0),
+            place: match text(note, "position") {
+                Some("beforeScenario") => Place::Before,
+                Some("afterScenario") => Place::After,
+                _ => Place::Depth(depth(note, "depth", 4)),
+            },
+            role: role(note, "role"),
+        }
+    }
+
+    /// What it says this time, with a persona that wants to be in it. Often nothing.
+    pub(super) fn says(&self, messages: &[chat::Message], place: PersonaPlace, persona: &str) -> String {
+        let yours = messages.iter().filter(|message| message.yours).count();
+        let every = self.every.floor().max(1.0) as usize;
+        if self.every <= 0.0 || yours == 0 || !yours.is_multiple_of(every) {
+            return String::new();
+        }
+        let persona = |wanted| if place == wanted { persona } else { "" };
+        let parts = [persona(PersonaPlace::NoteTop), &self.text, persona(PersonaPlace::NoteBottom)];
+        parts.into_iter().filter(|part| !js::trim(part).is_empty()).collect::<Vec<_>>().join("\n")
+    }
+}
+
+/// What happened before the messages that are sent: a summary, or what Nexus remembers of it.
+/// There is only ever one of the two. Both would tell the model the same events twice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Memory {
+    /// `summary` or `memories`: the macro that stands for the text, and what its part is called.
+    pub name: &'static str,
+    pub text: String,
+    /// What goes around it.
+    pub template: String,
+    pub place: Place,
+    pub role: Role,
+}
+
+impl Memory {
+    /// A chat's summary. `None` when it has none.
+    pub fn summary(summary: &Value, settings: &Value) -> Option<Self> {
+        let text = text(summary, "text")?;
+        Self::read("summary", text, settings, "[Summary: {{summary}}]", "afterMain")
+    }
+
+    /// What Nexus found for this turn.
+    pub fn recalled(text: &str, settings: &Value) -> Option<Self> {
+        let around = "[Story knowledge. Respect chronology, attribution and who knows each fact.\n{{memories}}]";
+        // Among the messages, because it is another every turn: in front of the card it would cost
+        // the cache of everything after it.
+        Self::read("memories", text, settings, around, "atDepth")
+    }
+
+    fn read(name: &'static str, said: &str, settings: &Value, around: &str, otherwise: &str) -> Option<Self> {
+        let said = js::trim(said);
+        let place = |word: &str| {
+            Some(match word {
+                "beforeMain" => Place::Before,
+                "afterMain" => Place::After,
+                "atDepth" => Place::Depth(depth(settings, "depth", 2)),
+                "none" => Place::Nowhere,
+                _ => return None,
+            })
+        };
+        (!said.is_empty()).then(|| Self {
+            name,
+            text: said.to_owned(),
+            template: text(settings, "template").unwrap_or(around).to_owned(),
+            place: text(settings, "position").and_then(place).or_else(|| place(otherwise)).unwrap_or_default(),
+            role: role(settings, "role"),
+        })
+    }
+}
+
+/// How a reply is steered: by what is typed for this one, and by guides that stay.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Guidance {
+    /// What goes around the text typed for one reply, `{{input}}`.
+    pub template: String,
+    pub depth: i64,
+    pub role: Role,
+    pub guide_depth: i64,
+    pub guide_role: Role,
+}
+
+impl Default for Guidance {
+    fn default() -> Self {
+        Self::read(&Value::Null)
+    }
+}
+
+impl Guidance {
+    /// Reads it from the app's settings.
+    pub fn read(settings: &Value) -> Self {
+        let around = "[Take the following into special consideration for your next message: {{input}}]";
+        Self {
+            template: text(settings, "template").unwrap_or(around).to_owned(),
+            depth: depth(settings, "depth", 0),
+            role: role(settings, "role"),
+            guide_depth: depth(settings, "guideDepth", 1),
+            guide_role: role(settings, "guideRole"),
+        }
+    }
+}
+
+/// An instruction that goes with every reply of a chat.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Guide {
+    pub id: String,
+    pub text: String,
+}
+
+impl Guide {
+    /// Reads those of a chat that are switched on.
+    pub fn read(guides: &Value) -> Vec<Self> {
+        let on = guides.as_array().into_iter().flatten().filter(|guide| guide.get("enabled").is_some_and(js::truthy));
+        on.map(|guide| Self {
+            id: text(guide, "id").unwrap_or_default().to_owned(),
+            text: text(guide, "text").unwrap_or_default().to_owned(),
+        })
+        .collect()
+    }
+}
+
+fn text<'v>(value: &'v Value, key: &str) -> Option<&'v str> {
+    value.get(key).and_then(Value::as_str)
+}
+
+fn depth(value: &Value, key: &str, otherwise: i64) -> i64 {
+    value.get(key).and_then(Value::as_f64).map_or(otherwise, |depth| depth.floor().max(0.0) as i64)
+}
+
+fn role(value: &Value, key: &str) -> Role {
+    text(value, key).and_then(Role::read).unwrap_or(Role::System)
+}

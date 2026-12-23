@@ -543,6 +543,98 @@ await save(
   }),
 );
 
+// --- Prompts ---
+
+const { assemblePrompt } = await from('shared/prompt/assemble.ts');
+const WORDING = [
+  'Keep the lamp lit.', 'Write as {{char}}.', '{{user}} rows.', 'The tide', '\n', '\n\n', ' ', '{{setvar::mood::calm}}', '{{setvar::mood::storm}}', '{{getvar::mood}}',
+  '{{addvar::n::1}}', '{{getvar::n}}', '{{incvar::n}}', '{{setglobalvar::g::{{x}}', '{{setglobalvar::g::2}}', '{{getglobalvar::g}}', '{{pick::red::green::blue}}', '{{nope}}', '{{NOPE}}',
+  '{{lastMessage}}', '{{lastUserMessage}}', '{{lastCharMessage}}', '{{persona}}', '{{scenario}}', '{{personality}}', '{{maxPrompt}}', '{{// a note}}', '{{trim}}', '<USER>', '<BOT>',
+  '<rules>', '{{original}}', '{{input}}', '{{summary}}', '{{memories}}', '{{charPrompt}}', '灯台守', '😀', '*nods*', '"No," she said.', '{{noop}}',
+];
+const prose = (most: number) => many(1 + Math.floor(random() * most), () => pick(WORDING)).join(pick([' ', '', '\n']));
+const sometimes = (chance: number, make: () => string) => (random() < chance ? make() : '');
+const promptScript = (i: number) => ({
+  id: `s${i}`, scriptName: 's', findRegex: pick(['/lamp/g', 'the', '/[aeiou]/gi', '/^.*tide.*$/gm', '/{{char}}/g', '/[\\s\\S]*rows[\\s\\S]*/', 'nods', '/(\\w+) lit/']),
+  replaceString: pick(['', '', 'L', '**{{match}}**', '{{user}}$1', '{{setvar::mood::regex}}', '{{getvar::mood}}!']), trimStrings: pick([[], ['l'], ['{{char}}']]),
+  placement: pick([[1], [2], [1, 2], [2], [6]]), disabled: random() < 0.1, markdownOnly: random() < 0.3, promptOnly: random() < 0.85, runOnEdit: true, substituteRegex: pick([0, 0, 1, 2]),
+  minDepth: pick([null, null, 0, 1, -1]), maxDepth: pick([null, null, 0, 2, 5]),
+});
+await save('prompts', () => many(cases(250), (i) => {
+  const kind = pick(['normal', 'normal', 'normal', 'swipe', 'regenerate', 'continue', 'continue', 'impersonate']);
+  const prefill = random() < 0.4;
+  // Words of the character's after a reply that is carried on: a mistake of 3.3's, tested on its own.
+  const role = () => pick(kind === 'continue' && prefill ? ['system', 'user'] : ['system', 'user', 'assistant']);
+  const extras = (id: string) => ({
+    ...some(0.5, { role }),
+    ...some(0.15, { injection_position: () => 1 }),
+    ...some(0.3, { injection_depth: () => pick([0, 1, 2, 4, 50]), injection_order: () => pick([100, 99, 101, 5]), injection_position: () => pick([0, 0, 1]) }),
+    ...some(0.1, { injection_trigger: () => pick([['normal'], ['continue', 'swipe'], ['impersonate'], [], ['quiet']]), forbid_overrides: () => true }),
+    ...(id.startsWith('own') && random() < 0.1 ? { role: 'documentation' } : {}),
+  });
+  const built = DEFAULT_PROMPTS.map((prompt: any) => {
+    const fixed = ['chatHistory', 'dialogueExamples'].includes(prompt.identifier);
+    return { ...prompt, ...(prompt.marker ? {} : some(0.7, { content: () => prose(6) })), ...(fixed || random() < 0.6 ? {} : extras(prompt.identifier)) };
+  });
+  const own = many(Math.floor(random() * 4), (at) => ({ identifier: `own-${at}`, name: `Own ${at}`, content: sometimes(0.9, () => prose(8)), ...extras(`own-${at}`) }));
+  const prompts = [...built, ...own];
+  const order = (random() < 0.7 ? prompts : shuffled(prompts)).map((prompt: any) => ({
+    identifier: prompt.identifier, enabled: ['chatHistory', 'main'].includes(prompt.identifier) ? random() < 0.95 : random() < 0.85,
+  }));
+  const character = {
+    name: pick(['Mira', 'Mira Vale 灯']), description: sometimes(0.9, () => prose(8)), personality: `Dry. ${prose(2)}`, scenario: `An evening. ${prose(2)}`,
+    mes_example: sometimes(0.6, () => many(1 + Math.floor(random() * 6), () => pick([
+      '<START>\n', '<start>', '{{char}}: Hm. {{getvar::mood}}\n', '{{user}}: Well?\n', '<USER>: Old.\n', '  {{CHAR}} : Spaced.\n', '\n\n{{char}}:\n', 'Nobody says this.\n', '{{char}}: Two\nlines {{user}}: here.\n', '<BOT>:{{noop}}\n',
+    ])).join('')),
+    system_prompt: sometimes(0.3, () => `Card: {{original}} ${prose(3)} {{original}}`), post_history_instructions: sometimes(0.3, () => prose(5)),
+    creator_notes: 'Notes.', character_version: '1',
+  };
+  const raw = {
+    prompts, prompt_order: [{ character_id: 100001, order }], openai_max_context: pick([300, 600, 900, 1500, 100000, 100000]), openai_max_tokens: pick([10, 40, 300]), continue_prefill: prefill,
+    ...some(0.3, {
+      openai_max_tokens_unlimited: () => true, names_behavior: () => pick([-1, 0, 1, 2]), squash_system_messages: () => true, send_if_empty: () => pick(['', 'Go on.', '{{noop}}', '{{user}} waits.']),
+      wi_format: () => pick(['{0}', '[Lore: {0}]', '{0} and {0}']), personality_format: () => '[{{char}} is {{personality}}]', scenario_format: () => '[{{scenario}}]',
+      new_chat_prompt: () => pick(['', '[A new chat with {{user}}]']), new_example_chat_prompt: () => '[Example of {{char}}]', continue_nudge_prompt: () => pick(['', 'More of {{char}}.']),
+      continue_postfix: () => pick(['', '\n', ' ']), impersonation_prompt: () => pick(['', '{{noop}}', 'Write as {{user}}. {{getvar::mood}}']),
+    }),
+  };
+  const preset = normalizePreset(structuredClone(raw));
+  const persona = random() < 0.2 ? null : {
+    id: 'p', name: pick(['Sam', 'Sam', 'Łucja of the Long Pier, Keeper of the Lamp and of Everything Else Besides']), description: sometimes(0.85, () => prose(4)), ...some(0.5, { position: () => pick(['inPrompt', 'topAuthorNote', 'bottomAuthorNote', 'atDepth', 'none']), depth: () => pick([0, 1, 3]), role }),
+  };
+  const count = Math.floor(random() ** 2 * 24);
+  const messages = many(count, (at) => ({
+    id: `m${at}`, name: at % 2 ? persona?.name ?? 'You there!' : character.name, is_user: at % 2 === 1 ? random() < 0.95 : random() < 0.05, is_system: random() < 0.06,
+    mes: random() < 0.05 ? pick(['', ' \n']) : prose(at % 7 === 3 ? 60 : 10),
+  }));
+  // Only a reply with something in it is ever carried on.
+  if (kind === 'continue') messages.push({ id: 'last', name: character.name, is_user: false, is_system: false, mes: `The lamp ${prose(4)}` });
+  const lore = { before: sometimes(0.4, () => prose(5)), after: sometimes(0.3, () => prose(5)), depth: random() < 0.3 ? many(3, () => ({ depth: pick([0, 1, 4]), order: pick([100, 100, 7]), role: role(), content: sometimes(0.9, () => prose(3)) })) : [] };
+  const note = random() < 0.35 ? { text: sometimes(0.9, () => prose(4)), ...some(0.6, { interval: () => pick([1, 1, 2, 3, 0]), position: () => pick(['beforeScenario', 'afterScenario', 'atDepth']), depth: () => pick([0, 2, 4]), role }) } : undefined;
+  const memoryMode = pick(['classic', 'classic', 'nexus', 'off']);
+  const slot = some(0.6, { template: () => pick(['[{{summary}}{{memories}}]', '{{noop}}', 'Before: {{summary}} {{memories}} {{getvar::mood}}']), position: () => pick(['none', 'beforeMain', 'afterMain', 'atDepth']), depth: () => pick([0, 2, 5]), role });
+  const memory = sometimes(0.5, () => ` ${prose(4)} `);
+  const guides = random() < 0.3 ? many(2, (at) => ({ id: `g${at}`, name: 'Guide', text: sometimes(0.9, () => prose(3)), enabled: random() < 0.8 })) : [];
+  const guidance = sometimes(0.25, () => prose(4));
+  const guidanceSettings = some(0.4, { template: () => pick(['Now: {{input}}', '{{input}} {{input}}']), depth: () => pick([0, 1, 3]), role, guideDepth: () => pick([0, 1, 3]), guideRole: role });
+  const scripts = random() < 0.35 ? many(1 + Math.floor(random() * 3), promptScript) : [];
+  const variables = some(0.5, { n: () => 3, mood: () => 'fair' });
+  const globals = some(0.5, { g: () => 'all' });
+  const impersonation = kind === 'impersonate' ? (preset.impersonation_prompt ?? '') : '';
+  const answer = assemblePrompt({
+    preset, character: character as any, persona: persona as any, messages: messages as any, generationType: kind as any,
+    worldInfoBefore: lore.before, worldInfoAfter: lore.after, worldInfoDepth: lore.depth as any, authorNote: note as any,
+    summary: memoryMode === 'classic' && memory ? ({ text: memory } as any) : undefined, summarySettings: slot as any, memoryMode: memoryMode as any, memoryText: memory, memorySettings: slot as any,
+    guides: guides as any, guidance, guidanceSettings: guidanceSettings as any, localVariables: variables as any, globalVariables: globals as any, countTokens: encodings.cl100k_base, seed: `chat-${i}`,
+    regexScripts: scripts as any, finalControls: impersonation.trim() ? [{ identifier: 'impersonate', role: 'system', content: impersonation, macros: true }] : undefined,
+  });
+  return {
+    seed: `chat-${i}`, kind, raw, character, persona, messages, lore, note, memoryMode, memory, slot, guides, guidance, guidanceSettings, scripts, variables, globals,
+    ok: answer.ok, sent: answer.messages.map((m: any, at: number) => [m.role, m.content, m.name ?? null, answer.origins[at]]), counts: answer.tokenCounts, total: answer.totalTokens, dropped: answer.droppedMessages,
+    warnings: answer.macroWarnings.map((w: any) => [w.macro, w.source]), local: answer.variableUpdates.localChanged ? answer.variableUpdates.local : null, global: answer.variableUpdates.globalChanged ? answer.variableUpdates.global : null,
+  };
+}));
+
 // --- Requests ---
 
 const { prepareChatRequest } = await from('src/features/chat/chatRequest.ts');

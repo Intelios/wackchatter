@@ -13,7 +13,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 use finl_unicode::categories::CharacterCategories;
 use rustc_hash::{FxBuildHasher, FxHashMap};
 
-use crate::prompt::{Message, Role};
+use crate::prompt::Message;
 
 /// What a request costs before anything is in it: the start of the reply.
 pub const REPLY: usize = 3;
@@ -92,13 +92,8 @@ impl Counter {
 
     /// The tokens a message takes: what it says, who says it, and three that hold it together.
     pub fn message(&self, message: &Message) -> usize {
-        let role = match message.role {
-            Role::System => "system",
-            Role::User => "user",
-            Role::Assistant => "assistant",
-        };
         let name = message.name.as_ref().map_or(0, |name| self.text(name) + 1);
-        3 + self.text(role) + self.text(&message.text) + name
+        3 + self.text(message.role.name()) + self.text(&message.text) + name
     }
 
     /// The tokens a whole request takes.

@@ -157,6 +157,16 @@ impl Preset {
         self.number("n").map_or(1, |n| n.clamp(1.0, 128.0) as u32)
     }
 
+    /// Whether every message begins with the name of who said it.
+    pub fn names_in_text(&self) -> bool {
+        self.number("names_behavior") == Some(2.0)
+    }
+
+    /// Whether the name goes beside the message instead, for the few models that have a place for it.
+    pub fn names_beside(&self) -> bool {
+        self.number("names_behavior") == Some(1.0)
+    }
+
     fn whole(&self, key: &str) -> Option<u64> {
         self.0.get(key).and_then(Value::as_f64).map(|n| n.max(0.0) as u64)
     }

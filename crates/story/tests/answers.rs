@@ -2,19 +2,24 @@
 //! down what it said. With `ANSWERS`, the questions come from another folder.
 
 use serde_json::{Value, json};
-use wackchatter_story::card::intro;
-use wackchatter_story::chat::{self, Swipe};
+use wackchatter_story::card::{Card, intro};
+use wackchatter_story::chat::{self, Chat, Swipe};
 use wackchatter_story::color::{self, Oklch, Rgb};
 use wackchatter_story::dialogue::speech;
 use wackchatter_story::js;
-use wackchatter_story::lore::{Book, Owner, Reason, Search, Settings, Source, Which, Why};
-use wackchatter_story::macros::{Environment, Moment, Runtime, Variable, Variables, substitute, substitute_with};
+use wackchatter_story::lore::{Book, Lore, Owner, Reason, Search, Settings, Source, Which, Why};
+use wackchatter_story::macros::{
+    Environment, Extra, Moment, Runtime, Variable, Variables, read_variables, substitute, substitute_with,
+};
 use wackchatter_story::markdown::{Block, Ink, Words, read};
 use wackchatter_story::palette::Palette;
 use wackchatter_story::preset::Preset;
-use wackchatter_story::prompt::{Message, Role};
+use wackchatter_story::prompt::{
+    Guidance, Guide, HISTORY, Injection, Kind, Memory, Message, Note, Parts, PersonaPlace, Role, build,
+};
 use wackchatter_story::random::Random;
 use wackchatter_story::regex::{Macros, Patterns, Script, escape, run};
+use wackchatter_story::scene::Scene;
 use wackchatter_story::tokens::{Counter, Encoding};
 
 /// Asks every question in a file, and shows the first few answers that differ.
@@ -160,7 +165,9 @@ fn environment() -> Environment {
         last_character_message: "hers".into(),
         max_context: Some(32_000),
         max_response: Some(900),
-        extra: [("original".into(), "ORIGINAL".into()), ("input".into(), "typed".into())].into(),
+        extra: [("original", "ORIGINAL"), ("input", "typed")]
+            .map(|(name, text)| (name.into(), Extra::Always(text.into())))
+            .into(),
     }
 }
 
@@ -252,13 +259,8 @@ fn tokens_are_counted_the_same() {
 }
 
 fn message(value: &Value) -> Message {
-    let role = match text(value, "role") {
-        "system" => Role::System,
-        "user" => Role::User,
-        _ => Role::Assistant,
-    };
     Message {
-        role,
+        role: Role::read(text(value, "role")).unwrap(),
         text: text(value, "content").into(),
         name: value["name"].as_str().map(str::to_owned),
         from: Vec::new(),
@@ -272,14 +274,6 @@ fn said(value: &Value) -> chat::Message {
         chat::Message::new(text(value, "id"), text(value, "name"), on("is_user"), Swipe::new(text(value, "mes"), ""));
     message.hidden = on("is_system");
     message
-}
-
-fn role(role: Role) -> &'static str {
-    match role {
-        Role::System => "system",
-        Role::User => "user",
-        Role::Assistant => "assistant",
-    }
 }
 
 #[test]
@@ -334,7 +328,7 @@ fn the_same_lore_comes_in() {
             [which(&skipped.entry), vec![json!(why), json!(tokens)]].concat()
         });
         let depth = lore.depths.iter().map(
-            |at| json!({ "depth": at.depth, "order": at.order as i64, "role": role(at.role), "content": at.text }),
+            |at| json!({ "depth": at.depth, "order": at.order as i64, "role": at.role.name(), "content": at.text }),
         );
         let ours = json!({
             "budget": budget, "before": lore.before, "after": lore.after, "depth": depth.collect::<Vec<_>>(),
@@ -385,5 +379,111 @@ fn a_book_reads_and_writes_the_same_in_both_shapes() {
         }
         same(&question, &compact(&file.to_json("A file")).as_str(), &text(answer, "file"))?;
         same(&question, &json!(book.add()), &answer["next"])
+    });
+}
+
+/// Everything a preset, a card, a persona, a chat and the app's settings can put into a prompt.
+#[test]
+fn prompts_come_out_the_same() {
+    let counter = Counter::new(Encoding::Cl100k);
+    ask("prompts", "prompts", |answer| {
+        let preset = Preset::read(answer["raw"].clone()).unwrap();
+        let card = Card::read(json!({ "spec": "chara_card_v2", "data": answer["character"] })).unwrap();
+        let persona = &answer["persona"];
+        let messages: Vec<_> = answer["messages"].as_array().unwrap().iter().map(said).collect();
+        let chat = Chat {
+            id: text(answer, "seed").into(),
+            character: "Mira.png".into(),
+            title: String::new(),
+            created: 0,
+            modified: 0,
+            revision: 0,
+            metadata: json!({ "variables": answer["variables"] }).as_object().unwrap().clone(),
+            messages: Vec::new(),
+        };
+        let name = persona["name"].as_str().filter(|name| !name.is_empty()).unwrap_or("User");
+        let description = persona["description"].as_str().unwrap_or_default();
+        let mut scene = Scene::new(Some(&card), Some((name, description)), &chat, &preset);
+        scene.global = read_variables(&answer["globals"]);
+
+        let lore = &answer["lore"];
+        let at = |at: &Value| Injection {
+            depth: at["depth"].as_i64().unwrap(),
+            order: at["order"].as_f64().unwrap(),
+            role: Role::read(text(at, "role")).unwrap(),
+            text: text(at, "content").into(),
+        };
+        let lore = Lore {
+            before: text(lore, "before").into(),
+            after: text(lore, "after").into(),
+            depths: lore["depth"].as_array().unwrap().iter().map(at).collect(),
+            ..Lore::default()
+        };
+        let slot = &answer["slot"];
+        let scripts: Vec<Script> = answer["scripts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|script| Script::read(script, text(script, "id")))
+            .collect();
+        let parts = Parts {
+            kind: match text(answer, "kind") {
+                "swipe" => Kind::Swipe,
+                "regenerate" => Kind::Regenerate,
+                "continue" => Kind::Continue,
+                "impersonate" => Kind::Impersonate,
+                _ => Kind::Send,
+            },
+            preset: &preset,
+            scene: &scene,
+            messages: &messages,
+            persona: PersonaPlace::read(persona),
+            note: Note::read(&answer["note"]),
+            memory: match text(answer, "memoryMode") {
+                "classic" => Memory::summary(&json!({ "text": answer["memory"] }), slot),
+                "nexus" => Memory::recalled(text(answer, "memory"), slot),
+                _ => None,
+            },
+            guides: Guide::read(&answer["guides"]),
+            steer: text(answer, "guidance").into(),
+            guidance: Guidance::read(&answer["guidanceSettings"]),
+            scripts: &scripts,
+        };
+        let room = preset.context().saturating_sub(preset.max_response()) as usize;
+        let ours = build(&parts, &lore, Some(room), &counter);
+
+        // 3.3 refuses when the fixed part alone is too long, and can leave out even the newest
+        // message. Here that one always goes, and the model's maker has the last word.
+        let sent = answer["sent"].as_array().unwrap();
+        let from_chat = |from: &str| from == HISTORY;
+        let has = ours.messages.iter().any(|message| message.from.iter().any(|from| from_chat(from)));
+        let had = sent.iter().any(|m| m[3].as_array().unwrap().iter().any(|from| from_chat(from.as_str().unwrap())));
+        if answer["ok"] == false || (has && !had) {
+            return if ours.short { Ok(()) } else { Err(format!("everything fits in {answer}")) };
+        }
+
+        // The order of the parts first: when that is off, every text after it is too.
+        let question = answer.to_string();
+        let order: Vec<Value> = ours.messages.iter().map(|m| json!([m.role.name(), m.from])).collect();
+        let theirs: Vec<Value> = sent.iter().map(|m| json!([m[0], m[3]])).collect();
+        same(&question, &json!(order).to_string(), &json!(theirs).to_string())?;
+        let words: Vec<Value> = ours.messages.iter().map(|m| json!([m.role.name(), m.text, m.name, m.from])).collect();
+        for (at, (ours, theirs)) in words.iter().zip(sent).enumerate() {
+            same(&format!("message {at} of {question}"), ours, theirs)?;
+        }
+        // 3.3 counts two things it can end up not sending: a note that comes out blank, and what
+        // it says for you in a preset that has no place for the chat.
+        let mut counts = answer["counts"].clone();
+        for (part, from) in [("authorNote", "authorNote"), ("emptyUserMessageReplacement", "sendIfEmpty")] {
+            if !theirs.iter().any(|m| m[1].as_array().unwrap().contains(&json!(from))) {
+                counts.as_object_mut().unwrap().remove(part);
+            }
+        }
+        same(&question, &json!(ours.parts), &counts)?;
+        same(&question, &json!([ours.tokens, ours.dropped]), &json!([answer["total"], answer["dropped"]]))?;
+        let warnings: Vec<Value> = ours.warnings.iter().map(|w| json!([w.text, w.source])).collect();
+        same(&question, &json!(warnings), &answer["warnings"])?;
+        same(&question, &json!(ours.local), &answer["local"])?;
+        same(&question, &json!(ours.global), &answer["global"])
     });
 }

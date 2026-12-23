@@ -34,9 +34,27 @@ pub struct Environment {
     pub last_character_message: String,
     pub max_context: Option<u64>,
     pub max_response: Option<u64>,
-    /// Macros of one request, by lowercase name: `{{original}}` where a card overrides a prompt,
+    /// Macros of one text, by lowercase name: `{{original}}` where a card overrides a prompt,
     /// `{{input}}` for a guided reply. They win over the built-in ones.
-    pub extra: BTreeMap<String, String>,
+    pub extra: BTreeMap<String, Extra>,
+}
+
+/// What a macro of one text stands for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Extra {
+    Always(String),
+    /// Goes in the first time it is named, and is empty from then on.
+    Once(String),
+}
+
+impl Environment {
+    /// The same with one more macro.
+    #[must_use]
+    pub fn with(&self, name: &str, extra: Extra) -> Self {
+        let mut environment = self.clone();
+        environment.extra.insert(name.to_owned(), extra);
+        environment
+    }
 }
 
 /// The time as the clock on the wall shows it.
@@ -204,12 +222,12 @@ pub fn substitute_with(
     }
 
     let mut out = String::with_capacity(text.len());
-    let mut picks = 0;
+    let mut pass = Pass::default();
     let mut rest = text.as_str();
     while let Some((before, body, after)) = next_macro(rest) {
         out.push_str(before);
         let whole = &rest[before.len()..rest.len() - after.len()];
-        match resolve(whole, body, environment, seed, runtime, source, &mut picks) {
+        match resolve(whole, body, environment, seed, runtime, source, &mut pass) {
             Some(value) => match finish {
                 Some(finish) => out.push_str(&finish(&value)),
                 None => out.push_str(&value),
@@ -294,6 +312,14 @@ fn trim_macro(text: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
+/// What has to be remembered from one macro of a text to the next.
+#[derive(Default)]
+struct Pass {
+    /// `{{pick}}`s so far. Two that are written alike still choose for themselves.
+    picks: u32,
+    used: HashSet<String>,
+}
+
 /// One macro, or `None` when nobody knows it.
 fn resolve(
     whole: &str,
@@ -302,7 +328,7 @@ fn resolve(
     seed: &str,
     runtime: &mut Runtime,
     source: &str,
-    picks: &mut u32,
+    pass: &mut Pass,
 ) -> Option<String> {
     let raw = js::trim(body);
     if raw.is_empty() {
@@ -332,8 +358,8 @@ fn resolve(
             if choices.is_empty() {
                 return Some(String::new());
             }
-            let key = format!("{seed}:{raw}:{picks}");
-            *picks += 1;
+            let key = format!("{seed}:{raw}:{}", pass.picks);
+            pass.picks += 1;
             choices[js::hash(&key) as usize % choices.len()].to_owned()
         }
         // By character, where 3.x went by UTF-16 unit and broke every emoji in half.
@@ -372,11 +398,21 @@ fn resolve(
             String::new()
         }
 
-        _ => match environment.extra.get(&name).cloned().or_else(|| value(&name, environment, runtime.now)) {
-            Some(value) => value,
+        _ => match environment.extra.get(&name) {
+            Some(Extra::Always(text)) => text.clone(),
+            Some(Extra::Once(text)) => {
+                if pass.used.insert(name) {
+                    text.clone()
+                } else {
+                    String::new()
+                }
+            }
             None => {
-                runtime.warn(whole, source);
-                return None;
+                let value = value(&name, environment, runtime.now);
+                if value.is_none() {
+                    runtime.warn(whole, source);
+                }
+                return value;
             }
         },
     })
@@ -532,7 +568,7 @@ mod tests {
             user: "Sam".into(),
             max_context: Some(8000),
             max_response: Some(500),
-            extra: BTreeMap::from([("original".into(), "the original".into())]),
+            extra: BTreeMap::from([("original".into(), Extra::Once("the original".into()))]),
             ..Environment::default()
         }
     }
