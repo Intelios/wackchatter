@@ -4,9 +4,10 @@
 //! persona, presets, backgrounds, `settings.json`, and the keys in `secrets.json`. The layout is
 //! 3.x's.
 //!
-//! For now a library is only ever read, but for a Co-Creator session's own [`Journal`]. [`copy`](fn@copy) is how a 3.x library gets here. It writes
-//! only to the copy, and leaves a `wackchatter.json` in it, without which nothing here opens a
-//! library: a 3.x one can't be opened by mistake.
+//! For now a library is only ever read, but for a Co-Creator session's own [`Journal`].
+//! [`copy`](fn@copy) is how a 3.x library gets here. It writes only to the copy, and leaves a
+//! `wackchatter.json` in it, without which nothing here opens a library: a 3.x one can't be opened
+//! by mistake.
 
 mod backup;
 mod characters;
@@ -28,7 +29,8 @@ pub use connections::{Connection, Key, Routing};
 pub use error::Error;
 pub use journal::Journal;
 pub use personas::Persona;
-pub use settings::Settings;
+pub use settings::{Pick, Settings};
+use wackchatter_story::lore::Book;
 use wackchatter_story::preset::Preset;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -105,10 +107,20 @@ impl Library {
 
     /// A preset by its id, which is its file's name without the ending.
     pub fn preset(&self, id: &str) -> Result<Option<Preset>> {
-        let Some(path) = file_in(&self.root.join("presets"), &format!("{id}.json")) else { return Ok(None) };
-        let text = std::fs::read_to_string(&path).map_err(Error::file(&path))?;
-        let preset = serde_json::from_str(&text).map_err(|error| Error::damaged(&path, error))?;
+        let Some((path, preset)) = self.json("presets", id)? else { return Ok(None) };
         Preset::read(preset).map(Some).ok_or_else(|| Error::damaged(&path, "it doesn't hold a preset"))
+    }
+
+    /// A lorebook by its id. That is its name too, by which a card can ask for it.
+    pub fn lorebook(&self, id: &str) -> Result<Option<Book>> {
+        Ok(self.json("lorebooks", id)?.map(|(_, book)| Book::read(&book, id)))
+    }
+
+    fn json(&self, folder: &str, id: &str) -> Result<Option<(PathBuf, serde_json::Value)>> {
+        let Some(path) = file_in(&self.root.join(folder), &format!("{id}.json")) else { return Ok(None) };
+        let text = std::fs::read_to_string(&path).map_err(Error::file(&path))?;
+        let json = wackchatter_story::js::parse(&text).map_err(|error| Error::damaged(&path, error))?;
+        Ok(Some((path, json)))
     }
 
     /// A background of the user's own, by the name in the settings.

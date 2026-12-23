@@ -1,0 +1,228 @@
+//! Everybody and everything a chat is played with, and the request for its next reply.
+//!
+//! Reading the files is one thing and putting a request together another. The first happens when a
+//! chat is opened or something it uses was changed, the second for every reply.
+
+use jiff::Zoned;
+use serde_json::Value;
+use wackchatter_library::{Character, Error, Library, Persona, Result, Settings};
+use wackchatter_story::chat::{Chat, Message, Sender};
+use wackchatter_story::lore::{Book, Lore, Owner, Search, Source};
+use wackchatter_story::macros::Moment;
+use wackchatter_story::preset::Preset;
+use wackchatter_story::prompt::{Guide, Kind, Memory, Note, Parts, PersonaPlace, Prompt, cache_marks, fit, marks_end};
+use wackchatter_story::regex::Script;
+use wackchatter_story::scene::Scene;
+use wackchatter_story::tokens::Counter;
+use wackcore::Keep;
+
+use crate::model::{Ask, Model, Outgoing, replies};
+
+/// A library, with the parts every chat draws on read once.
+pub struct Shelf {
+    pub library: Library,
+    pub settings: Settings,
+    pub personas: Vec<Persona>,
+    pub scripts: Vec<Script>,
+}
+
+impl Shelf {
+    pub fn new(library: Library) -> Result<Self> {
+        let settings = library.settings()?;
+        Ok(Self { personas: library.personas()?, scripts: settings.regex_scripts(), settings, library })
+    }
+}
+
+/// Who and what one chat is played with, as their files have them.
+#[derive(Debug, Default)]
+pub struct Cast {
+    /// A chat can outlive its character. It is still worth reading.
+    pub character: Option<Character>,
+    pub persona: Option<Persona>,
+    pub preset: Option<Preset>,
+    books: Vec<(Owner, String, Book)>,
+    /// What couldn't be read. A chat goes on without it, and nobody should have to guess why.
+    pub problems: Vec<Error>,
+}
+
+impl Cast {
+    pub fn read(chat: &Chat, shelf: &Shelf) -> Self {
+        let mut cast = Self::default();
+        cast.character = cast.found(shelf.library.character(&chat.character));
+        cast.preset = shelf.settings.preset().and_then(|id| cast.found(shelf.library.preset(id)));
+        if let Sender::Persona(id) = chat.persona() {
+            cast.persona = shelf.personas.iter().find(|persona| persona.id == id).cloned();
+        }
+        cast.books = cast.lorebooks(shelf);
+        cast
+    }
+
+    fn found<T>(&mut self, read: Result<Option<T>>) -> Option<T> {
+        read.unwrap_or_else(|problem| {
+            self.problems.push(problem);
+            None
+        })
+    }
+
+    /// The persona's book, the card's own, the one it names, and those that are on everywhere. Of
+    /// two entries that weigh the same, the one from the earlier book comes in first and stands
+    /// nearer the chat. A book that is asked for twice counts once.
+    fn lorebooks(&mut self, shelf: &Shelf) -> Vec<(Owner, String, Book)> {
+        let mut books: Vec<(Owner, String, Book)> = Vec::new();
+        let card = self.character.as_ref().map(|character| &character.card);
+        let own = card.and_then(|card| card.data().get("character_book")?.as_object()).map(Book::from_card);
+        let named = card.and_then(|card| card.data().get("extensions")?.get("world")?.as_str());
+        let wanted: Vec<(Owner, String)> = self
+            .persona
+            .iter()
+            .filter_map(|persona| Some((Owner::Persona, persona.lorebook()?.to_owned())))
+            .chain(named.map(|name| (Owner::Linked, name.to_owned())))
+            .chain(shelf.settings.lorebooks().map(|id| (Owner::Everywhere, id.to_owned())))
+            .collect();
+        let own = own.filter(|book| !book.is_empty()).map(|book| {
+            let name = match book.name() {
+                "" => self.character.as_ref().map(Character::name).unwrap_or_default(),
+                name => name,
+            };
+            (Owner::Card, name.to_owned(), book)
+        });
+        for (owner, id) in wanted {
+            // A card can name a book nobody ever gave us.
+            if !books.iter().any(|(_, name, _)| *name == id)
+                && let Some(book) = self.found(shelf.library.lorebook(&id))
+            {
+                books.push((owner, id, book));
+            }
+        }
+        if let Some(own) = own {
+            let after = books.iter().take_while(|(owner, ..)| *owner == Owner::Persona).count();
+            books.insert(after, own);
+        }
+        books
+    }
+
+    /// The character's name. Without a card, the one its messages were said under.
+    pub fn name<'a>(&'a self, chat: &'a Chat) -> &'a str {
+        if let Some(character) = &self.character {
+            return character.name();
+        }
+        let said = chat.messages.iter().find(|message| !message.yours).map(|message| message.name.as_str());
+        let file = || chat.character.rsplit_once('.').map_or(chat.character.as_str(), |(stem, _)| stem);
+        said.unwrap_or_else(file)
+    }
+
+    /// The chat as macros see it, now.
+    pub fn scene(&self, chat: &Chat, settings: &Settings) -> Scene {
+        let persona = self.persona.as_ref().map(|persona| (persona.name.as_str(), persona.description.as_str()));
+        let card = self.character.as_ref().map(|character| &character.card);
+        let preset = self.preset.clone().unwrap_or_default();
+        let mut scene = Scene::new(card, persona, chat, &preset);
+        self.name(chat).clone_into(&mut scene.environment.character);
+        scene.global = settings.variables();
+        scene.now = now();
+        scene
+    }
+}
+
+/// A reply somebody wants.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Wanted {
+    pub kind: Kind,
+    /// What was typed to steer this one reply.
+    pub steer: String,
+    /// What Nexus found that has to do with it.
+    pub recalled: String,
+}
+
+/// The request for a reply, and what went into it.
+#[derive(Clone, Debug)]
+pub struct Ready {
+    /// What it is really asked for as: replacing a reply that isn't there is asking for a new one.
+    pub kind: Kind,
+    pub prompt: Prompt,
+    pub lore: Lore,
+    pub outgoing: Outgoing,
+}
+
+impl Cast {
+    /// Puts the request for a reply together. `None` when there is nobody to reply, no preset to
+    /// ask with, or nothing to take again or carry on.
+    pub fn ask(&self, chat: &Chat, wanted: &Wanted, shelf: &Shelf, model: &Model, counter: &Counter) -> Option<Ready> {
+        let (Some(_), Some(preset)) = (&self.character, &self.preset) else { return None };
+        let settings = &shelf.settings;
+        let (kind, messages) = wanted.kind.from(&chat.messages)?;
+        let mut scene = self.scene(chat, settings);
+        model.id().clone_into(&mut scene.environment.model);
+        if let Some(window) = model.context() {
+            scene.environment.max_context = Some(window);
+        }
+
+        let detail = |key| chat.metadata.get(key).unwrap_or(&Value::Null);
+        let parts = Parts {
+            kind,
+            preset,
+            scene: &scene,
+            messages,
+            persona: self.persona.as_ref().map(|persona| PersonaPlace::read(&persona.stored)).unwrap_or_default(),
+            note: Note::read(detail("authorNote")),
+            memory: memory(chat, settings, &wanted.recalled),
+            guides: Guide::read(detail("guides")),
+            steer: wanted.steer.clone(),
+            guidance: settings.guidance(),
+            scripts: &shelf.scripts,
+        };
+        let sources = self.books.iter().map(|(owner, name, book)| Source { owner: *owner, name, book });
+        let search = Search {
+            sources: &sources.collect::<Vec<_>>(),
+            messages,
+            settings: settings.lore(),
+            names: preset.names_in_text(),
+            seed: format!("{}:{}", chat.id, turn(messages)),
+            counter,
+        };
+        let (prompt, lore) = fit(&parts, &search, model.context(), counter);
+
+        let marks = cache_marks(&prompt.messages, marks_end(kind, &chat.messages));
+        let effort = settings.chat_model().filter(|pick| pick.model == model.id());
+        let ask = Ask {
+            preset,
+            effort: effort.and_then(|pick| settings.chat_effort(&pick)),
+            replies: replies(kind, preset),
+            marks: &marks,
+            keep: Keep::FiveMinutes,
+            conversation: &chat.id,
+        };
+        let outgoing = model.ask(&prompt.messages, &ask);
+        Some(Ready { kind, prompt, lore, outgoing })
+    }
+}
+
+/// What chance is seeded with, so that every take of a reply sees the same lore: your last message.
+fn turn(messages: &[Message]) -> &str {
+    messages.iter().rfind(|message| message.yours).map_or("start", |message| &message.id)
+}
+
+/// The one memory a chat uses. It says which itself, or the settings do.
+fn memory(chat: &Chat, settings: &Settings, recalled: &str) -> Option<Memory> {
+    let of = |key| settings.get(key).unwrap_or(&Value::Null);
+    let kind = chat.metadata.get("memoryMode").and_then(Value::as_str).or_else(|| of("memoryMode").as_str());
+    match kind {
+        Some("nexus") => Memory::recalled(recalled, of("nexus")),
+        Some("off") => None,
+        _ => Memory::summary(chat.metadata.get("summary")?, of("summary")),
+    }
+}
+
+/// The time on the wall, for macros.
+fn now() -> Moment {
+    let now = Zoned::now();
+    Moment {
+        year: i32::from(now.year()),
+        month: now.month() as u8,
+        day: now.day() as u8,
+        weekday: now.weekday().to_sunday_zero_offset() as u8,
+        hour: now.hour() as u8,
+        minute: now.minute() as u8,
+        second: now.second() as u8,
+    }
+}

@@ -7,15 +7,33 @@ use std::fs;
 use std::path::Path;
 
 use serde_json::{Map, Value};
-use wackchatter_story::color;
 use wackchatter_story::macros::{Variables, read_variables};
 use wackchatter_story::palette::{Choice, Treatment};
+use wackchatter_story::preset::Effort;
+use wackchatter_story::prompt::Guidance;
 use wackchatter_story::regex::Script;
+use wackchatter_story::{color, js, lore};
 
 use crate::{Connection, Error, Result};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings(Map<String, Value>);
+
+/// A model on a connection. The two are only ever picked together.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Pick {
+    /// The connection's id.
+    pub connection: String,
+    pub model: String,
+}
+
+impl Pick {
+    fn read(raw: &Value) -> Option<Self> {
+        let text = |key| raw.get(key).and_then(Value::as_str).filter(|text| !text.is_empty());
+        let model = js::trim(text("modelId")?);
+        (!model.is_empty()).then_some(Self { connection: text("connectionId")?.to_owned(), model: model.to_owned() })
+    }
+}
 
 impl Settings {
     pub(crate) fn read(path: &Path) -> Result<Self> {
@@ -69,6 +87,38 @@ impl Settings {
 
     pub fn connections(&self) -> Vec<Connection> {
         Connection::list(self.get("connections"))
+    }
+
+    /// The model chats are answered by. `None` when none was picked, or its connection is gone.
+    pub fn chat_model(&self) -> Option<Pick> {
+        let pick = Pick::read(self.get("models")?.get("chat")?)?;
+        self.connections().iter().any(|connection| connection.id == pick.connection).then_some(pick)
+    }
+
+    /// How hard a model thinks in chats, where that was set for the model itself. It goes before
+    /// what the preset says.
+    pub fn chat_effort(&self, pick: &Pick) -> Option<Effort> {
+        let effort = self.get("chatReasoningEfforts")?.get(&pick.connection)?.get(&pick.model)?;
+        Effort::read(effort.as_str()?)
+    }
+
+    /// How a model's tokens are counted, when somebody would rather say. `auto` goes by the model.
+    pub fn tokenizer(&self) -> &str {
+        self.text("tokenizerEncoding").unwrap_or("auto")
+    }
+
+    /// How lore is looked for.
+    pub fn lore(&self) -> lore::Settings {
+        lore::Settings::read(self.get("worldInfo").unwrap_or(&Value::Null))
+    }
+
+    /// The lorebooks that are on in every chat, by their ids.
+    pub fn lorebooks(&self) -> impl Iterator<Item = &str> {
+        self.get("globalLorebooks").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str)
+    }
+
+    pub fn guidance(&self) -> Guidance {
+        Guidance::read(self.get("guidance").unwrap_or(&Value::Null))
     }
 
     /// Variables shared by every chat.

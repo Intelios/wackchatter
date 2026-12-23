@@ -25,6 +25,13 @@ pub struct Persona {
     pub stored: Value,
 }
 
+impl Persona {
+    /// The lorebook that is on whenever this is who you are.
+    pub fn lorebook(&self) -> Option<&str> {
+        self.stored.get("lorebookId").and_then(Value::as_str).filter(|id| !id.is_empty())
+    }
+}
+
 /// Every persona by name. One that can't be read is listed under its id, so that it can be seen
 /// and fixed rather than quietly missing.
 pub(crate) fn list(folder: &Path) -> Result<Vec<Persona>> {

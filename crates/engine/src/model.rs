@@ -12,7 +12,7 @@ use std::time::Duration;
 use serde_json::Value;
 use wackchatter_library::{Connection, Key};
 use wackchatter_story::preset::{Effort, Preset};
-use wackchatter_story::prompt::{Message, Role};
+use wackchatter_story::prompt::{Kind, Message, Role};
 use wackcore::catalog::{Level, Listing, bundled_all};
 use wackcore::providers::{Routing, Takes};
 use wackcore::{
@@ -54,6 +54,12 @@ pub struct Ask<'a> {
     pub keep: Keep,
     /// The conversation's id, by which a router finds whoever has its cache.
     pub conversation: &'a str,
+}
+
+/// How many replies to ask for at once. More of the same reply, or your own next message, can only
+/// be one.
+pub fn replies(kind: Kind, preset: &Preset) -> u32 {
+    if matches!(kind, Kind::Continue | Kind::Impersonate) { 1 } else { preset.completions() }
 }
 
 /// Everything a provider is sent.

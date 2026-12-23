@@ -10,11 +10,11 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
-use wackchatter_engine::model::{Ask, Model};
+use wackchatter_engine::model::{Ask, Model, replies};
 use wackchatter_library::Connection;
 use wackchatter_story::chat::{self, Swipe};
 use wackchatter_story::preset::{Effort, Preset};
-use wackchatter_story::prompt::{Message, Role, Turn, cache_marks, marks_end};
+use wackchatter_story::prompt::{Kind, Message, Role, cache_marks, marks_end};
 use wackcore::Keep;
 
 /// What a model is sent for min, low, medium, high and max.
@@ -303,18 +303,20 @@ fn ours(case: &Value) -> Value {
         takes.for_each(|take| message.push(take));
         message
     });
-    let turn = match case["mode"].as_str().unwrap() {
-        "send" => Turn::New,
-        "swipe" | "regenerate" => Turn::Again,
-        _ => Turn::Once,
+    let kind = match case["mode"].as_str().unwrap() {
+        "send" => Kind::Send,
+        "swipe" => Kind::Swipe,
+        "regenerate" => Kind::Regenerate,
+        "continue" => Kind::Continue,
+        _ => Kind::Impersonate,
     };
-    let marks = cache_marks(&prompt, marks_end(turn, &chat.collect::<Vec<_>>()));
+    let marks = cache_marks(&prompt, marks_end(kind, &chat.collect::<Vec<_>>()));
     let outgoing = model.ask(
         &prompt,
         &Ask {
             preset: &preset,
             effort: case["effort"].as_str().and_then(Effort::read),
-            replies: if turn == Turn::Once { 1 } else { preset.completions() },
+            replies: replies(kind, &preset),
             marks: &marks,
             keep: Keep::FiveMinutes,
             conversation: "chat-1",

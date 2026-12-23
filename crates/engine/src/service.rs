@@ -5,12 +5,13 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 
-use wackchatter_library::{self as library, ChatSummary, Chats, Persona, Settings};
-use wackchatter_story::regex::{Patterns, Script};
+use wackchatter_library::{self as library, ChatSummary, Chats};
+use wackchatter_story::regex::Patterns;
 
 use crate::background::{self, Background};
+use crate::cast::Shelf;
 use crate::portrait::Portraits;
-use crate::transcript::{Open, Shelf, Transcript};
+use crate::transcript::{Open, Transcript};
 
 /// Something the window wants done.
 #[derive(Clone, Debug, PartialEq)]
@@ -128,40 +129,26 @@ struct Service {
     shared: Arc<Shared>,
     portraits: Portraits,
     patterns: Patterns,
-    shelf: Option<Stocked>,
+    stock: Option<Stocked>,
     chat: Option<Open>,
 }
 
-/// An open library, with the parts every chat needs read once.
+/// An open library, and the chats in it.
 struct Stocked {
-    library: library::Library,
     chats: Chats,
-    settings: Settings,
-    personas: Vec<Persona>,
-    scripts: Vec<Script>,
+    shelf: Shelf,
 }
 
 impl Stocked {
     fn new(root: PathBuf) -> library::Result<Self> {
         let library = library::Library::open(root)?;
-        let settings = library.settings()?;
-        Ok(Self {
-            chats: library.chats()?,
-            personas: library.personas()?,
-            scripts: settings.regex_scripts(),
-            settings,
-            library,
-        })
-    }
-
-    fn shelf(&self) -> Shelf<'_> {
-        Shelf { library: &self.library, settings: &self.settings, personas: &self.personas, scripts: &self.scripts }
+        Ok(Self { chats: library.chats()?, shelf: Shelf::new(library)? })
     }
 
     /// The chat list, with everybody's name off their card.
     fn lines(&self) -> library::Result<Arc<[ChatLine]>> {
         let mut names = std::collections::HashMap::new();
-        let files = self.library.character_files()?;
+        let files = self.shelf.library.character_files()?;
         let workers = std::thread::available_parallelism().map_or(4, usize::from);
         std::thread::scope(|threads| {
             let reading: Vec<_> = files
@@ -192,7 +179,7 @@ impl Service {
             shared,
             portraits: Portraits::new(cache.map(|cache| cache.join("portraits"))),
             patterns: Patterns::default(),
-            shelf: None,
+            stock: None,
             chat: None,
         }
     }
@@ -239,8 +226,8 @@ impl Service {
             }
             Command::OpenChat(id) => self.open_chat(&id),
             Command::Swipe { message, to } => {
-                if let (Some(shelf), Some(chat)) = (&self.shelf, &mut self.chat) {
-                    chat.swipe(&message, to, &shelf.scripts, &mut self.patterns);
+                if let (Some(stock), Some(chat)) = (&self.stock, &mut self.chat) {
+                    chat.swipe(&message, to, &stock.shelf.scripts, &mut self.patterns);
                     let transcript = Arc::new(chat.transcript());
                     self.shared.show(|view| view.chat = Some(transcript));
                 }
@@ -250,8 +237,8 @@ impl Service {
     }
 
     fn open(&mut self, root: PathBuf) -> library::Result<()> {
-        let shelf = match Stocked::new(root.clone()) {
-            Ok(shelf) => shelf,
+        let stock = match Stocked::new(root.clone()) {
+            Ok(stock) => stock,
             Err(library::Error::NoLibrary(_)) => {
                 let from_3x = library::Library::from_3x();
                 self.shared.show(|view| view.library = Library::Missing { root, from_3x });
@@ -264,24 +251,24 @@ impl Service {
         };
         self.chat = None;
         self.shared.show(|view| {
-            let background = Background::new(&shelf.settings);
+            let background = Background::new(&stock.shelf.settings);
             *view = View { library: Library::Open(root), background, ..View::default() };
         });
-        self.fetch_background(&shelf);
-        let shelf = self.shelf.insert(shelf);
+        self.fetch_background(&stock.shelf);
+        let stock = self.stock.insert(stock);
         // The chat first: its words are what everybody is waiting for, and the list can follow.
-        if let Some(last) = shelf.chats.list()?.first().map(|chat| chat.id.clone()) {
+        if let Some(last) = stock.chats.list()?.first().map(|chat| chat.id.clone()) {
             self.open_chat(&last)?;
         }
-        if let Some(shelf) = &self.shelf {
-            let chats = shelf.lines()?;
+        if let Some(stock) = &self.stock {
+            let chats = stock.lines()?;
             self.shared.show(|view| view.chats = chats);
         }
         Ok(())
     }
 
     /// Reads the picture behind everything, on a thread of its own so that no chat waits for it.
-    fn fetch_background(&self, shelf: &Stocked) {
+    fn fetch_background(&self, shelf: &Shelf) {
         let (shared, library, settings) = (Arc::clone(&self.shared), shelf.library.clone(), shelf.settings.clone());
         let fetch = move || {
             let Some(picture) = background::picture(&library, &settings) else { return };
@@ -298,9 +285,9 @@ impl Service {
     }
 
     fn open_chat(&mut self, id: &str) -> library::Result<()> {
-        let Some(shelf) = &self.shelf else { return Ok(()) };
-        let Some(chat) = shelf.chats.get(id)? else { return Ok(()) };
-        let open = Open::new(chat, &shelf.shelf(), &mut self.portraits, &mut self.patterns);
+        let Some(stock) = &self.stock else { return Ok(()) };
+        let Some(chat) = stock.chats.get(id)? else { return Ok(()) };
+        let open = Open::new(chat, &stock.shelf, &mut self.portraits, &mut self.patterns);
         let transcript = Arc::new(open.transcript());
         self.chat = Some(open);
         self.shared.show(|view| (view.chat, view.problem) = (Some(transcript), None));

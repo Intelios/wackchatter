@@ -5,19 +5,18 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
-use jiff::{Timestamp, Zoned};
-use wackchatter_library::{Character, Library, Persona, Settings};
-use wackchatter_story::card::{Card, intro};
+use wackchatter_library::Persona;
+use wackchatter_story::card::intro;
 use wackchatter_story::chat::{Chat, Message, Sender};
 use wackchatter_story::js;
-use wackchatter_story::macros::Moment;
 use wackchatter_story::palette::{Choice, SpeakerColors};
-use wackchatter_story::preset::Preset;
 use wackchatter_story::regex::{Patterns, Script};
 use wackchatter_story::scene::{Scene, Shown};
 
+use crate::cast::{Cast, Shelf};
 use crate::pieces::{Pieces, cut_all};
 use crate::portrait::{Portrait, Portraits};
 
@@ -107,14 +106,6 @@ pub enum Ending {
     Filtered,
 }
 
-/// The parts of a library every chat draws on.
-pub(crate) struct Shelf<'l> {
-    pub library: &'l Library,
-    pub settings: &'l Settings,
-    pub personas: &'l [Persona],
-    pub scripts: &'l [Script],
-}
-
 /// A chat held open.
 pub(crate) struct Open {
     chat: Chat,
@@ -150,14 +141,10 @@ impl Speakers {
 }
 
 impl Open {
-    pub(crate) fn new(chat: Chat, shelf: &Shelf<'_>, portraits: &mut Portraits, patterns: &mut Patterns) -> Self {
-        // A chat can outlive its character. It is still worth reading.
-        let character = shelf.library.character(&chat.character).ok().flatten();
-        let preset = shelf.settings.preset().and_then(|id| shelf.library.preset(id).ok().flatten()).unwrap_or_default();
-        let you = if let Sender::Persona(id) = chat.persona() { Some(id) } else { None };
-        let speakers = speakers(&chat, character.as_ref(), you, shelf, portraits);
-        let card = character.as_ref().map(|character| &character.card);
-        let scene = scene(&chat, card, &speakers, &preset, shelf);
+    pub(crate) fn new(chat: Chat, shelf: &Shelf, portraits: &mut Portraits, patterns: &mut Patterns) -> Self {
+        let cast = Cast::read(&chat, shelf);
+        let speakers = speakers(&chat, &cast, shelf, portraits);
+        let scene = cast.scene(&chat, &shelf.settings);
         let mut open = Self {
             intro: intro(&scene.fill(&scene.environment.description, "description")).into(),
             scene,
@@ -166,7 +153,7 @@ impl Open {
             chat,
             rows: Arc::default(),
         };
-        open.draw(shelf.scripts, patterns);
+        open.draw(&shelf.scripts, patterns);
         open
     }
 
@@ -302,13 +289,9 @@ fn milliseconds(date: &str) -> Option<i64> {
 }
 
 /// Everybody who has said something in this chat, their pictures read together.
-fn speakers(
-    chat: &Chat,
-    character: Option<&Character>,
-    you: Option<String>,
-    shelf: &Shelf<'_>,
-    portraits: &mut Portraits,
-) -> Speakers {
+fn speakers(chat: &Chat, cast: &Cast, shelf: &Shelf, portraits: &mut Portraits) -> Speakers {
+    // Not only while there is such a persona: whoever was deleted is nobody, and not the default.
+    let you = if let Sender::Persona(id) = chat.persona() { Some(id) } else { None };
     let said = chat.messages.iter().filter_map(|message| match &message.sender {
         Sender::Persona(id) => Some(id),
         _ => None,
@@ -318,9 +301,10 @@ fn speakers(
     ids.dedup();
     let personas: Vec<&Persona> = shelf.personas.iter().filter(|persona| ids.contains(&&persona.id)).collect();
 
-    let faces: Vec<PathBuf> = character
+    let faces: Vec<PathBuf> = cast
+        .character
+        .iter()
         .map(|character| character.file.path.clone())
-        .into_iter()
         .chain(personas.iter().filter_map(|persona| persona.face.clone()))
         .collect();
     let mut read = portraits.get(&faces).into_iter();
@@ -329,18 +313,10 @@ fn speakers(
         let palette = portrait.as_ref().and_then(|portrait| portrait.palette.as_ref());
         Arc::new(Speaker { name: name.to_owned(), colors: SpeakerColors::new(coloured, choice, palette), portrait })
     };
+    let portrait = cast.character.as_ref().and_then(|_| read.next().flatten());
+    let color = cast.character.as_ref().map(|character| shelf.settings.character_color(&character.file.avatar));
     Speakers {
-        character: match character {
-            Some(character) => {
-                let portrait = read.next().flatten();
-                speaker(character.name(), portrait, &shelf.settings.character_color(&character.file.avatar))
-            }
-            None => {
-                let said = chat.messages.iter().find(|message| !message.yours).map(|message| message.name.as_str());
-                let file = chat.character.rsplit_once('.').map_or(chat.character.as_str(), |(stem, _)| stem);
-                speaker(said.unwrap_or(file), None, &Choice::default())
-            }
-        },
+        character: speaker(cast.name(chat), portrait, &color.unwrap_or_default()),
         personas: personas
             .into_iter()
             .map(|persona| {
@@ -351,30 +327,6 @@ fn speakers(
             .collect(),
         nobody: speaker("", None, &Choice::default()),
         you,
-    }
-}
-
-fn scene(chat: &Chat, card: Option<&Card>, speakers: &Speakers, preset: &Preset, shelf: &Shelf<'_>) -> Scene {
-    let persona = speakers.you.as_ref().and_then(|id| shelf.personas.iter().find(|persona| persona.id == *id));
-    let persona = persona.map(|persona| (persona.name.as_str(), persona.description.as_str()));
-    let mut scene = Scene::new(card, persona, chat, preset);
-    scene.environment.character.clone_from(&speakers.character.name);
-    scene.global = shelf.settings.variables();
-    scene.now = now();
-    scene
-}
-
-/// The time on the wall, for macros.
-fn now() -> Moment {
-    let now = Zoned::now();
-    Moment {
-        year: i32::from(now.year()),
-        month: now.month() as u8,
-        day: now.day() as u8,
-        weekday: now.weekday().to_sunday_zero_offset() as u8,
-        hour: now.hour() as u8,
-        minute: now.minute() as u8,
-        second: now.second() as u8,
     }
 }
 

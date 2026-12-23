@@ -163,6 +163,7 @@ fn settings() -> Value {
         "background": "user:harbour.png",
         "backgroundBlur": 8,
         "backgroundDim": 0.55,
+        "presetId": LONG_EVENINGS,
         "personaId": "sam",
         "revealReplies": "finished",
         "dialogueColors": {
