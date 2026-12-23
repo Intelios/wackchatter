@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use crate::card::Card;
 use crate::chat::{Chat, Message};
+use crate::js;
 use crate::macros::{Environment, Moment, Runtime, Variables, substitute, substitute_with};
 use crate::preset::Preset;
 use crate::random::Random;
@@ -22,6 +23,15 @@ pub struct Scene {
     pub local: Variables,
     pub global: Variables,
     pub now: Moment,
+}
+
+/// What somebody typed, as it goes into the chat.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sent {
+    pub text: String,
+    /// The variables its macros left behind, where they changed any.
+    pub local: Option<Variables>,
+    pub global: Option<Variables>,
 }
 
 /// A message as the transcript shows it.
@@ -91,6 +101,19 @@ impl Scene {
             return text.to_owned();
         }
         substitute(text, &self.environment, &self.seed, &mut self.throwaway(), source)
+    }
+
+    /// Fills in what somebody is about to send. It happens this once, and unlike anything that is
+    /// only shown it counts: the variables it changes stay changed, even when nothing is left to
+    /// say.
+    pub fn send(&self, text: &str) -> Sent {
+        let mut runtime = self.throwaway();
+        let text = substitute(js::trim(text), &self.environment, &self.seed, &mut runtime, "message");
+        Sent {
+            text,
+            local: runtime.local_changed.then_some(runtime.local),
+            global: runtime.global_changed.then_some(runtime.global),
+        }
     }
 
     /// Every message as the transcript shows it: a greeting's macros first, then the scripts that
@@ -171,6 +194,17 @@ mod tests {
         });
         raw.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
         Script::read(&raw, "s")
+    }
+
+    #[test]
+    fn what_is_sent_counts() {
+        let scene = scene(&chat(Vec::new()));
+        let sent = scene.send("  I am {{user}}. {{incvar::hour}} o'clock.{{setglobalvar::seen::yes}}\n");
+        assert_eq!(sent.text, "I am Sam. 4 o'clock.");
+        assert_eq!(serde_json::to_value(sent.local).unwrap(), json!({ "hour": 4 }));
+        assert_eq!(serde_json::to_value(sent.global).unwrap(), json!({ "seen": "yes" }));
+        assert_eq!(scene.send("Well."), Sent { text: "Well.".into(), ..Sent::default() });
+        assert_eq!(scene.send(" {{setvar::hour::9}} ").text, "", "there is nothing to say, and it is nine");
     }
 
     #[test]

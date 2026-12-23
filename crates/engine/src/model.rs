@@ -34,6 +34,7 @@ pub fn identity() -> AppIdentity {
 /// A model somebody picked, on the connection they picked it from.
 pub struct Model {
     provider: HttpProvider,
+    connection: Connection,
     id: String,
     takes: Takes,
     /// What the catalogue knows about it, if anything.
@@ -109,6 +110,7 @@ impl Model {
         let takes = provider.takes(id);
         Ok(Self {
             provider,
+            connection: connection.clone(),
             id: id.to_owned(),
             takes,
             listing,
@@ -128,6 +130,10 @@ impl Model {
 
     pub fn provider(&self) -> &dyn Provider {
         &self.provider
+    }
+
+    pub fn connection(&self) -> &Connection {
+        &self.connection
     }
 
     /// What this model has a use for.
@@ -286,6 +292,7 @@ mod tests {
         Connection {
             id: "c".into(),
             name: "Test".into(),
+            openrouter: false,
             address: address.into(),
             routing: Default::default(),
             headers: Vec::new(),

@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use jiff::Zoned;
 use rune::{Cx, Tx, Waker};
-use wackchatter_engine::{Command, Engine, Speaker, View};
+use wackchatter_engine::{Act, Command, Engine, Folders, Speaker, View};
 use wackchatter_story::color::Rgb;
 
 use crate::backdrop::Backdrop;
@@ -63,12 +63,11 @@ impl App {
         }
     }
 
-    /// Starts the engine, on a library if there is one. `cache` is where it keeps what takes long to
-    /// make again.
-    pub fn start(&mut self, library: Option<PathBuf>, cache: Option<PathBuf>, wake: Waker) {
+    /// Starts the engine, on a library if there is one.
+    pub fn start(&mut self, library: Option<PathBuf>, folders: Folders, wake: Waker) {
         self.backdrop.start(Arc::clone(&wake));
         self.plan.start(Arc::clone(&wake));
-        let engine = Engine::start(cache, move || wake());
+        let engine = Engine::start(folders, move || wake());
         if let Some(root) = library {
             engine.send(Command::OpenLibrary(root));
         }
@@ -78,6 +77,13 @@ impl App {
     pub fn send(&self, command: Command) {
         if let Some(engine) = &self.engine {
             engine.send(command);
+        }
+    }
+
+    /// Does something in the chat on screen.
+    pub fn act(&self, act: Act) {
+        if let Some(chat) = &self.view.chat {
+            self.send(Command::Chat { chat: Arc::clone(&chat.chat), act });
         }
     }
 
@@ -161,7 +167,7 @@ impl App {
     /// Shows another take of a message.
     pub fn turn(&mut self, message: &Arc<str>, from: usize, to: usize) {
         self.turning = Some((Arc::clone(message), from));
-        self.send(Command::Swipe { message: Arc::clone(message), to });
+        self.act(Act::Take { message: Arc::clone(message), to });
     }
 
     pub fn open_chat(&mut self, id: String, _: &mut Tx) {

@@ -21,4 +21,5 @@ pub mod prompt;
 pub mod random;
 pub mod regex;
 pub mod scene;
+pub mod snippets;
 pub mod tokens;

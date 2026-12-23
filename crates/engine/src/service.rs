@@ -1,17 +1,38 @@
 //! The thread everything is done on, and what it shares with the window.
+//!
+//! One thing happens at a time here, in the order it was asked for. Only replies are written
+//! elsewhere, and what comes of them comes in through the same queue.
 
+mod chats;
+
+use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
-use wackchatter_library::{self as library, ChatSummary, Chats};
+use serde_json::Value;
+use tokio::runtime::Runtime;
+use wackchatter_library::{self as library, ChatSummary};
+use wackchatter_story::dice::Formula;
+use wackchatter_story::prompt::{Guidance, Kind};
 use wackchatter_story::regex::Patterns;
+use wackchatter_story::snippets::{self, Edit, Of, Snippet};
+use wackchatter_story::tokens::{Counter, Encoding};
 
+pub(crate) use self::chats::blocked;
+use self::chats::{Kept, Stocked};
 use crate::background::{self, Background};
 use crate::cast::Shelf;
-use crate::portrait::Portraits;
-use crate::transcript::{Open, Transcript};
+use crate::ledger::Ledger;
+use crate::open::Open;
+use crate::portrait::{Portrait, Portraits};
+use crate::reply::End;
+use crate::transcript::{Speaker, Transcript};
+
+/// How long to wait for somebody who is typing before what they typed is written down.
+const PAUSE: Duration = Duration::from_millis(400);
 
 /// Something the window wants done.
 #[derive(Clone, Debug, PartialEq)]
@@ -24,11 +45,70 @@ pub enum Command {
         to: PathBuf,
     },
     OpenChat(String),
+    /// Start over with a character, by the name of their card's file.
+    NewChat(String),
+    DeleteChat(String),
+    /// Something to do with a chat that is open.
+    Chat {
+        chat: Arc<str>,
+        act: Act,
+    },
+    /// Change the quick commands.
+    Commands(Edit),
+    /// Change how replies are guided. Nothing puts a setting back to what it was at first.
+    Guidance {
+        key: &'static str,
+        value: Option<Value>,
+    },
+}
+
+/// What can be done in a chat.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Act {
+    /// Say this, and get a reply.
+    Say(String),
+    /// Roll dice where the character can see them.
+    Roll(Formula),
+    /// Get a reply, or for [`Kind::Impersonate`] your own next message. `steer` is for this one
+    /// alone.
+    Write {
+        kind: Kind,
+        steer: String,
+    },
+    /// Stop writing, and keep what there is.
+    Stop,
     /// Show another of a message's takes.
-    Swipe {
+    Take {
         message: Arc<str>,
         to: usize,
     },
+    Edit {
+        message: Arc<str>,
+        text: String,
+    },
+    /// Write other thoughts over a reply's own.
+    Rethink {
+        message: Arc<str>,
+        text: String,
+    },
+    Remove(Arc<str>),
+    /// Hide messages from the prompt, or show them again, by where they are.
+    Hide {
+        from: usize,
+        to: usize,
+        hidden: bool,
+    },
+    /// Open a chat of its own that ends with this message.
+    Branch(Arc<str>),
+    Rename(String),
+    /// Write as this persona from here on, or as nobody.
+    PlayAs(Option<String>),
+    /// Change the guides that go with every reply.
+    Guides(Edit),
+    /// Read it from the disk again.
+    Reload,
+    /// Try again to write it down.
+    Save,
 }
 
 /// Everything there is to draw. Cheap to clone, and never changed once it is out.
@@ -38,6 +118,7 @@ pub struct View {
     /// Every chat, the last one used first.
     pub chats: Arc<[ChatLine]>,
     pub chat: Option<Arc<Transcript>>,
+    pub desk: Arc<Desk>,
     pub background: Background,
     /// Why the last thing asked for didn't happen, in words for the person who asked.
     pub problem: Option<Arc<str>>,
@@ -63,15 +144,62 @@ pub enum Library {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChatLine {
     pub chat: ChatSummary,
-    /// The character's name.
-    pub name: Arc<str>,
+    pub character: Arc<Speaker>,
+    pub state: State,
 }
 
-/// The service. Dropping it finishes what it was doing and stops it.
+/// Whether anything is going on in a chat.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum State {
+    #[default]
+    Quiet,
+    Writing,
+    /// Something came while nobody was looking.
+    Unread,
+}
+
+/// What somebody writes with, in every chat.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Desk {
+    pub commands: Vec<Snippet>,
+    pub guidance: Guidance,
+    pub personas: Vec<Somebody>,
+}
+
+/// A persona in a list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Somebody {
+    pub id: String,
+    pub name: String,
+    /// What sets this version of them apart.
+    pub label: Option<String>,
+}
+
+/// The folders beside the library that the engine writes to.
+#[derive(Clone, Debug, Default)]
+pub struct Folders {
+    /// For things that can be worked out again.
+    pub cache: Option<PathBuf>,
+    /// For the usage log.
+    pub usage: Option<PathBuf>,
+}
+
+/// The service. Dropping it writes everything down and stops it.
 pub struct Engine {
-    commands: Option<Sender<Command>>,
+    steps: Sender<Step>,
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
+}
+
+/// What the queue is made of.
+enum Step {
+    Do(Command),
+    /// There is more of the reply with this number.
+    More(u64),
+    Ended(u64, End),
+    /// Portraits for the list of chats, by the names of the cards' files.
+    Faces(PathBuf, Vec<(String, Arc<Portrait>)>),
+    Quit,
 }
 
 struct Shared {
@@ -93,20 +221,17 @@ impl Shared {
 
 impl Engine {
     /// Starts the service. It calls `wake`, on a thread of its own, whenever there is a new view.
-    /// `cache` is a folder for things that can be worked out again.
-    pub fn start(cache: Option<PathBuf>, wake: impl Fn() + Send + Sync + 'static) -> Self {
+    pub fn start(folders: Folders, wake: impl Fn() + Send + Sync + 'static) -> Self {
         let shared = Arc::new(Shared { view: Mutex::default(), wake: Box::new(wake) });
-        let (commands, queue) = channel();
-        let service = Service::new(Arc::clone(&shared), cache);
+        let (steps, queue) = channel();
+        let service = Service::new(Arc::clone(&shared), steps.clone(), folders);
         let thread = std::thread::Builder::new().name("engine".into()).spawn(move || service.run(&queue));
-        Self { commands: Some(commands), shared, thread: thread.ok() }
+        Self { steps, shared, thread: thread.ok() }
     }
 
     pub fn send(&self, command: Command) {
-        if let Some(commands) = &self.commands {
-            // It only fails once the thread is gone, and then there is nobody left to tell.
-            let _ = commands.send(command);
-        }
+        // It only fails once the thread is gone, and then there is nobody left to tell.
+        let _ = self.steps.send(Step::Do(command));
     }
 
     /// The newest view, unless it is the one numbered `seen`.
@@ -114,129 +239,163 @@ impl Engine {
         let view = self.shared.view.lock().unwrap_or_else(PoisonError::into_inner);
         (view.0 != seen).then(|| view.clone())
     }
-}
 
-impl Drop for Engine {
-    fn drop(&mut self) {
-        self.commands = None;
+    /// Stops every reply, writes everything down, and waits until that is done.
+    pub fn stop(&mut self) {
+        let _ = self.steps.send(Step::Quit);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
     }
 }
 
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 struct Service {
     shared: Arc<Shared>,
-    portraits: Portraits,
+    /// For what this thread sends off to be done elsewhere.
+    steps: Sender<Step>,
+    portraits: Arc<Portraits>,
     patterns: Patterns,
+    ledger: Ledger,
+    /// What replies are written on.
+    runtime: std::io::Result<Runtime>,
+    counters: [Arc<Counter>; 2],
+    /// The model last asked, with its connection still open.
+    model: Option<Kept>,
     stock: Option<Stocked>,
-    chat: Option<Open>,
-}
-
-/// An open library, and the chats in it.
-struct Stocked {
-    chats: Chats,
-    shelf: Shelf,
-}
-
-impl Stocked {
-    fn new(root: PathBuf) -> library::Result<Self> {
-        let library = library::Library::open(root)?;
-        Ok(Self { chats: library.chats()?, shelf: Shelf::new(library)? })
-    }
-
-    /// The chat list, with everybody's name off their card.
-    fn lines(&self) -> library::Result<Arc<[ChatLine]>> {
-        let mut names = std::collections::HashMap::new();
-        let files = self.shelf.library.character_files()?;
-        let workers = std::thread::available_parallelism().map_or(4, usize::from);
-        std::thread::scope(|threads| {
-            let reading: Vec<_> = files
-                .chunks(files.len().div_ceil(workers).max(1))
-                .map(|files| {
-                    threads.spawn(|| {
-                        let read = files.iter().filter_map(|file| file.clone().read().ok());
-                        read.map(|character| (character.file.avatar.clone(), Arc::from(character.name())))
-                            .collect::<Vec<_>>()
-                    })
-                })
-                .collect();
-            for thread in reading {
-                names.extend(thread.join().unwrap_or_default());
-            }
-        });
-        let line = |chat: ChatSummary| {
-            let file = chat.character.rsplit_once('.').map_or(chat.character.as_str(), |(stem, _)| stem);
-            ChatLine { name: names.get(&chat.character).cloned().unwrap_or_else(|| file.into()), chat }
-        };
-        Ok(self.chats.list()?.into_iter().map(line).collect())
-    }
+    /// The chat on screen, and each one that something is still to come of.
+    open: Vec<Open>,
+    /// The id of the one on screen.
+    current: Option<String>,
+    /// Something isn't on the disk yet, and has to be by then.
+    due: Option<Instant>,
 }
 
 impl Service {
-    fn new(shared: Arc<Shared>, cache: Option<PathBuf>) -> Self {
+    fn new(shared: Arc<Shared>, steps: Sender<Step>, folders: Folders) -> Self {
+        let counters = [Encoding::Cl100k, Encoding::O200k].map(|encoding| Arc::new(Counter::new(encoding)));
+        // Reading a word list takes longer than a prompt does, so it is done before anybody asks.
+        let warm = Arc::clone(&counters[0]);
+        let _ = std::thread::Builder::new().name("words".into()).spawn(move || warm.text("a"));
         Self {
             shared,
-            portraits: Portraits::new(cache.map(|cache| cache.join("portraits"))),
+            steps,
+            portraits: Arc::new(Portraits::new(folders.cache.map(|cache| cache.join("portraits")))),
             patterns: Patterns::default(),
+            ledger: Ledger::new(folders.usage),
+            runtime: tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .thread_name("replies")
+                .enable_all()
+                .build(),
+            counters,
+            model: None,
             stock: None,
-            chat: None,
+            open: Vec::new(),
+            current: None,
+            due: None,
         }
     }
 
-    fn run(mut self, queue: &Receiver<Command>) {
-        while let Ok(first) = queue.recv() {
-            let mut waiting: Vec<Command> = std::iter::once(first).chain(queue.try_iter()).collect();
-            // Clicking down a list of chats opens the one it stops at, not every one on the way.
-            let last = waiting.iter().rposition(|command| matches!(command, Command::OpenChat(_)));
-            let mut at = 0;
-            waiting.retain(|command| {
-                at += 1;
-                !matches!(command, Command::OpenChat(_)) || Some(at - 1) == last
-            });
-            for command in waiting {
-                if let Err(error) = self.carry_out(command) {
-                    self.shared.show(|view| view.problem = Some(error.to_string().into()));
+    fn run(mut self, queue: &Receiver<Step>) {
+        'open: loop {
+            let first = match self.due {
+                Some(due) => queue.recv_timeout(due.saturating_duration_since(Instant::now())),
+                None => queue.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            let first = match first {
+                Ok(first) => first,
+                Err(RecvTimeoutError::Timeout) => {
+                    self.save();
+                    continue;
+                }
+                Err(RecvTimeoutError::Disconnected) => break,
+            };
+            for step in worth_doing(std::iter::once(first).chain(queue.try_iter()).collect()) {
+                let done = match step {
+                    Step::Do(command) => self.carry_out(command),
+                    Step::More(number) => {
+                        self.more(number);
+                        Ok(())
+                    }
+                    Step::Ended(number, end) => {
+                        self.ended(number, end);
+                        Ok(())
+                    }
+                    Step::Faces(root, faces) => {
+                        self.meet(&root, faces);
+                        Ok(())
+                    }
+                    Step::Quit => break 'open,
+                };
+                if let Err(error) = done {
+                    self.refuse(&error.to_string());
                 }
             }
+            if self.due.is_some_and(|due| due <= Instant::now()) {
+                self.save();
+            }
         }
+        self.close();
+        if let Ok(runtime) = self.runtime {
+            // Nothing is being written any more, so there is nothing to wait for.
+            runtime.shutdown_background();
+        }
+    }
+
+    /// Says why something didn't happen.
+    fn refuse(&self, why: &str) {
+        self.shared.show(|view| view.problem = Some(why.into()));
     }
 
     fn carry_out(&mut self, command: Command) -> library::Result<()> {
         match command {
-            Command::OpenLibrary(root) => self.open(root),
-            Command::CopyLibrary { from, to } => {
-                self.shared.show(|view| (view.library, view.problem) = (Library::Copying(0.0), None));
-                let shared = Arc::clone(&self.shared);
-                let mut shown = 0.0;
-                let copied = library::copy(&from, &to, |done| {
-                    // Often enough to look smooth.
-                    if done - shown >= 0.01 {
-                        shown = done;
-                        shared.show(|view| view.library = Library::Copying(done));
-                    }
-                });
-                match copied {
-                    Ok(_) => self.open(to),
-                    Err(error) => {
-                        self.shared.show(|view| view.library = Library::Missing { root: to, from_3x: Some(from) });
-                        Err(error)
-                    }
-                }
+            Command::OpenLibrary(root) => self.open_library(root)?,
+            Command::CopyLibrary { from, to } => self.copy_library(from, to)?,
+            Command::OpenChat(id) => self.open_chat(&id)?,
+            Command::NewChat(card) => self.new_chat(&card)?,
+            Command::DeleteChat(id) => self.delete_chat(&id)?,
+            Command::Chat { chat, act } => self.act(&chat, act)?,
+            Command::Commands(edit) => {
+                self.set("quickCommands", |commands| snippets::edit(commands, Of::Commands, edit));
             }
-            Command::OpenChat(id) => self.open_chat(&id),
-            Command::Swipe { message, to } => {
-                if let (Some(stock), Some(chat)) = (&self.stock, &mut self.chat) {
-                    chat.swipe(&message, to, &stock.shelf.scripts, &mut self.patterns);
-                    let transcript = Arc::new(chat.transcript());
-                    self.shared.show(|view| view.chat = Some(transcript));
+            Command::Guidance { key, value } => self.set("guidance", |guidance| {
+                let mut guidance = guidance.and_then(Value::as_object).cloned().unwrap_or_default();
+                match value {
+                    Some(value) => _ = guidance.insert(key.into(), value),
+                    None => _ = guidance.shift_remove(key),
                 }
-                Ok(())
-            }
+                guidance.into()
+            }),
         }
+        Ok(())
     }
 
-    fn open(&mut self, root: PathBuf) -> library::Result<()> {
+    fn copy_library(&mut self, from: PathBuf, to: PathBuf) -> library::Result<()> {
+        self.shared.show(|view| (view.library, view.problem) = (Library::Copying(0.0), None));
+        let shared = Arc::clone(&self.shared);
+        let mut shown = 0.0;
+        let copied = library::copy(&from, &to, |done| {
+            // Often enough to look smooth.
+            if done - shown >= 0.01 {
+                shown = done;
+                shared.show(|view| view.library = Library::Copying(done));
+            }
+        });
+        if let Err(error) = copied {
+            self.shared.show(|view| view.library = Library::Missing { root: to, from_3x: Some(from) });
+            return Err(error);
+        }
+        self.open_library(to)
+    }
+
+    fn open_library(&mut self, root: PathBuf) -> library::Result<()> {
+        self.close();
         let stock = match Stocked::new(root.clone()) {
             Ok(stock) => stock,
             Err(library::Error::NoLibrary(_)) => {
@@ -249,21 +408,23 @@ impl Service {
                 return Ok(());
             }
         };
-        self.chat = None;
         self.shared.show(|view| {
             let background = Background::new(&stock.shelf.settings);
-            *view = View { library: Library::Open(root), background, ..View::default() };
+            let desk = Arc::new(desk(&stock.shelf));
+            *view = View { library: Library::Open(root), background, desk, ..View::default() };
         });
         self.fetch_background(&stock.shelf);
-        let stock = self.stock.insert(stock);
         // The chat first: its words are what everybody is waiting for, and the list can follow.
-        if let Some(last) = stock.chats.list()?.first().map(|chat| chat.id.clone()) {
+        let last = stock.chats.list()?.first().map(|chat| chat.id.clone());
+        self.stock = Some(stock);
+        if let Some(last) = last {
             self.open_chat(&last)?;
         }
-        if let Some(stock) = &self.stock {
-            let chats = stock.lines()?;
-            self.shared.show(|view| view.chats = chats);
+        if let Some(stock) = &mut self.stock {
+            stock.meet_everybody()?;
+            self.fetch_faces();
         }
+        self.list();
         Ok(())
     }
 
@@ -284,13 +445,91 @@ impl Service {
         let _ = std::thread::Builder::new().name("background".into()).spawn(fetch);
     }
 
-    fn open_chat(&mut self, id: &str) -> library::Result<()> {
-        let Some(stock) = &self.stock else { return Ok(()) };
-        let Some(chat) = stock.chats.get(id)? else { return Ok(()) };
-        let open = Open::new(chat, &stock.shelf, &mut self.portraits, &mut self.patterns);
-        let transcript = Arc::new(open.transcript());
-        self.chat = Some(open);
-        self.shared.show(|view| (view.chat, view.problem) = (Some(transcript), None));
-        Ok(())
+    /// Changes a setting.
+    fn set(&mut self, key: &str, change: impl FnOnce(Option<&Value>) -> Value) {
+        let Some(stock) = &mut self.stock else { return };
+        let settings = &mut stock.shelf.settings;
+        let value = change(settings.get(key));
+        if settings.set(key, value) {
+            stock.settled = false;
+            let desk = Arc::new(desk(&stock.shelf));
+            self.later();
+            self.shared.show(|view| view.desk = desk);
+        }
     }
+
+    /// Something has changed that isn't on the disk yet.
+    fn soon(&mut self) {
+        self.due = Some(Instant::now());
+    }
+
+    /// The same, when whoever changed it is still typing.
+    fn later(&mut self) {
+        self.due.get_or_insert_with(|| Instant::now() + PAUSE);
+    }
+
+    /// Writes down whatever isn't yet.
+    fn save(&mut self) {
+        self.due = None;
+        let Some(stock) = &mut self.stock else { return };
+        if !stock.settled {
+            match stock.shelf.library.save_settings(&stock.shelf.settings) {
+                Ok(()) => stock.settled = true,
+                Err(error) => self.shared.show(|view| view.problem = Some(error.to_string().into())),
+            }
+        }
+        let now = now();
+        let tried = self.open.iter_mut().filter(|open| !open.is_saved());
+        // Every one of them, whatever becomes of the others.
+        if tried.map(|open| open.save(&mut stock.chats, now)).count() > 0 {
+            self.show();
+            self.list();
+        }
+    }
+
+    /// Ends whatever is going on, and leaves nothing unwritten.
+    fn close(&mut self) {
+        for at in 0..self.open.len() {
+            self.settle(at, End::Stopped);
+        }
+        self.save();
+        self.open.clear();
+        self.current = None;
+        self.stock = None;
+    }
+}
+
+/// Leaves out what a later step makes pointless. Clicking down a list of chats opens the one it
+/// stops at and not every one on the way, and a reply is drawn as it is now.
+fn worth_doing(steps: Vec<Step>) -> Vec<Step> {
+    let mut later = HashSet::new();
+    let mut steps: Vec<Step> = steps
+        .into_iter()
+        .rev()
+        .filter(|step| match step {
+            Step::Do(Command::OpenChat(_)) => later.insert(None),
+            Step::More(number) => later.insert(Some(*number)),
+            _ => true,
+        })
+        .collect();
+    steps.reverse();
+    steps
+}
+
+fn desk(shelf: &Shelf) -> Desk {
+    let personas = shelf.personas.iter().map(|persona| Somebody {
+        id: persona.id.clone(),
+        name: persona.name.clone(),
+        label: persona.variant_label.clone(),
+    });
+    Desk {
+        commands: Snippet::list(shelf.settings.get("quickCommands")),
+        guidance: shelf.settings.guidance(),
+        personas: personas.collect(),
+    }
+}
+
+/// Milliseconds since 1970.
+fn now() -> i64 {
+    jiff::Timestamp::now().as_millisecond()
 }

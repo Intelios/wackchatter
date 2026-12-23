@@ -3,6 +3,8 @@
 //! 3.3 went by the number in the preset, and kept lore to a quarter of that even where there was
 //! room for all of it. Here nothing is left out that fits, and what fits is the model's to say.
 
+use std::time::{Duration, Instant};
+
 use super::{Parts, Prompt, build};
 use crate::lore::{Lore, Search};
 use crate::tokens::Counter;
@@ -17,22 +19,39 @@ fn room(window: u64) -> usize {
     (window - FREE.min(window / FREE_SHARE)) as usize
 }
 
+/// A prompt, and the lore that went into it.
+#[derive(Clone, Debug)]
+pub struct Fitted {
+    pub prompt: Prompt,
+    pub lore: Lore,
+    /// How long looking for the lore took.
+    pub searched: Duration,
+}
+
 /// Puts a chat's next prompt together for a model that can read `window` tokens. Where nobody knows
 /// how many, everything goes in.
 ///
 /// What doesn't fit gives way in this order: lore beyond the share of the window the settings give
 /// it, then example messages, then the oldest of the chat. A limit on lore that somebody set in
 /// tokens always holds.
-pub fn fit(parts: &Parts, search: &Search, window: Option<u64>, counter: &Counter) -> (Prompt, Lore) {
-    let lore = search.run(search.settings.own_cap());
-    let prompt = build(parts, &lore, window.map(room), counter);
-    match window.map(|window| search.settings.budget(window)) {
-        Some(share) if prompt.short && lore.tokens > share => {
-            let lore = search.run(Some(share));
-            (build(parts, &lore, window.map(room), counter), lore)
-        }
-        _ => (prompt, lore),
+pub fn fit(parts: &Parts, search: &Search, window: Option<u64>, counter: &Counter) -> Fitted {
+    let mut searched = Duration::ZERO;
+    let mut look = |room| {
+        let start = Instant::now();
+        let lore = search.run(room);
+        searched += start.elapsed();
+        lore
+    };
+    let mut lore = look(search.settings.own_cap());
+    let mut prompt = build(parts, &lore, window.map(room), counter);
+    if let Some(share) = window.map(|window| search.settings.budget(window))
+        && prompt.short
+        && lore.tokens > share
+    {
+        lore = look(Some(share));
+        prompt = build(parts, &lore, window.map(room), counter);
     }
+    Fitted { prompt, lore, searched }
 }
 
 #[cfg(test)]

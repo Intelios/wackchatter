@@ -78,6 +78,15 @@ impl Library {
         Some(dirs::cache_dir()?.join("WackChatter"))
     }
 
+    /// Where TokenTrail looks for what was used, which 3.x writes to as well. Nowhere when
+    /// `WACKCHATTER_LIBRARY` names the library: that is somebody trying something out on a copy.
+    pub fn usage_root() -> Option<PathBuf> {
+        if std::env::var_os("WACKCHATTER_LIBRARY").is_some_and(|root| !root.is_empty()) {
+            return None;
+        }
+        Some(dirs::home_dir()?.join(".wackchatter"))
+    }
+
     /// Where 3.x says its library is, when it has ever run here.
     pub fn from_3x() -> Option<PathBuf> {
         let pointer = std::fs::read_to_string(dirs::home_dir()?.join(".wackchatter").join("library.json")).ok()?;
@@ -88,6 +97,18 @@ impl Library {
 
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// What this library goes by in the usage log. A copy goes by the same name: it holds the same
+    /// chats.
+    pub fn identity(&self) -> String {
+        let marker = std::fs::read_to_string(self.root.join(".wackchatter")).unwrap_or_default();
+        let marker = serde_json::from_str::<serde_json::Value>(&marker).unwrap_or_default();
+        marker.get("created").and_then(|created| created.as_str()).map_or_else(
+            // One from before they had names.
+            || self.root.to_string_lossy().into_owned(),
+            str::to_owned,
+        )
     }
 
     pub fn chats(&self) -> Result<Chats> {

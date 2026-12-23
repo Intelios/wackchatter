@@ -1,0 +1,595 @@
+//! What becomes of the chats: opening them, changing them, and having replies written in them.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Instant;
+
+use wackchatter_library::{self as library, CharacterFile, Chats, Connection, Key, Persona, Pick};
+use wackchatter_story::chat::{Chat, Place, Sender};
+use wackchatter_story::js;
+use wackchatter_story::macros::{Variables, write_variables};
+use wackchatter_story::preset::Effort;
+use wackchatter_story::prompt::Kind;
+use wackchatter_story::random::Random;
+use wackchatter_story::scene::SOMEBODY;
+use wackchatter_story::snippets::{self, Of};
+use wackchatter_story::tokens::{Counter, Encoding};
+
+use super::{Act, ChatLine, Service, State, Step, now};
+use crate::cast::{Cast, Shelf, Wanted};
+use crate::ledger::Whose;
+use crate::model::Model;
+use crate::open::{Open, character};
+use crate::portrait::Portrait;
+use crate::reply::{Asked, End, Writing, listen};
+use crate::transcript::{Drafted, Speaker};
+
+/// An open library, and the chats in it.
+pub(super) struct Stocked {
+    pub chats: Chats,
+    pub shelf: Shelf,
+    /// What the usage log calls it.
+    pub identity: String,
+    /// Everybody there is a card of, by its file's name.
+    people: HashMap<String, Arc<Speaker>>,
+    cards: Vec<CharacterFile>,
+    /// The settings on the disk are the ones here.
+    pub settled: bool,
+}
+
+/// A model, and what it was made with.
+pub(super) struct Kept {
+    key: Option<Key>,
+    effort: Option<Effort>,
+    model: Arc<Model>,
+}
+
+impl Stocked {
+    pub fn new(root: PathBuf) -> library::Result<Self> {
+        let library = library::Library::open(root)?;
+        Ok(Self {
+            chats: library.chats()?,
+            identity: library.identity(),
+            shelf: Shelf::new(library)?,
+            people: HashMap::new(),
+            cards: Vec::new(),
+            settled: true,
+        })
+    }
+
+    /// Reads everybody's name off their card.
+    pub fn meet_everybody(&mut self) -> library::Result<()> {
+        self.cards = self.shelf.library.character_files()?;
+        let workers = std::thread::available_parallelism().map_or(4, usize::from);
+        let settings = &self.shelf.settings;
+        let read = std::thread::scope(|threads| {
+            let read = |files: &[CharacterFile]| -> Vec<(String, Arc<Speaker>)> {
+                let read = files.iter().filter_map(|file| file.clone().read().ok());
+                read.map(|card| {
+                    let avatar = card.file.avatar.clone();
+                    let speaker = character(&avatar, card.name(), None, settings);
+                    (avatar, speaker)
+                })
+                .collect()
+            };
+            let reading: Vec<_> = self
+                .cards
+                .chunks(self.cards.len().div_ceil(workers).max(1))
+                .map(|files| threads.spawn(move || read(files)))
+                .collect();
+            reading.into_iter().flat_map(|thread| thread.join().unwrap_or_default()).collect()
+        });
+        self.people = read;
+        Ok(())
+    }
+
+    /// The character with this card. One whose card is gone is known by the file's name.
+    fn person(&self, avatar: &str) -> Arc<Speaker> {
+        let unknown = || {
+            let name = avatar.rsplit_once('.').map_or(avatar, |(stem, _)| stem);
+            character(avatar, name, None, &self.shelf.settings)
+        };
+        self.people.get(avatar).cloned().unwrap_or_else(unknown)
+    }
+
+    fn persona(&self, id: &str) -> Option<&Persona> {
+        self.shelf.personas.iter().find(|persona| persona.id == id)
+    }
+}
+
+/// The chat list, and which chat is on screen.
+impl Service {
+    pub(super) fn position(&self, chat: &str) -> Option<usize> {
+        self.open.iter().position(|open| open.chat.id == chat)
+    }
+
+    /// Whether anybody is looking at the chat at this place.
+    fn is_current(&self, at: usize) -> bool {
+        self.current.as_ref() == Some(&self.open[at].chat.id)
+    }
+
+    /// Shows the chat on screen as it is now.
+    pub(super) fn show(&self) {
+        let current = self.current.as_ref().and_then(|id| self.open.iter().find(|open| open.chat.id == *id));
+        let transcript = current.map(|open| Arc::new(open.transcript()));
+        self.shared.show(|view| view.chat = transcript);
+    }
+
+    /// Shows the list of chats as it is now.
+    pub(super) fn list(&self) {
+        let Some(stock) = &self.stock else { return };
+        let chats = match stock.chats.list() {
+            Ok(chats) => chats,
+            Err(error) => return self.refuse(&error.to_string()),
+        };
+        let line = |chat: library::ChatSummary| {
+            let state = self.open.iter().find(|open| open.chat.id == chat.id).map_or(State::Quiet, Open::state);
+            ChatLine { character: stock.person(&chat.character), state, chat }
+        };
+        let lines = chats.into_iter().map(line).collect();
+        self.shared.show(|view| view.chats = lines);
+    }
+
+    /// Reads the portraits for the list, on a thread of its own: the names can be read without them.
+    pub(super) fn fetch_faces(&self) {
+        let Some(stock) = &self.stock else { return };
+        let (steps, portraits, root) =
+            (self.steps.clone(), Arc::clone(&self.portraits), stock.shelf.library.root().to_owned());
+        let cards = stock.cards.clone();
+        let fetch = move || {
+            let workers = std::thread::available_parallelism().map_or(4, usize::from);
+            // A few at a time: a card can be several megabytes, and its picture ten times that.
+            for cards in cards.chunks(workers * 2) {
+                let paths: Vec<PathBuf> = cards.iter().map(|card| card.path.clone()).collect();
+                let read = cards.iter().zip(portraits.get(&paths));
+                let faces = read.filter_map(|(card, portrait)| Some((card.avatar.clone(), portrait?))).collect();
+                if steps.send(Step::Faces(root.clone(), faces)).is_err() {
+                    return;
+                }
+            }
+        };
+        let _ = std::thread::Builder::new().name("faces".into()).spawn(fetch);
+    }
+
+    /// Puts faces to the names in the list.
+    pub(super) fn meet(&mut self, root: &Path, faces: Vec<(String, Arc<Portrait>)>) {
+        // Another library may have been opened meanwhile.
+        let Some(stock) = self.stock.as_mut().filter(|stock| stock.shelf.library.root() == root) else { return };
+        for (avatar, portrait) in faces {
+            if let Some(person) = stock.people.get_mut(&avatar) {
+                *person = character(&avatar, &person.name, Some(portrait), &stock.shelf.settings);
+            }
+        }
+        self.list();
+    }
+
+    pub(super) fn open_chat(&mut self, id: &str) -> library::Result<()> {
+        let Some(stock) = &self.stock else { return Ok(()) };
+        let at = match self.position(id) {
+            Some(at) => at,
+            None => {
+                let Some(chat) = stock.chats.get(id)? else { return Ok(()) };
+                self.open.push(Open::new(chat, &stock.shelf, &self.portraits, &mut self.patterns));
+                self.open.len() - 1
+            }
+        };
+        self.look_at(at);
+        Ok(())
+    }
+
+    /// Puts an open chat on screen.
+    fn look_at(&mut self, at: usize) {
+        let open = &mut self.open[at];
+        self.current = Some(open.chat.id.clone());
+        let seen = std::mem::take(&mut open.unseen);
+        open.hear();
+        // Who you are now goes by the chat: it is a story in which you were somebody. One that says
+        // nothing about it, from an old export, changes nothing.
+        let you = match open.chat.persona() {
+            Sender::NotRecorded => None,
+            Sender::NoPersona => Some(None),
+            Sender::Persona(id) => {
+                let known = self.stock.as_ref().is_some_and(|stock| stock.persona(&id).is_some());
+                Some(known.then_some(id))
+            }
+        };
+        if let Some(you) = you {
+            self.set("personaId", |_| you.into());
+        }
+        let current = self.current.clone();
+        // Whatever nothing more will come of can be read again.
+        self.open.retain(|open| Some(&open.chat.id) == current.as_ref() || !open.is_done());
+        self.shared.show(|view| view.problem = None);
+        self.show();
+        if seen {
+            self.list();
+        }
+    }
+
+    /// Puts a chat into the library that isn't in it yet, and opens it.
+    fn add(&mut self, chat: Chat) -> library::Result<()> {
+        let Some(stock) = &mut self.stock else { return Ok(()) };
+        stock.chats.create(&chat)?;
+        self.open.push(Open::new(chat, &stock.shelf, &self.portraits, &mut self.patterns));
+        self.look_at(self.open.len() - 1);
+        self.list();
+        Ok(())
+    }
+
+    pub(super) fn new_chat(&mut self, card: &str) -> library::Result<()> {
+        let Some(stock) = &self.stock else { return Ok(()) };
+        let Some(character) = stock.shelf.library.character(card)? else {
+            self.refuse("This character's card isn't in your library any more.");
+            return Ok(());
+        };
+        let settings = &stock.shelf.settings;
+        let persona = settings.persona().filter(|id| stock.persona(id).is_some());
+        let memory = settings.get("memoryMode").and_then(serde_json::Value::as_str).unwrap_or("classic");
+        let now = now();
+        self.add(Chat::start(card, &character.card, persona, memory, (now, &js::date(now))))
+    }
+
+    pub(super) fn delete_chat(&mut self, id: &str) -> library::Result<()> {
+        // What is in the bin is the chat as it was last seen.
+        if let Some(at) = self.position(id) {
+            self.settle(at, End::Stopped);
+            self.save();
+        }
+        let Some(stock) = &mut self.stock else { return Ok(()) };
+        stock.chats.delete(id, now())?;
+        self.open.retain(|open| open.chat.id != id);
+        if self.current.as_deref() == Some(id) {
+            self.current = None;
+            self.show();
+        }
+        self.list();
+        Ok(())
+    }
+}
+
+/// What people do in a chat.
+impl Service {
+    pub(super) fn act(&mut self, chat: &str, act: Act) -> library::Result<()> {
+        let Some(at) = self.position(chat) else { return Ok(()) };
+        match act {
+            Act::Say(text) => self.say(at, &text),
+            Act::Write { kind, steer } => self.write(at, kind, &steer),
+            Act::Stop => self.settle(at, End::Stopped),
+            Act::Roll(formula) => {
+                let line = formula.roll(&mut Random::new()).to_string();
+                self.speak(at, &line);
+            }
+            Act::Take { message, to } => self.change(at, &message, |chat| chat.select(&message, to)),
+            Act::Edit { message, text } => self.change(at, &message, |chat| chat.edit(&message, &text)),
+            Act::Rethink { message, text } => self.change(at, &message, |chat| chat.rethink(&message, &text)),
+            Act::Remove(message) => self.change(at, &message, |chat| chat.remove(&message)),
+            Act::Hide { from, to, hidden } => {
+                let ids = self.open[at].chat.hide(from..=to, hidden);
+                self.changed(at, ids);
+            }
+            Act::Branch(message) => {
+                if let Some(branch) = self.open[at].chat.branch(&message, now()) {
+                    self.add(branch)?;
+                }
+            }
+            Act::Rename(title) => {
+                self.open[at].chat.title = title;
+                self.touched(at);
+            }
+            Act::PlayAs(persona) => self.play_as(at, persona),
+            Act::Guides(edit) => {
+                let details = &mut self.open[at].chat.metadata;
+                let guides = snippets::edit(details.get("guides"), Of::Guides, edit);
+                details.insert("guides".into(), guides);
+                self.open[at].touch();
+                self.later();
+                self.show();
+            }
+            Act::Reload => self.reload(at)?,
+            Act::Save => self.save(),
+        }
+        Ok(())
+    }
+
+    /// Does something to one message, unless a reply is being written into it.
+    fn change(&mut self, at: usize, message: &str, change: impl FnOnce(&mut Chat) -> Option<String>) {
+        if self.open[at].is_being_written(message) {
+            return;
+        }
+        let ids = change(&mut self.open[at].chat);
+        self.changed(at, ids);
+    }
+
+    /// Shows what became of some messages, and has it written down.
+    fn changed(&mut self, at: usize, messages: impl IntoIterator<Item = String>) {
+        self.open[at].changed(messages);
+        if self.open[at].is_saved() {
+            return;
+        }
+        if let Some(stock) = &self.stock {
+            self.open[at].draw(&stock.shelf.scripts, &mut self.patterns);
+        }
+        self.soon();
+        self.show();
+    }
+
+    /// The same for something that isn't a message.
+    fn touched(&mut self, at: usize) {
+        self.open[at].touch();
+        self.soon();
+        self.show();
+    }
+
+    /// Adds a message of yours, as it stands.
+    fn speak(&mut self, at: usize, text: &str) {
+        let Some(stock) = &self.stock else { return };
+        let open = &mut self.open[at];
+        let sender = match open.chat.persona() {
+            Sender::Persona(id) if stock.persona(&id).is_some() => Sender::Persona(id),
+            _ => Sender::NoPersona,
+        };
+        let name = match &sender {
+            Sender::Persona(id) => stock.persona(id).map_or(SOMEBODY, |persona| &persona.name),
+            _ => SOMEBODY,
+        };
+        let id = open.chat.say(Random::new().uuid(), name, sender, text, &js::date(now()));
+        open.trouble = None;
+        self.changed(at, [id]);
+    }
+
+    fn play_as(&mut self, at: usize, persona: Option<String>) {
+        self.open[at].chat.play_as(&persona.clone().map_or(Sender::NoPersona, Sender::Persona));
+        self.set("personaId", |_| persona.into());
+        self.read_again(at);
+        self.touched(at);
+    }
+
+    /// Reads everybody in a chat from their files, and draws it with them.
+    fn read_again(&mut self, at: usize) {
+        let Some(stock) = &self.stock else { return };
+        let open = &mut self.open[at];
+        let cast = Cast::read(&open.chat, &stock.shelf);
+        open.meet(&cast, &stock.shelf, &self.portraits);
+        open.draw(&stock.shelf.scripts, &mut self.patterns);
+    }
+
+    /// Has a chat as it is on the disk, with everything it is played with.
+    fn reload(&mut self, at: usize) -> library::Result<()> {
+        if self.open[at].reply.is_some() {
+            self.refuse("Wait for the current reply to finish before reloading.");
+            return Ok(());
+        }
+        self.save();
+        let id = self.open[at].chat.id.clone();
+        let Some(stock) = &mut self.stock else { return Ok(()) };
+        let chat = stock.chats.get(&id)?;
+        stock.shelf = Shelf::new(stock.shelf.library.clone())?;
+        self.open.remove(at);
+        if chat.is_some() {
+            self.open_chat(&id)?;
+        } else {
+            self.current = None;
+            self.show();
+        }
+        self.list();
+        Ok(())
+    }
+}
+
+/// Replies.
+impl Service {
+    /// Says something and gets a reply. Its macros are filled in now, once: a dice roll is then a
+    /// fact, and not another number in every take.
+    fn say(&mut self, at: usize, text: &str) {
+        if self.open[at].reply.is_some() || js::trim(text).is_empty() {
+            return;
+        }
+        let said = self.fill_in(at, text);
+        // It may only have been there to set a variable.
+        if !js::trim(&said).is_empty() {
+            self.speak(at, js::trim(&said));
+            self.write(at, Kind::Send, "");
+        }
+    }
+
+    /// Fills in what somebody typed, and keeps what it did to the variables.
+    fn fill_in(&mut self, at: usize, text: &str) -> String {
+        let Some(stock) = &self.stock else { return String::new() };
+        let cast = Cast::read(&self.open[at].chat, &stock.shelf);
+        if cast.character.is_none() || cast.preset.is_none() {
+            // Nobody knows yet who {{char}} is.
+            return text.to_owned();
+        }
+        let sent = cast.scene(&self.open[at].chat, &stock.shelf.settings).send(text);
+        self.keep(at, sent.local.as_ref(), sent.global.as_ref());
+        sent.text
+    }
+
+    /// Keeps the variables that something left behind.
+    fn keep(&mut self, at: usize, local: Option<&Variables>, global: Option<&Variables>) {
+        if let Some(local) = local {
+            self.open[at].chat.set_variables(local);
+            self.open[at].scene.local.clone_from(local);
+            self.open[at].touch();
+            self.soon();
+        }
+        if let Some(global) = global {
+            self.set("variables", |_| write_variables(global));
+            for open in &mut self.open {
+                open.scene.global.clone_from(global);
+            }
+            self.soon();
+        }
+    }
+
+    /// Has a reply written.
+    fn write(&mut self, at: usize, kind: Kind, steer: &str) {
+        if self.open[at].reply.is_some() {
+            return;
+        }
+        let steer = if js::trim(steer).is_empty() { String::new() } else { self.fill_in(at, steer) };
+        let open = &self.open[at];
+        // Another take of what isn't there is a new reply.
+        let Some((asked, _)) = kind.basis(&open.chat.messages) else { return };
+        let last = open.chat.messages.last();
+        let id = || Random::new().uuid();
+        let place = match (asked, last) {
+            (Kind::Impersonate, _) => None,
+            (Kind::Swipe, Some(last)) => Some(Place::Take { message: last.id.clone() }),
+            (Kind::Regenerate, Some(last)) => Some(Place::Instead { message: last.id.clone(), id: id() }),
+            (Kind::Continue, Some(last)) => Some(Place::Further { message: last.id.clone() }),
+            _ => Some(Place::New { id: id(), name: open.scene.environment.character.clone() }),
+        };
+        let before = match (asked, last) {
+            (Kind::Continue, Some(last)) => last.text().to_owned(),
+            _ => String::new(),
+        };
+        let open = &mut self.open[at];
+        open.trouble = None;
+        open.reply = Some(Writing::new(asked, place, before, now()));
+        open.arrange();
+        open.hear();
+        self.show();
+        self.list();
+        if let Err(why) = self.ask(at, kind, steer) {
+            self.settle(at, End::Failed(why));
+        }
+    }
+
+    /// Puts the request together and sends it off.
+    fn ask(&mut self, at: usize, kind: Kind, steer: String) -> Result<(), String> {
+        let model = self.model()?;
+        let counter = self.counter(model.id());
+        let Some(stock) = &self.stock else { return Err("There is no library open.".into()) };
+        let chat = &self.open[at].chat;
+        let cast = Cast::read(chat, &stock.shelf);
+        let wanted = Wanted { kind, steer, recalled: String::new() };
+        let Some(ready) = cast.ask(chat, &wanted, &stock.shelf, &model, &counter) else {
+            return Err(blocked(&cast, &stock.shelf).unwrap_or_else(|| "There is nothing to reply to.".into()));
+        };
+        let ready = Arc::new(ready);
+        let shown = stock.shelf.settings.get("revealReplies").and_then(serde_json::Value::as_str) != Some("finished");
+        let (streams, join) = cast.preset.as_ref().map_or((true, " "), |preset| (preset.streams(), preset.join()));
+        let (join, preset) = (join.to_owned(), stock.shelf.settings.preset().map(str::to_owned));
+
+        // What the prompt did to the variables is so from here on, whatever becomes of the reply.
+        self.keep(at, ready.prompt.local.as_ref(), ready.prompt.global.as_ref());
+        self.save();
+        let runtime = self.runtime.as_ref().map_err(ToString::to_string)?;
+        let Some(writing) = &mut self.open[at].reply else { return Ok(()) };
+        writing.join = join;
+        writing.whole = !(shown && streams);
+        writing.asked =
+            Some(Asked { model: Arc::clone(&model), preset, ready: Arc::clone(&ready), sent: Instant::now() });
+        let (number, arriving, stop, steps) =
+            (writing.number, Arc::clone(&writing.arriving), writing.stop.clone(), self.steps.clone());
+        runtime.spawn(async move {
+            // The queue is only gone when the app is.
+            let tell = || _ = steps.send(Step::More(number));
+            let end = listen(&model, &ready.outgoing, &arriving, &stop, tell).await;
+            let _ = steps.send(Step::Ended(number, end));
+        });
+        // The lore that went in can be shown now.
+        self.open[at].hear();
+        self.show();
+        Ok(())
+    }
+
+    /// The model chats are answered by, or why there is none. The same one is used again, because
+    /// its connection is still open.
+    fn model(&mut self) -> Result<Arc<Model>, String> {
+        let Some(stock) = &self.stock else { return Err("There is no library open.".into()) };
+        let (pick, connection) = picked(&stock.shelf)?;
+        let key = stock.shelf.library.key(&connection.id).map_err(|error| error.to_string())?;
+        let effort = stock.shelf.settings.chat_effort(&pick);
+        if let Some(kept) = &self.model
+            && (kept.model.connection(), &*pick.model) == (&connection, kept.model.id())
+            && (&kept.key, kept.effort) == (&key, effort)
+        {
+            return Ok(Arc::clone(&kept.model));
+        }
+        let model = Arc::new(Model::new(&connection, key.as_ref(), &pick.model)?.with_effort(effort));
+        self.model = Some(Kept { key, effort, model: Arc::clone(&model) });
+        Ok(model)
+    }
+
+    /// What counts tokens for this model.
+    fn counter(&self, model: &str) -> Arc<Counter> {
+        let chosen = self.stock.as_ref().map_or("auto", |stock| stock.shelf.settings.tokenizer());
+        Arc::clone(&self.counters[usize::from(Encoding::of(model, chosen) == Encoding::O200k)])
+    }
+
+    /// Shows what more there is of a reply.
+    pub(super) fn more(&mut self, number: u64) {
+        let Some(at) = self.writing(number) else { return };
+        // Nobody sees the others, and they catch up when somebody looks.
+        if self.is_current(at) {
+            self.open[at].hear();
+            self.show();
+        }
+    }
+
+    pub(super) fn ended(&mut self, number: u64, end: End) {
+        // It may have been stopped, and dealt with, before its last word got here.
+        if let Some(at) = self.writing(number) {
+            self.settle(at, end);
+        }
+    }
+
+    fn writing(&self, number: u64) -> Option<usize> {
+        self.open.iter().position(|open| open.reply.as_ref().is_some_and(|reply| reply.number == number))
+    }
+
+    /// Puts what came of a reply where it belongs, and has it written down.
+    pub(super) fn settle(&mut self, at: usize, end: End) {
+        let Some(writing) = self.open[at].reply.take() else { return };
+        writing.stop.cancel();
+        let counter = self.counter(writing.asked.as_ref().map_or("", |asked| asked.model.id()));
+        let settled = writing.settle(end, now(), &counter);
+        let open = &mut self.open[at];
+        if let (Some(used), Some(stock)) = (&settled.used, &self.stock)
+            && stock.shelf.settings.get("usageLog") != Some(&false.into())
+        {
+            let whose =
+                Whose { library_id: &stock.identity, session_id: &open.chat.id, character: &open.chat.character };
+            self.ledger.add(whose, used);
+        }
+        open.trouble = settled.trouble.map(Into::into);
+        let changed = match &writing.place {
+            Some(place) => open.chat.put(place, settled.reply),
+            None => {
+                let text = js::trim(&settled.reply.text);
+                if !text.is_empty() {
+                    open.drafted = Some(Drafted { number: writing.number, text: text.into() });
+                }
+                None
+            }
+        };
+        open.hear();
+        open.arrange();
+        self.changed(at, changed);
+        self.open[at].unseen = !self.is_current(at);
+        self.show();
+        self.list();
+    }
+}
+
+/// The model picked for chats, and its connection.
+fn picked(shelf: &Shelf) -> Result<(Pick, Connection), String> {
+    let pick = shelf.settings.chat_model().ok_or("Choose a chat model to start writing.")?;
+    let connection = shelf.settings.connections().into_iter().find(|connection| connection.id == pick.connection);
+    let gone = "The connection for the chat model was deleted. Choose another model.";
+    Ok((pick, connection.ok_or(gone)?))
+}
+
+/// Why there can be no reply in a chat, in words for whoever would like one.
+pub(crate) fn blocked(cast: &Cast, shelf: &Shelf) -> Option<String> {
+    if cast.character.is_none() {
+        return Some("This character's card isn't in your library any more.".into());
+    }
+    if cast.preset.is_none() {
+        return Some("Choose a preset to start writing.".into());
+    }
+    picked(shelf).err()
+}

@@ -19,6 +19,7 @@ mod welcome;
 use std::time::Duration;
 
 use rune::{AppSpec, Chrome, Cursor, Cx, El, FontSmoothing, el};
+use wackchatter_engine::Folders;
 use wackchatter_library::Library;
 
 use crate::app::App;
@@ -40,7 +41,10 @@ fn main() {
 
     let mut spec = spec();
     if !headless {
-        spec.setup = Some(|app, wake| app.start(Library::default_root(), Library::cache_root(), wake));
+        spec.setup = Some(|app, wake| {
+            let folders = Folders { cache: Library::cache_root(), usage: Library::usage_root() };
+            app.start(Library::default_root(), folders, wake);
+        });
     }
     window(spec)
         // A picture taken without a window waits for all of it.

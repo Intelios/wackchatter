@@ -58,7 +58,7 @@ fn chats(app: &App) -> El {
     let open = app.view.chat.as_ref().map(|chat| &*chat.chat);
     let lines = app.view.chats.iter().map(|line| {
         let here = open == Some(line.chat.id.as_str());
-        memo(line.chat.id.as_str(), (line.chat.modified, &*line.name, here, app.look.revision), || {
+        memo(line.chat.id.as_str(), (line.chat.modified, &*line.character.name, here, app.look.revision), || {
             option(line, here, &dates, theme)
         })
     });
@@ -68,7 +68,8 @@ fn chats(app: &App) -> El {
 }
 
 fn option(chat: &ChatLine, here: bool, dates: &Dates, theme: &Theme) -> El {
-    let ChatLine { chat, name } = chat;
+    let ChatLine { chat, character, .. } = chat;
+    let name = &character.name;
     let count = if chat.messages == 1 { "1 message".into() } else { format!("{} messages", chat.messages) };
     let used = dates.short(chat.modified);
     let id = chat.id.clone();

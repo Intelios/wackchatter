@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
 use rune_image::{
@@ -52,10 +52,13 @@ impl Portrait {
     }
 }
 
+/// What was in a file, and in which version of it.
+type Read = (Option<Stamp>, Option<Arc<Portrait>>);
+
 /// Every portrait read so far. One is read again when its file changes.
 #[derive(Debug, Default)]
 pub(crate) struct Portraits {
-    read: HashMap<PathBuf, (Option<Stamp>, Option<Arc<Portrait>>)>,
+    read: Mutex<HashMap<PathBuf, Read>>,
     kept: Option<Kept>,
 }
 
@@ -76,15 +79,18 @@ impl Stamp {
 impl Portraits {
     /// `folder` is where to keep squares between runs.
     pub(crate) fn new(folder: Option<PathBuf>) -> Self {
-        Self { read: HashMap::new(), kept: folder.map(|folder| Kept { folder }) }
+        Self { read: Mutex::default(), kept: folder.map(|folder| Kept { folder }) }
     }
 
     /// The portraits in these files, in the same order. A missing or broken one is `None`: a chat
     /// can be read without its pictures.
-    pub(crate) fn get(&mut self, paths: &[PathBuf]) -> Vec<Option<Arc<Portrait>>> {
+    pub(crate) fn get(&self, paths: &[PathBuf]) -> Vec<Option<Arc<Portrait>>> {
+        let known = || self.read.lock().unwrap_or_else(PoisonError::into_inner);
         let wanted: Vec<_> = paths.iter().map(|path| (path, Stamp::of(path))).collect();
-        let missing: Vec<_> =
-            wanted.iter().filter(|(path, at)| self.read.get(*path).is_none_or(|(known, _)| known != at)).collect();
+        let missing: Vec<_> = {
+            let known = known();
+            wanted.iter().filter(|(path, at)| known.get(*path).is_none_or(|(read, _)| read != at)).collect()
+        };
         // A card can be several megabytes, so each gets a thread.
         let read: Vec<_> = std::thread::scope(|threads| {
             let kept = self.kept.as_ref();
@@ -99,8 +105,9 @@ impl Portraits {
                 .collect();
             reading.into_iter().filter_map(|thread| thread.join().ok()).collect()
         });
-        self.read.extend(read);
-        paths.iter().map(|path| self.read.get(path)?.1.clone()).collect()
+        let mut known = known();
+        known.extend(read);
+        paths.iter().map(|path| known.get(path)?.1.clone()).collect()
     }
 }
 
@@ -215,7 +222,7 @@ mod tests {
     fn a_changed_file_is_read_again() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join("a.png");
-        let mut portraits = Portraits::default();
+        let portraits = Portraits::default();
         assert!(portraits.get(std::slice::from_ref(&path))[0].is_none());
         std::fs::write(&path, picture(20, 20)).unwrap();
         let first = portraits.get(std::slice::from_ref(&path));

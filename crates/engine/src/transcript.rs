@@ -1,24 +1,21 @@
 //! A chat, ready to draw.
 
-use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
-use wackchatter_library::Persona;
-use wackchatter_story::card::intro;
-use wackchatter_story::chat::{Chat, Message, Sender};
+use wackchatter_story::chat::Message;
 use wackchatter_story::js;
-use wackchatter_story::palette::{Choice, SpeakerColors};
-use wackchatter_story::regex::{Patterns, Script};
-use wackchatter_story::scene::{Scene, Shown};
+use wackchatter_story::palette::SpeakerColors;
+use wackchatter_story::prompt::Kind;
+use wackchatter_story::scene::Shown;
+use wackchatter_story::snippets::Snippet;
 
-use crate::cast::{Cast, Shelf};
 use crate::pieces::{Pieces, cut_all};
-use crate::portrait::{Portrait, Portraits};
+use crate::portrait::Portrait;
 
 /// A chat as it stands. Snapshots share everything that didn't change between them.
 #[derive(Clone, Debug)]
@@ -34,8 +31,59 @@ pub struct Transcript {
     pub intro: Arc<str>,
     /// Who you are here, when you are somebody.
     pub persona: Option<Arc<Speaker>>,
-    /// Every message, the oldest first.
+    /// Every message, the oldest first. One that is being written again isn't among them.
     pub rows: Arc<[Arc<Row>]>,
+    pub live: Option<Arc<Live>>,
+    /// What goes with every reply.
+    pub guides: Arc<[Snippet]>,
+    /// Why nothing can be sent.
+    pub blocked: Option<Arc<str>>,
+    /// Why the last reply isn't there, or isn't whole.
+    pub trouble: Option<Arc<str>>,
+    /// Why what is on screen isn't on the disk.
+    pub unsaved: Option<Arc<str>>,
+    /// What a model last wrote for you to send.
+    pub drafted: Option<Drafted>,
+}
+
+/// A reply that is being written.
+#[derive(Clone, Debug)]
+pub struct Live {
+    /// Every reply has another.
+    pub number: u64,
+    pub kind: Kind,
+    /// What there is of it, which goes behind the other rows. Your own next message is written for
+    /// the composer, and has none.
+    pub row: Option<Arc<Row>>,
+    /// A number for each piece of the row. It stays while the piece does, so that only what is new
+    /// has to be laid out.
+    pub marks: Arc<[u64]>,
+    pub stage: Stage,
+    /// How many words there are of what the stage is about.
+    pub words: usize,
+    /// Nobody wants to read it before it is finished.
+    pub whole: bool,
+    /// When it was asked for.
+    pub since: Instant,
+    /// The lore that went into it, by name.
+    pub lore: Arc<[Arc<str>]>,
+}
+
+/// How far a reply has got.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Stage {
+    #[default]
+    Waiting,
+    Thinking,
+    Writing,
+}
+
+/// Your next message, as a model would write it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Drafted {
+    /// Tells one from the next.
+    pub number: u64,
+    pub text: Arc<str>,
 }
 
 /// Somebody who says things in a chat.
@@ -92,6 +140,13 @@ pub struct Reasoning {
     pub words: usize,
 }
 
+impl Reasoning {
+    /// With the reading still to be done.
+    pub(crate) fn new(text: String) -> Self {
+        Self { words: js::words(&text), text: text.into(), pieces: Pieces::default() }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HiddenBy {
     Hand,
@@ -106,117 +161,8 @@ pub enum Ending {
     Filtered,
 }
 
-/// A chat held open.
-pub(crate) struct Open {
-    chat: Chat,
-    scene: Scene,
-    speakers: Speakers,
-    title: Arc<str>,
-    intro: Arc<str>,
-    rows: Arc<[Arc<Row>]>,
-}
-
-struct Speakers {
-    character: Arc<Speaker>,
-    /// Who the chat is played as.
-    you: Option<String>,
-    personas: HashMap<String, Arc<Speaker>>,
-    nobody: Arc<Speaker>,
-}
-
-impl Speakers {
-    fn of(&self, message: &Message) -> Arc<Speaker> {
-        if !message.yours {
-            return Arc::clone(&self.character);
-        }
-        // A message keeps the face it was said with. One from before that was written down has the
-        // chat's, and a persona that was deleted is nobody.
-        let id = match &message.sender {
-            Sender::NotRecorded => self.you.as_ref(),
-            Sender::NoPersona => None,
-            Sender::Persona(id) => Some(id),
-        };
-        Arc::clone(id.and_then(|id| self.personas.get(id)).unwrap_or(&self.nobody))
-    }
-}
-
-impl Open {
-    pub(crate) fn new(chat: Chat, shelf: &Shelf, portraits: &mut Portraits, patterns: &mut Patterns) -> Self {
-        let cast = Cast::read(&chat, shelf);
-        let speakers = speakers(&chat, &cast, shelf, portraits);
-        let scene = cast.scene(&chat, &shelf.settings);
-        let mut open = Self {
-            intro: intro(&scene.fill(&scene.environment.description, "description")).into(),
-            scene,
-            title: chat.title.as_str().into(),
-            speakers,
-            chat,
-            rows: Arc::default(),
-        };
-        open.draw(&shelf.scripts, patterns);
-        open
-    }
-
-    /// Shows another of a message's takes. Nothing is written down yet.
-    pub(crate) fn swipe(&mut self, id: &str, index: usize, scripts: &[Script], patterns: &mut Patterns) {
-        if let Some(message) = self.chat.messages.iter_mut().find(|message| message.id == id) {
-            message.select(index);
-            self.scene.remember(&self.chat.messages);
-            self.draw(scripts, patterns);
-        }
-    }
-
-    /// Works out every row again, keeping the ones that came out the same.
-    fn draw(&mut self, scripts: &[Script], patterns: &mut Patterns) {
-        let shown = self.scene.show(&self.chat.messages, scripts, patterns);
-        let mut before = self.rows.iter();
-        let mut rows: Vec<(Row, Option<&Arc<Row>>)> = self
-            .chat
-            .messages
-            .iter()
-            .zip(shown)
-            .map(|(message, shown)| {
-                let row = row(message, shown, self.speakers.of(message));
-                // Messages are added and removed at the end far more than anywhere else, so the row
-                // with this id is almost always the next one.
-                let old = match before.clone().next().filter(|old| *old.id == *row.id) {
-                    Some(old) => {
-                        before.next();
-                        Some(old)
-                    }
-                    None => before.clone().find(|old| *old.id == *row.id),
-                };
-                (row, old)
-            })
-            .collect();
-        read(&mut rows);
-        self.rows = rows
-            .into_iter()
-            .map(|(mut row, old)| match old {
-                Some(old) => {
-                    row.revision = old.revision;
-                    if **old == row { Arc::clone(old) } else { Arc::new(numbered(row)) }
-                }
-                None => Arc::new(numbered(row)),
-            })
-            .collect();
-    }
-
-    pub(crate) fn transcript(&self) -> Transcript {
-        Transcript {
-            chat: self.chat.id.as_str().into(),
-            title: Arc::clone(&self.title),
-            card: self.chat.character.as_str().into(),
-            character: Arc::clone(&self.speakers.character),
-            intro: Arc::clone(&self.intro),
-            persona: self.speakers.you.as_ref().and_then(|id| self.speakers.personas.get(id)).cloned(),
-            rows: Arc::clone(&self.rows),
-        }
-    }
-}
-
 /// Reads the markdown of every row, but for what its old one had read already.
-fn read(rows: &mut [(Row, Option<&Arc<Row>>)]) {
+pub(crate) fn read(rows: &mut [(Row, Option<&Arc<Row>>)]) {
     let mut unread = Vec::new();
     for (row, old) in &mut *rows {
         match old {
@@ -241,13 +187,17 @@ fn read(rows: &mut [(Row, Option<&Arc<Row>>)]) {
     }
 }
 
-fn numbered(mut row: Row) -> Row {
+/// A number nothing else on screen has had.
+pub(crate) fn unique() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
-    row.revision = NEXT.fetch_add(1, Ordering::Relaxed);
-    row
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-fn row(message: &Message, shown: Shown, speaker: Arc<Speaker>) -> Row {
+pub(crate) fn numbered(row: Row) -> Row {
+    Row { revision: unique(), ..row }
+}
+
+pub(crate) fn row(message: &Message, shown: Shown, speaker: Arc<Speaker>) -> Row {
     let swipe = message.current();
     Row {
         id: message.id.as_str().into(),
@@ -257,11 +207,7 @@ fn row(message: &Message, shown: Shown, speaker: Arc<Speaker>) -> Row {
         speaker,
         text: shown.text.into(),
         pieces: Pieces::default(),
-        reasoning: shown.reasoning.map(|text| Reasoning {
-            words: js::words(&text),
-            text: text.into(),
-            pieces: Pieces::default(),
-        }),
+        reasoning: shown.reasoning.map(Reasoning::new),
         swipe: message.selected(),
         swipes: message.swipes().len(),
         hidden: match message.hidden_by.as_deref() {
@@ -286,48 +232,6 @@ fn milliseconds(date: &str) -> Option<i64> {
     let at = date.parse::<Timestamp>().ok();
     let local = || Some(date.parse::<DateTime>().ok()?.to_zoned(TimeZone::system()).ok()?.timestamp());
     at.or_else(local).map(Timestamp::as_millisecond)
-}
-
-/// Everybody who has said something in this chat, their pictures read together.
-fn speakers(chat: &Chat, cast: &Cast, shelf: &Shelf, portraits: &mut Portraits) -> Speakers {
-    // Not only while there is such a persona: whoever was deleted is nobody, and not the default.
-    let you = if let Sender::Persona(id) = chat.persona() { Some(id) } else { None };
-    let said = chat.messages.iter().filter_map(|message| match &message.sender {
-        Sender::Persona(id) => Some(id),
-        _ => None,
-    });
-    let mut ids: Vec<&String> = you.iter().chain(said).collect();
-    ids.sort_unstable();
-    ids.dedup();
-    let personas: Vec<&Persona> = shelf.personas.iter().filter(|persona| ids.contains(&&persona.id)).collect();
-
-    let faces: Vec<PathBuf> = cast
-        .character
-        .iter()
-        .map(|character| character.file.path.clone())
-        .chain(personas.iter().filter_map(|persona| persona.face.clone()))
-        .collect();
-    let mut read = portraits.get(&faces).into_iter();
-    let coloured = shelf.settings.dialogue_colors();
-    let speaker = |name: &str, portrait: Option<Arc<Portrait>>, choice: &Choice| {
-        let palette = portrait.as_ref().and_then(|portrait| portrait.palette.as_ref());
-        Arc::new(Speaker { name: name.to_owned(), colors: SpeakerColors::new(coloured, choice, palette), portrait })
-    };
-    let portrait = cast.character.as_ref().and_then(|_| read.next().flatten());
-    let color = cast.character.as_ref().map(|character| shelf.settings.character_color(&character.file.avatar));
-    Speakers {
-        character: speaker(cast.name(chat), portrait, &color.unwrap_or_default()),
-        personas: personas
-            .into_iter()
-            .map(|persona| {
-                let portrait = persona.face.as_ref().and_then(|_| read.next().flatten());
-                let color = shelf.settings.persona_color(&persona.id);
-                (persona.id.clone(), speaker(&persona.name, portrait, &color))
-            })
-            .collect(),
-        nobody: speaker("", None, &Choice::default()),
-        you,
-    }
 }
 
 #[cfg(test)]

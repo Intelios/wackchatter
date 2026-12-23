@@ -12,7 +12,7 @@ use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 use rune::tooling::{HeadlessStepper, HeadlessStepperConfig};
-use wackchatter_engine::{Command as Do, Engine, View};
+use wackchatter_engine::{Command as Do, Engine, Folders, View};
 use wackchatter_library::sample;
 
 use crate::app::App;
@@ -28,7 +28,7 @@ type Window = HeadlessStepper<App>;
 /// The chats worth scrolling, each with everything about it ready.
 fn longest(root: &Path, wanted: &[&str]) -> Vec<View> {
     let (wake, woken) = channel();
-    let engine = Engine::start(None, move || _ = wake.send(()));
+    let engine = Engine::start(Folders::default(), move || _ = wake.send(()));
     engine.send(Do::OpenLibrary(root.to_owned()));
     let (mut seen, mut view) = (0, View::default());
     let mut wait = |view: &mut View, ready: &dyn Fn(&View) -> bool| {

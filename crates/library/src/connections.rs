@@ -20,6 +20,8 @@ pub struct Connection {
     /// Never shown and never changed: the key is kept under it, and settings point to it.
     pub id: String,
     pub name: String,
+    /// Set up as OpenRouter, rather than as an address of one's own.
+    pub openrouter: bool,
     pub address: String,
     pub routing: Routing,
     /// The person's own headers. They win over the app's, and an empty one removes it. `{{key}}`
@@ -78,6 +80,11 @@ fn on(raw: &Value, key: &str) -> Option<bool> {
 }
 
 impl Connection {
+    /// What kind it is, in the word chats and the usage log have for it.
+    pub fn kind(&self) -> &'static str {
+        if self.openrouter { "openrouter" } else { "custom" }
+    }
+
     /// One as the settings have it. `None` without an id: nothing could find its key.
     pub fn read(raw: &Value) -> Option<Self> {
         let openrouter = raw.get("provider").and_then(Value::as_str) == Some("openrouter");
@@ -87,6 +94,7 @@ impl Connection {
         Some(Self {
             id: text(raw, "id")?.to_owned(),
             name: text(raw, "name").unwrap_or(if openrouter { "OpenRouter" } else { "OpenAI-compatible" }).to_owned(),
+            openrouter,
             address: text(raw, "baseUrl").unwrap_or(if openrouter { OPENROUTER } else { OPENAI }).to_owned(),
             routing: Routing {
                 order: texts(routing, "order"),
@@ -138,6 +146,7 @@ mod tests {
         ])));
         let [router, mine] = &*list else { panic!("{} connections", list.len()) };
         assert_eq!((&*router.name, &*router.address), ("OpenRouter", "https://openrouter.ai/api/v1"));
+        assert_eq!((router.kind(), mine.kind()), ("openrouter", "custom"));
         assert_eq!((&*router.routing.order, router.routing.strict), (&["Anthropic".to_owned()][..], true));
         assert_eq!((router.counts, router.shows_thinking), (None, true));
         assert_eq!((&*mine.id, &*mine.name, &*mine.address), ("b", "Mine", "http://localhost:1234/v1"));

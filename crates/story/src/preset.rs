@@ -157,6 +157,16 @@ impl Preset {
         self.number("n").map_or(1, |n| n.clamp(1.0, 128.0) as u32)
     }
 
+    /// What goes between a reply and more of it.
+    pub fn join(&self) -> &str {
+        self.0.get("continue_postfix").and_then(Value::as_str).unwrap_or(" ")
+    }
+
+    /// Whether a reply may be read while it is being written.
+    pub fn streams(&self) -> bool {
+        self.0.get("stream_openai") != Some(&Value::Bool(false))
+    }
+
     /// Whether every message begins with the name of who said it.
     pub fn names_in_text(&self) -> bool {
         self.number("names_behavior") == Some(2.0)

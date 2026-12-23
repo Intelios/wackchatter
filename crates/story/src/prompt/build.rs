@@ -531,7 +531,7 @@ impl Build<'_> {
         let reply = |message: &Message| message.role == Role::Assistant && message.is_history();
         if let Some(at) = out.iter().rposition(reply) {
             let mut reply = out.remove(at);
-            reply.text += &self.words("continue_postfix", " ");
+            reply.text += self.parts.preset.join();
             out.push(reply);
         }
     }

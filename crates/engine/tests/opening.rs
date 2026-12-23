@@ -1,49 +1,11 @@
 //! The engine on a made-up library, with nobody looking.
 
-use std::sync::mpsc::{Receiver, channel};
-use std::time::Duration;
+mod common;
 
-use wackchatter_engine::{Command, Engine, HiddenBy, Library, Transcript, View};
+use common::{Window, library};
+use wackchatter_engine::{Act, Command, HiddenBy, Library};
 use wackchatter_library::sample;
 use wackchatter_story::palette::Speech;
-
-struct Window {
-    engine: Engine,
-    woken: Receiver<()>,
-    seen: u64,
-    view: View,
-}
-
-impl Window {
-    fn new() -> Self {
-        let (wake, woken) = channel();
-        Self { engine: Engine::start(None, move || _ = wake.send(())), woken, seen: 0, view: View::default() }
-    }
-
-    /// Waits until the view is what a test is after.
-    fn until(&mut self, ready: impl Fn(&View) -> bool) -> &View {
-        while !ready(&self.view) {
-            self.woken.recv_timeout(Duration::from_secs(20)).expect("the engine went quiet");
-            if let Some((number, view)) = self.engine.newer(self.seen) {
-                assert!(number > self.seen);
-                (self.seen, self.view) = (number, view);
-            }
-        }
-        &self.view
-    }
-
-    fn chat(&mut self, id: &str) -> std::sync::Arc<Transcript> {
-        self.engine.send(Command::OpenChat(id.into()));
-        let wanted = |view: &View| view.chat.as_ref().is_some_and(|chat| *chat.chat == *id);
-        self.until(wanted).chat.clone().unwrap()
-    }
-}
-
-fn library() -> tempfile::TempDir {
-    let folder = tempfile::tempdir().unwrap();
-    sample::write(&folder.path().join("library"), false).unwrap();
-    folder
-}
 
 #[test]
 fn a_library_opens_on_the_chat_last_used() {
@@ -55,8 +17,8 @@ fn a_library_opens_on_the_chat_last_used() {
     let first = &view.chats[0];
     let chat = view.chat.unwrap();
     assert_eq!((&*chat.chat, &*chat.title), (first.chat.id.as_str(), first.chat.title.as_str()));
-    assert_eq!((chat.rows.len(), &*chat.character.name), (first.chat.messages, &*first.name));
-    assert!(view.chats.iter().any(|line| &*line.name == "The Archivist"));
+    assert_eq!((chat.rows.len(), &*chat.character.name), (first.chat.messages, &*first.character.name));
+    assert!(view.chats.iter().any(|line| line.character.name == "The Archivist"));
 }
 
 #[test]
@@ -104,7 +66,7 @@ fn only_a_row_that_changed_gets_a_new_number() {
     let before = window.chat(sample::LAMP_ROOM);
     let (at, row) = before.rows.iter().enumerate().rfind(|(_, row)| row.swipes > 1).unwrap();
     let to = (row.swipe + 1) % row.swipes;
-    window.engine.send(Command::Swipe { message: row.id.clone(), to });
+    window.act(Act::Take { message: row.id.clone(), to });
     let after = window.until(|view| view.chat.as_ref().unwrap().rows[at].swipe == to).chat.clone().unwrap();
     for (i, (old, new)) in before.rows.iter().zip(after.rows.iter()).enumerate() {
         assert_eq!(std::sync::Arc::ptr_eq(old, new), i != at, "row {i}");

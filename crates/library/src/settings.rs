@@ -125,10 +125,9 @@ impl Settings {
         Connection::list(self.get("connections"))
     }
 
-    /// The model chats are answered by. `None` when none was picked, or its connection is gone.
+    /// The model chats are answered by, if one was picked. Its connection may be gone since.
     pub fn chat_model(&self) -> Option<Pick> {
-        let pick = Pick::read(self.get("models")?.get("chat")?)?;
-        self.connections().iter().any(|connection| connection.id == pick.connection).then_some(pick)
+        Pick::read(self.get("models")?.get("chat")?)
     }
 
     /// How hard a model thinks in chats, where that was set for the model itself. It goes before

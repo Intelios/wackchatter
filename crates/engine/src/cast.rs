@@ -3,6 +3,8 @@
 //! Reading the files is one thing and putting a request together another. The first happens when a
 //! chat is opened or something it uses was changed, the second for every reply.
 
+use std::time::Duration;
+
 use jiff::Zoned;
 use serde_json::Value;
 use wackchatter_library::{Character, Error, Library, Persona, Result, Settings};
@@ -10,7 +12,9 @@ use wackchatter_story::chat::{Chat, Message, Sender};
 use wackchatter_story::lore::{Book, Lore, Owner, Search, Source};
 use wackchatter_story::macros::Moment;
 use wackchatter_story::preset::Preset;
-use wackchatter_story::prompt::{Guide, Kind, Memory, Note, Parts, PersonaPlace, Prompt, cache_marks, fit, marks_end};
+use wackchatter_story::prompt::{
+    Fitted, Guide, Kind, Memory, Note, Parts, PersonaPlace, Prompt, cache_marks, fit, marks_end,
+};
 use wackchatter_story::regex::Script;
 use wackchatter_story::scene::Scene;
 use wackchatter_story::tokens::Counter;
@@ -141,6 +145,8 @@ pub struct Ready {
     pub kind: Kind,
     pub prompt: Prompt,
     pub lore: Lore,
+    /// How long looking for it took.
+    pub searched: Duration,
     pub outgoing: Outgoing,
 }
 
@@ -180,7 +186,7 @@ impl Cast {
             seed: format!("{}:{}", chat.id, turn(messages)),
             counter,
         };
-        let (prompt, lore) = fit(&parts, &search, model.context(), counter);
+        let Fitted { prompt, lore, searched } = fit(&parts, &search, model.context(), counter);
 
         let marks = cache_marks(&prompt.messages, marks_end(kind, &chat.messages));
         let ask = Ask {
@@ -191,7 +197,7 @@ impl Cast {
             conversation: &chat.id,
         };
         let outgoing = model.ask(&prompt.messages, &ask);
-        Some(Ready { kind, prompt, lore, outgoing })
+        Some(Ready { kind, prompt, lore, searched, outgoing })
     }
 }
 

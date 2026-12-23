@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::channel;
 use std::time::Duration;
 
-use wackchatter_engine::{Command, Engine, View};
+use wackchatter_engine::{Command, Engine, Folders, View};
 use wackchatter_library::sample;
 
 use crate::app::App;
@@ -36,7 +36,7 @@ fn read(chat: &str, endless: bool) -> View {
     let _ = std::fs::remove_dir_all(&root);
     sample::write(&root, endless).expect("a made-up library");
     let (wake, woken) = channel();
-    let engine = Engine::start(None, move || _ = wake.send(()));
+    let engine = Engine::start(Folders::default(), move || _ = wake.send(()));
     engine.send(Command::OpenLibrary(root.clone()));
     engine.send(Command::OpenChat(chat.into()));
     let (mut seen, mut view) = (0, View::default());
@@ -49,6 +49,8 @@ fn read(chat: &str, endless: bool) -> View {
             (seen, view) = newer;
         }
     }
+    // It writes down what it still has to on its way out.
+    drop(engine);
     let _ = std::fs::remove_dir_all(&root);
     view
 }
