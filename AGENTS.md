@@ -33,7 +33,7 @@ The designer's rule since 3.0: the app never holds a model back. It caps no repl
 | `cargo test --workspace` | Everything. Nothing reaches the internet. |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Lints, as CI runs them. |
 | `cargo fmt` | Formatting, which CI checks. Never with `--all`: that rewrites WackCore too, while it is read from its folder. |
-| `bun tools/answers/run.ts ../WackChatter-3` | Asks 3.3's code for the answers the tests in `crates/story` and `crates/engine` compare with. |
+| `bun tools/answers/run.ts ../WackChatter-3` | Asks 3.3's code for the answers the tests in `crates/story`, `crates/engine` and `crates/app` compare with. |
 | `SEED=2 TIMES=20 ANSWERS=<folder> bun tools/answers/run.ts ../WackChatter-3`, then `ANSWERS=<folder> cargo test -p wackchatter-story --test answers` | Twenty times as many other questions, outside the repository. After changing anything those tests hold. Of the markdown ones, about 30 in 12,000 differ: scraps run together without a space. |
 | `bun tools/compare/run.ts <a copy of a library> ../WackChatter-3` | Whether both versions would send the same for every chat of a real library. It prints counts, never words. After changing anything about a prompt. |
 | `bun tools/words/run.ts <folder>` | Packs OpenAI's word lists for counting tokens. Only when they publish others. |
@@ -65,7 +65,29 @@ The whole chat is one list, and it has to stay as fast as it is. Run `scroll_cos
 - **A row is a piece of a message**, about 1,000 letters of it (`engine::pieces`). A row is laid out in the frame it scrolls into view, and a page of text takes longer than a frame has.
 - **Heights are measured before anybody scrolls to them**, on other threads, by the same code that draws (`chat/plan.rs`). A height that depends on something the measuring doesn't know makes the scroll bar jump.
 - `a_message_takes_the_room_it_did_in_3_x` holds every message to the height Chromium gave it.
+- **Nothing may come after the rows in the scrolling column.** A reply that is being written is the last row itself. With anything behind them, the end of the chat is not where the list thinks it is.
 - **A layer as large as the window costs an M1 two to three milliseconds a frame**, whatever is in it, because Rune draws everything on a Mac with one shader. The backdrop has a small one of its own (`backdrop/room.wgsl`). Think twice before adding another layer.
+
+## The window
+
+- **Only what changed is drawn again.** What moves by itself (the dots, the light under the composer, the island) is worked out frame by frame in `App::poll` and drawn in a `LiveShape`, `Live` or `LiveText`, without building the view. It asks for the next frame only while `tx.window_visible()`, by a timer with a name of its own (`timers` in `app.rs`).
+- Rune draws the whole window once more than 1,024 pieces of it changed, or most of its area. A gradient in a `Shape` is one piece per pair of stops at an angle or out from a point, and thousands along a line. The backdrop says itself when it is as it was.
+- **Every element costs something in every frame,** changed or not. Hundreds of small things belong in one `Shape`, as in Inspect's strip.
+- **What changes because of a click or a key slides and fades by itself.** Where 3.3 changed at once, say `instant_changes()`. Whatever has neighbours that come and go needs a key, or it is taken for another one and laid out and faded in anew.
+- Of two values given to a `Live` for the same frame, only the last counts. To set something apart and then let it slide back, it has to be drawn apart first (`margin.rs`).
+- **What lies over the chat comes before it in the tree,** with a `paint_order` that puts it on top: macOS takes the first thing it finds under the pointer. Menus are laid out with what they hang from, so they stay last.
+- Nothing in a row shrinks unless it says `shrink()`. Text that should wrap there needs it, and `wrap_anywhere()` where somebody can write a link.
+- The keyboard gets to every button, as on a web page. One beside a field says `preserve_focus_on_press`, and the caret stays where it is.
+- A window in a test isn't in front until `window_focus(true)`, `frame` takes the length of a step, and what a test changes from outside goes through `window.update`. Tests can't see that something looks wrong: take a picture, and try the real window.
+
+## The service (`engine::service`)
+
+- **One thing happens at a time, in the order it was asked for.** Only replies are written elsewhere, and what comes of them comes in through the same queue. Several chats can be written in at once, whether anybody looks or not.
+- **A reply is no part of the chat until it has ended.** Until then it is `Open::live`, drawn as the last row. Stopping, quitting and changing the library end it with what there is of it.
+- A chat is written down as soon as something in it changed, only the messages that did, and only over the revision it was read at. If that fails, it says so and keeps everything until the next try.
+- **`library::backup::renew` makes the copy of a 3.x library again** and keeps what was done here since. Any new kind of file 4.0 writes has to be added to its `keep`.
+- What couldn't be read of a chat's cast is told when it opens (`Cast::problems`, `Cast::lacks`).
+- How long each part of a reply took goes into the message, as 3.3 writes it. What was sent is kept for the last ten, in memory only.
 
 ## The Co-Creators (`engine::cocreator`)
 
@@ -196,4 +218,4 @@ These rules were checked against SillyTavern where they apply. Breaking one corr
 
 ## TokenTrail
 
-Usage goes to `~/.wackchatter/usage/v2/` as described in [the contract](docs/tokentrail-integration.md). TokenTrail reads these files and the library, and never writes to them.
+Usage goes to `~/.wackchatter/usage/v2/` as described in [the contract](docs/tokentrail-integration.md). TokenTrail reads these files and the library, and never writes to them. `library.json` and `runtime.json` beside it are 3.3's: leave them alone until 4.0 takes its place. With `WACKCHATTER_LIBRARY` set, nothing is written there, so set it for whatever is only a try.
