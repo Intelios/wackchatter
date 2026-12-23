@@ -4,6 +4,7 @@
 //! some of it in italics, a status tag that a script hides, and its thinking attached. Yours are a
 //! line or two.
 
+use serde_json::json;
 use wackchatter_story::chat::{Chat, Message, Sender, Swipe};
 use wackchatter_story::random::Random;
 
@@ -122,6 +123,8 @@ impl Writer {
 pub fn watch(id: &str, title: &str, character: &str, count: usize) -> Chat {
     let name = character.trim_end_matches(".png");
     let mut writer = Writer(Random::seeded(0x1a4b));
+    // Its own chance, so that the words stay what they are whatever becomes of the times.
+    let mut clock = Random::seeded(0x71e5);
     let messages = (0..count)
         .map(|i| {
             let sent = date(START + 60_000 * i64::try_from(i).unwrap_or(0));
@@ -130,11 +133,12 @@ pub fn watch(id: &str, title: &str, character: &str, count: usize) -> Chat {
                 message.sender = Sender::Persona("sam".into());
                 return message;
             }
-            let swipe = |writer: &mut Writer| {
+            let mut swipe = |writer: &mut Writer| {
                 let mut swipe = Swipe::new(writer.reply(), sent.clone());
                 swipe.set_extra("model", "anthropic/claude-opus-5.6");
                 swipe.set_extra("token_count", 430);
                 swipe.set_extra("reasoning", writer.thinking());
+                time(&mut swipe, i, count, &mut clock);
                 swipe
             };
             let mut message = Message::new(format!("m{i}"), name, false, swipe(&mut writer));
@@ -145,4 +149,45 @@ pub fn watch(id: &str, title: &str, character: &str, count: usize) -> Chat {
         })
         .collect();
     chat(id, title, character, "sam", messages)
+}
+
+/// Writes down how long a reply took, as a large model takes. The first third of a chat is from
+/// before anybody kept more than its start and its end.
+fn time(swipe: &mut Swipe, at: usize, count: usize, clock: &mut Random) {
+    let mut between = |least: f64, most: f64| (least + (most - least) * clock.unit()).round();
+    let sent = between(30.0, 90.0);
+    let lore = between(2.0, 14.0);
+    // Now and then one takes its time.
+    let slow = if between(0.0, 100.0) < 4.0 { 4.0 } else { 1.0 };
+    let thinking = sent + between(600.0, 2600.0) * slow;
+    let writing = thinking + between(3000.0, 16_000.0) * slow;
+    let tokens = (swipe.text.len() as f64 / 4.2).round();
+    let mut end = writing + (tokens / between(55.0, 90.0) * 1000.0).round();
+    let fate = between(0.0, 100.0);
+    let outcome = if fate < 3.0 { "stopped" } else { "finished" };
+    if outcome == "stopped" {
+        end = writing + (end - writing) / 2.0;
+    }
+    let start = START + 60_000 * i64::try_from(at).unwrap_or(0);
+    swipe.info.insert("gen_started".into(), date(start).into());
+    swipe.info.insert("gen_finished".into(), date(start + end as i64).into());
+    if at < count / 3 {
+        return;
+    }
+    let prompt = 9_000.0 + 460.0 * at as f64;
+    let whole = |number: f64| number.round() as u64;
+    let cached = if fate > 94.0 { 0 } else { whole(prompt * 0.96) };
+    swipe.set_extra("prompt_tokens", whole(prompt));
+    swipe.set_extra("cached_tokens", cached);
+    swipe.set_extra("token_count", whole(tokens));
+    swipe.set_extra("usage_reported", true);
+    let mut trace = json!({
+        "sent": whole(sent), "lore": { "ms": whole(lore), "fired": whole(between(0.0, 6.0)) },
+        "thinking": whole(thinking), "writing": whole(writing), "end": whole(end), "outcome": outcome,
+        "thinkingTokens": whole((writing - thinking) / 1000.0 * 62.0),
+    });
+    if cached > 0 {
+        trace["cachedTokens"] = cached.into();
+    }
+    swipe.set_extra("trace", trace);
 }

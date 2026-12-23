@@ -165,6 +165,11 @@ pub fn stringify_pretty(value: &impl serde::Serialize) -> String {
     write(value, Numbers(serde_json::ser::PrettyFormatter::with_indent(b"    ")))
 }
 
+/// `JSON.stringify(value, null, 2)`, for people to read.
+pub fn stringify_readable(value: &impl serde::Serialize) -> String {
+    write(value, Numbers(serde_json::ser::PrettyFormatter::new()))
+}
+
 fn write(value: &impl serde::Serialize, formatter: impl serde_json::ser::Formatter) -> String {
     let mut out = Vec::new();
     let mut serializer = serde_json::Serializer::with_formatter(&mut out, formatter);

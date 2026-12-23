@@ -4,6 +4,7 @@
 //! elsewhere, and what comes of them comes in through the same queue.
 
 mod chats;
+mod inspect;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -23,8 +24,10 @@ use wackchatter_story::tokens::{Counter, Encoding};
 
 pub(crate) use self::chats::blocked;
 use self::chats::{Kept, Stocked};
+use self::inspect::Inspector;
 use crate::background::{self, Background};
 use crate::cast::Shelf;
+use crate::inspect::{Inspection, Look};
 use crate::ledger::Ledger;
 use crate::open::Open;
 use crate::portrait::{Portrait, Portraits};
@@ -57,6 +60,9 @@ pub enum Command {
     Commands(Edit),
     /// Change how replies are guided.
     Guidance(Guidance),
+    /// Look back at the replies of the chat on screen, and at one of them closely. `None` is enough
+    /// of that.
+    Inspect(Option<Look>),
 }
 
 /// What can be done in a chat.
@@ -115,6 +121,8 @@ pub struct View {
     /// Every chat, the last one used first.
     pub chats: Arc<[ChatLine]>,
     pub chat: Option<Arc<Transcript>>,
+    /// The replies of the chat on screen, while somebody inspects them.
+    pub inspection: Option<Arc<Inspection>>,
     pub desk: Arc<Desk>,
     pub background: Background,
     /// Why the last thing asked for didn't happen, in words for the person who asked.
@@ -269,6 +277,7 @@ struct Service {
     open: Vec<Open>,
     /// The id of the one on screen.
     current: Option<String>,
+    inspector: Inspector,
     /// Something isn't on the disk yet, and has to be by then.
     due: Option<Instant>,
 }
@@ -295,6 +304,7 @@ impl Service {
             stock: None,
             open: Vec::new(),
             current: None,
+            inspector: Inspector::default(),
             due: None,
         }
     }
@@ -362,6 +372,10 @@ impl Service {
                 self.set("quickCommands", |commands| snippets::edit(commands, Of::Commands, edit));
             }
             Command::Guidance(new) => self.set("guidance", |guidance| new.write(guidance)),
+            Command::Inspect(look) => {
+                self.inspector.look(look);
+                self.show();
+            }
         }
         Ok(())
     }
@@ -485,6 +499,7 @@ impl Service {
         self.save();
         self.open.clear();
         self.current = None;
+        self.inspector.forget(None);
         self.stock = None;
     }
 }

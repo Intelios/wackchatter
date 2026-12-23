@@ -20,14 +20,17 @@ use crate::reply::Writing;
 use crate::service::{State, blocked};
 use crate::transcript::{Drafted, Live, Reasoning, Row, Speaker, Stage, Transcript, numbered, read, row, unique};
 
+/// Every message of a chat, as rows. The list is another one whenever any of them is.
+pub(crate) type Rows = Arc<[Arc<Row>]>;
+
 pub(crate) struct Open {
     pub chat: Chat,
     pub scene: Scene,
     speakers: Speakers,
     intro: Arc<str>,
-    rows: Arc<[Arc<Row>]>,
+    rows: Rows,
     /// The rows that are shown: without the last, while a reply is taking its place.
-    shown: Arc<[Arc<Row>]>,
+    shown: Rows,
     /// What isn't stored as it is here. The messages it is about are named, and there can be none.
     unsaved: Option<HashSet<String>>,
     /// Why it couldn't be stored.
@@ -110,6 +113,10 @@ impl Open {
         }
     }
 
+    pub fn rows(&self) -> &Rows {
+        &self.rows
+    }
+
     pub fn is_saved(&self) -> bool {
         self.unsaved.is_none()
     }
@@ -175,7 +182,7 @@ impl Open {
             })
             .collect();
         read(&mut rows);
-        let rows: Arc<[Arc<Row>]> = rows
+        let rows: Rows = rows
             .into_iter()
             .map(|(mut row, old)| match old {
                 Some(old) => {

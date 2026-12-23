@@ -258,7 +258,7 @@ pub(crate) fn row(message: &Message, shown: Shown, speaker: Arc<Speaker>) -> Row
 }
 
 /// A date as JavaScript writes one. Without a zone it means this one, and anything else is no date.
-fn milliseconds(date: &str) -> Option<i64> {
+pub(crate) fn milliseconds(date: &str) -> Option<i64> {
     let at = date.parse::<Timestamp>().ok();
     let local = || Some(date.parse::<DateTime>().ok()?.to_zoned(TimeZone::system()).ok()?.timestamp());
     at.or_else(local).map(Timestamp::as_millisecond)

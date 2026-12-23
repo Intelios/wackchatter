@@ -110,10 +110,11 @@ impl Service {
     }
 
     /// Shows the chat on screen as it is now.
-    pub(super) fn show(&self) {
+    pub(super) fn show(&mut self) {
         let current = self.current.as_ref().and_then(|id| self.open.iter().find(|open| open.chat.id == *id));
         let transcript = current.map(|open| Arc::new(open.transcript()));
-        self.shared.show(|view| view.chat = transcript);
+        let inspection = current.and_then(|open| self.inspector.view(open));
+        self.shared.show(|view| (view.chat, view.inspection) = (transcript, inspection));
     }
 
     /// Shows the list of chats as it is now.
@@ -243,6 +244,7 @@ impl Service {
         let Some(stock) = &mut self.stock else { return Ok(()) };
         stock.chats.delete(id, now())?;
         self.open.retain(|open| open.chat.id != id);
+        self.inspector.forget(Some(id));
         if self.current.as_deref() == Some(id) {
             self.current = None;
             self.show();
@@ -486,11 +488,13 @@ impl Service {
         self.keep(at, ready.prompt.local.as_ref(), ready.prompt.global.as_ref());
         self.save();
         let runtime = self.runtime.as_ref().map_err(ToString::to_string)?;
-        let Some(writing) = &mut self.open[at].reply else { return Ok(()) };
+        let open = &mut self.open[at];
+        let Some(writing) = &mut open.reply else { return Ok(()) };
         writing.join = join;
         writing.whole = !(shown && streams);
-        writing.asked =
-            Some(Asked { model: Arc::clone(&model), preset, ready: Arc::clone(&ready), sent: Instant::now() });
+        let asked = Asked { model: Arc::clone(&model), preset, ready: Arc::clone(&ready), sent: Instant::now() };
+        self.inspector.begin(&open.chat.id, writing, &asked, &counter);
+        writing.asked = Some(asked);
         let (number, arriving, stop, steps) =
             (writing.number, Arc::clone(&writing.arriving), writing.stop.clone(), self.steps.clone());
         runtime.spawn(async move {
@@ -565,6 +569,7 @@ impl Service {
             self.ledger.add(whose, used);
         }
         open.trouble = settled.trouble.map(Into::into);
+        self.inspector.end(&writing.id, settled.reply.extra.get("trace"), open.trouble.as_ref());
         let changed = match &writing.place {
             Some(place) => open.chat.put(place, settled.reply),
             None => {

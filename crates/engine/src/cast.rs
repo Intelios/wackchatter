@@ -3,6 +3,7 @@
 //! Reading the files is one thing and putting a request together another. The first happens when a
 //! chat is opened or something it uses was changed, the second for every reply.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use jiff::Zoned;
@@ -115,6 +116,18 @@ impl Cast {
         said.unwrap_or_else(file)
     }
 
+    fn names(&self, chat: &Chat, preset: &Preset) -> Names {
+        let prompts = preset.prompts().filter_map(|(prompt, _)| {
+            let word = |key| Some(prompt.get(key)?.as_str()?.to_owned());
+            Some((word("identifier")?, word("name")?))
+        });
+        Names {
+            character: self.name(chat).to_owned(),
+            persona: self.persona.as_ref().map(|persona| persona.name.clone()),
+            prompts: prompts.collect(),
+        }
+    }
+
     /// The chat as macros see it, now.
     pub fn scene(&self, chat: &Chat, settings: &Settings) -> Scene {
         let persona = self.persona.as_ref().map(|persona| (persona.name.as_str(), persona.description.as_str()));
@@ -148,6 +161,16 @@ pub struct Ready {
     /// How long looking for it took.
     pub searched: Duration,
     pub outgoing: Outgoing,
+    pub names: Names,
+}
+
+/// What the parts of a prompt are called, for the people who look at one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Names {
+    pub character: String,
+    pub persona: Option<String>,
+    /// The preset's own prompts, by what it calls them by.
+    pub prompts: HashMap<String, String>,
 }
 
 impl Cast {
@@ -197,7 +220,7 @@ impl Cast {
             conversation: &chat.id,
         };
         let outgoing = model.ask(&prompt.messages, &ask);
-        Some(Ready { kind, prompt, lore, searched, outgoing })
+        Some(Ready { kind, prompt, lore, searched, outgoing, names: self.names(chat, preset) })
     }
 }
 

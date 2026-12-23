@@ -7,6 +7,7 @@
 mod background;
 pub mod cast;
 pub mod cocreator;
+pub mod inspect;
 mod ledger;
 pub mod model;
 mod open;
