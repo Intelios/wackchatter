@@ -86,6 +86,7 @@ pub const SCENES: &[Scene] = &[
                 words: 9,
                 whole: false,
                 since: Instant::now(),
+                again: None,
                 lore: Arc::default(),
             }));
         });
@@ -134,6 +135,7 @@ pub const SCENES: &[Scene] = &[
             words: 212,
             whole: false,
             since: Instant::now() - Duration::from_millis(7310),
+            again: None,
             lore: Arc::default(),
         }));
         app.show(view);
@@ -308,6 +310,7 @@ fn arriving(stage: Stage) -> View {
         words: if stage == Stage::Writing { written.split_whitespace().count() } else { 34 },
         whole: false,
         since: Instant::now(),
+        again: None,
         lore: Arc::default(),
     }));
     view

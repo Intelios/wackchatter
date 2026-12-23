@@ -263,6 +263,7 @@ impl Open {
             words: js::words(if stage == Stage::Thinking { &arrived.thoughts } else { &arrived.text }),
             whole: reply.whole,
             since: reply.began,
+            again: arrived.again.clone(),
             lore: match (old, &reply.asked) {
                 (Some(old), _) if !old.lore.is_empty() => Arc::clone(&old.lore),
                 (_, Some(asked)) => {

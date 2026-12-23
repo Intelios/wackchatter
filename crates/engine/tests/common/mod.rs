@@ -282,9 +282,19 @@ impl Asked {
         self.socket.write_all(b"data: [DONE]\n\n").unwrap();
     }
 
-    pub fn refuse(mut self, status: &str, why: &str) {
+    pub fn refuse(self, status: &str, why: &str) {
+        self.decline(status, "", why);
+    }
+
+    /// Fails in a way that may pass, and says after how many seconds to ask again.
+    pub fn busy(self, seconds: u32) {
+        self.decline("503 Service Unavailable", &format!("retry-after: {seconds}\r\n"), "Overloaded.");
+    }
+
+    fn decline(mut self, status: &str, more: &str, why: &str) {
         let body = json!({ "error": { "message": why } }).to_string();
-        let head = format!("HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\n", body.len());
+        let length = body.len();
+        let head = format!("HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {length}\r\n{more}");
         self.socket.write_all(format!("{head}connection: close\r\n\r\n{body}").as_bytes()).unwrap();
     }
 

@@ -84,6 +84,7 @@ The whole chat is one list, and it has to stay as fast as it is. Run `scroll_cos
 
 - **One thing happens at a time, in the order it was asked for.** Only replies are written elsewhere, and what comes of them comes in through the same queue. Several chats can be written in at once, whether anybody looks or not.
 - **A reply is no part of the chat until it has ended.** Until then it is `Open::live`, drawn as the last row. Stopping, quitting and changing the library end it with what there is of it.
+- **A provider that fails before any of its reply came is asked again,** six times in about a minute. Once anything of it is there, a failure is told instead, because asking again would throw that away.
 - A chat is written down as soon as something in it changed, only the messages that did, and only over the revision it was read at. If that fails, it says so and keeps everything until the next try.
 - **`library::backup::renew` makes the copy of a 3.x library again** and keeps what was done here since. Any new kind of file 4.0 writes has to be added to its `keep`.
 - What couldn't be read of a chat's cast is told when it opens (`Cast::problems`, `Cast::lacks`).

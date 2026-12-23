@@ -192,6 +192,11 @@ impl Notice {
         Self { sign: &icons::ALERT, title: "Reply failed", text, bad: true, stays: false }
     }
 
+    /// The provider failed, and is asked again without anybody having to do anything.
+    fn again(why: &Arc<str>) -> Self {
+        Self { sign: &icons::REFRESH, title: "Trying again", text: Arc::clone(why), bad: false, stays: false }
+    }
+
     pub fn problem(why: &Arc<str>) -> Self {
         Self { sign: &icons::ALERT, title: "", text: Arc::clone(why), bad: true, stays: true }
     }
@@ -232,12 +237,16 @@ impl App {
         let trouble = |view: &View| view.chat.as_ref().and_then(|chat| chat.trouble.clone());
         let same = before.chat.as_ref().map(|chat| &chat.chat) == id;
         let failed = trouble(&self.view).filter(|why| same && trouble(before).as_ref() != Some(why));
+        let again = |view: &View| view.chat.as_ref().and_then(|chat| chat.live.as_ref()?.again.clone());
+        let again_now = again(&self.view).filter(|next| same && again(before).as_ref() != Some(next));
         let refused = self.view.problem.clone().filter(|why| before.problem.as_ref() != Some(why));
         // Without a chat there is no island, and the page says it.
         if let Some(why) = refused.filter(|_| self.view.chat.is_some()) {
             self.tell(Notice::problem(&why), now);
         } else if failed.is_some() {
             self.tell(Notice::failed(), now);
+        } else if let Some(again) = again_now {
+            self.tell(Notice::again(&again.why), now);
         }
     }
 

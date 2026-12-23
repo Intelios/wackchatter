@@ -21,4 +21,4 @@ pub use background::Background;
 pub use pieces::Pieces;
 pub use portrait::Portrait;
 pub use service::{Act, ChatLine, Command, Desk, Engine, Folders, Library, Somebody, State, View};
-pub use transcript::{Drafted, Ending, HiddenBy, Live, Reasoning, Row, Speaker, Stage, Transcript};
+pub use transcript::{Again, Drafted, Ending, HiddenBy, Live, Reasoning, Row, Speaker, Stage, Transcript};

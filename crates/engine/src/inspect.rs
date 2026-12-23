@@ -113,6 +113,8 @@ pub enum Outcome {
 pub struct Trace {
     /// The prompt was ready and went off.
     pub sent: f64,
+    /// How often it was asked for, when once wasn't enough.
+    pub tries: Option<u64>,
     pub lore: Option<Search>,
     pub memory: Option<Search>,
     pub thinking: Option<f64>,
@@ -198,6 +200,7 @@ impl Trace {
         let end = number("end")?;
         Some(Self {
             sent: number("sent").unwrap_or(0.0),
+            tries: whole("tries").filter(|tries| *tries > 1),
             lore: search("lore", "fired"),
             memory: search("memory", "recalled"),
             thinking: number("thinking"),

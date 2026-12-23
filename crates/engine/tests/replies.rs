@@ -155,6 +155,52 @@ fn a_reply_that_never_came_leaves_nothing_behind() {
 }
 
 #[test]
+fn a_provider_that_fails_before_it_begins_is_asked_again() {
+    let mut desk = Desk::new(LAMP_ROOM, &json!({}));
+    desk.window.act(say("Hello?"));
+    let asked = desk.provider.asked();
+    let sent = asked.body.clone();
+    asked.busy(1);
+    let chat = desk.window.until_chat(|chat| chat.live.as_ref().is_some_and(|live| live.again.is_some()));
+    let again = chat.live.as_ref().unwrap().again.clone().unwrap();
+    assert_eq!((again.attempt, chat.trouble.is_none(), again.why.contains("Overloaded.")), (2, true, true));
+    let asked = desk.provider.asked();
+    assert_eq!(asked.body, sent, "the same is asked for");
+    asked.busy(0);
+    let mut asked = desk.provider.asked();
+    asked.say("Here.");
+    asked.end("stop");
+    let chat = desk.window.until_chat(|chat| chat.live.is_none() && !chat.rows.last().unwrap().yours);
+    assert_eq!((&*chat.rows.last().unwrap().text, chat.trouble.is_none()), ("Here.", true));
+    let trace = details(&desk, LAMP_ROOM, chat.rows.len())["trace"].clone();
+    assert_eq!(trace["tries"], 3);
+    // Waiting for the provider to recover isn't the time the model took.
+    let usage = desk.usage();
+    let first = |of: &serde_json::Value, key: &str| of[key].as_u64().unwrap();
+    assert_eq!(usage.len(), 1);
+    assert!(first(&trace, "writing") >= 1000 && first(&usage[0], "ttft_ms") < 1000, "{trace} {}", usage[0]);
+
+    // Once some of it is there, asking again would write it twice.
+    desk.window.act(say("And then?"));
+    let mut asked = desk.provider.asked();
+    asked.say("Then");
+    desk.window.until_chat(|chat| chat.live.as_ref().is_some_and(|live| live.words == 1));
+    asked.send(&json!({ "error": { "code": 503, "message": "Overloaded." } }));
+    drop(asked);
+    let chat = desk.window.until_chat(|chat| chat.live.is_none());
+    assert_eq!((&*chat.rows.last().unwrap().text, chat.trouble.is_some()), ("Then", true));
+    assert!(desk.provider.is_idle());
+
+    // It can be stopped while it waits.
+    desk.window.act(say("Again?"));
+    desk.provider.asked().busy(30);
+    desk.window.until_chat(|chat| chat.live.as_ref().is_some_and(|live| live.again.is_some()));
+    desk.window.act(Act::Stop);
+    let chat = desk.window.until_chat(|chat| chat.live.is_none());
+    assert!(chat.rows.last().unwrap().yours && chat.trouble.is_none() && desk.provider.is_idle());
+}
+
+#[test]
 fn another_take() {
     let mut desk = Desk::new(LAMP_ROOM, &json!({}));
     let before = desk.stored(LAMP_ROOM);
@@ -175,7 +221,7 @@ fn another_take() {
     // Nobody else changes it meanwhile.
     desk.window.act(Act::Remove(row.id.clone()));
     desk.window.act(Act::Edit { message: row.id.clone(), text: "Mine now.".into() });
-    asked.refuse("500 Internal Server Error", "Busy.");
+    asked.refuse("400 Bad Request", "Not this one.");
     let chat = desk.window.until_chat(|chat| chat.live.is_none());
     assert_eq!((chat.rows.len(), &*chat.rows[count - 1].id), (count, last.id.as_str()));
     assert_eq!(desk.stored(LAMP_ROOM).messages, before.messages);

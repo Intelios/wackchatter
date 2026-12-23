@@ -67,8 +67,22 @@ pub struct Live {
     pub whole: bool,
     /// When it was asked for.
     pub since: Instant,
+    /// The provider failed before any of it came, and is asked again.
+    pub again: Option<Again>,
     /// The lore that went into it, by name.
     pub lore: Arc<[Arc<str>]>,
+}
+
+/// Another try at a reply that nothing had come of.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Again {
+    /// How often it was asked for with this one, and after how many it is given up.
+    pub attempt: u32,
+    pub of: u32,
+    /// When this one goes off.
+    pub at: Instant,
+    /// What went wrong with the last, in words for whoever is waiting.
+    pub why: Arc<str>,
 }
 
 impl Live {

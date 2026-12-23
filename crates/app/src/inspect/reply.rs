@@ -221,7 +221,11 @@ fn value(lane: &Lane, trace: &Trace, one: &Try) -> String {
             }
             _ => took,
         },
-        Phase::Prompt | Phase::Waiting | Phase::Whole => took,
+        Phase::Waiting => match trace.tries {
+            Some(tries) => format!("{took} · asked {tries} times"),
+            None => took,
+        },
+        Phase::Prompt | Phase::Whole => took,
     }
 }
 

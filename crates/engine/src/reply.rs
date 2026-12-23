@@ -14,12 +14,13 @@ use wackchatter_story::js;
 use wackchatter_story::prompt::Kind;
 use wackchatter_story::random::Random;
 use wackchatter_story::tokens::Counter;
-use wackcore::providers::Arrivals;
+use wackcore::providers::{Arrivals, MAX_ATTEMPTS, RetryNotice, answer_with_retry};
 use wackcore::{Answer, Block, Delta, Details, StopReason, Usage};
 
 use crate::cast::Ready;
 use crate::ledger::Used;
 use crate::model::{Model, Outgoing};
+use crate::transcript::Again;
 
 /// How often it is told that there is more. A screen shows sixty pictures a second, and nobody sees
 /// what happens between two.
@@ -42,6 +43,16 @@ pub(crate) struct Arrived {
     pub thinking: Option<Instant>,
     pub writing: Option<Instant>,
     pub details: Option<Details>,
+    /// The last time it had to be asked for again.
+    pub again: Option<Again>,
+}
+
+impl Arrived {
+    /// How often it was asked for until `now`, when once wasn't enough.
+    fn tries(&self, now: Instant) -> Option<u32> {
+        let again = self.again.as_ref()?;
+        Some(again.attempt - u32::from(again.at > now)).filter(|tries| *tries > 1)
+    }
 }
 
 impl Arriving {
@@ -51,6 +62,12 @@ impl Arriving {
 
     pub fn so_far(&self) -> Arrived {
         self.lock().clone()
+    }
+
+    fn again(&self, notice: RetryNotice) {
+        let RetryNotice { attempt, max_attempts: of, wait, reason } = notice;
+        self.lock().again = Some(Again { attempt, of, at: Instant::now() + wait, why: reason.into() });
+        self.news.notify_one();
     }
 }
 
@@ -89,8 +106,8 @@ pub(crate) enum End {
     Failed(String),
 }
 
-/// Asks for a reply and waits until it has ended. `tell` hears of news, no more often than is worth
-/// drawing.
+/// Asks for a reply and waits until it has ended. A provider that fails before any of it came is asked
+/// again, for about a minute. `tell` hears of news, no more often than is worth drawing.
 pub(crate) async fn listen(
     model: &Model,
     outgoing: &Outgoing,
@@ -105,10 +122,12 @@ pub(crate) async fn listen(
             tokio::time::sleep(BEAT).await;
         }
     };
+    let Outgoing { request, extras } = outgoing;
+    let again = |notice| arriving.again(notice);
     tokio::select! {
         biased;
         () = stop.cancelled() => End::Stopped,
-        answer = model.provider().answer(&outgoing.request, &outgoing.extras, arriving) => match answer {
+        answer = answer_with_retry(model.provider(), request, extras, arriving, &again, MAX_ATTEMPTS, None) => match answer {
             Ok(answer) => End::Whole(Box::new(answer)),
             Err(error) => End::Failed(error.message),
         },
@@ -307,6 +326,7 @@ impl Writing {
         };
         let asked = self.asked.as_ref();
         note("sent", Some(at(asked.map_or(end, |asked| asked.sent)).into()));
+        note("tries", arrived.tries(end).map(Value::from));
         note(
             "lore",
             asked.and_then(|asked| {
@@ -345,7 +365,9 @@ impl Writing {
         let written = reported.filter(|_| verdict.is_the_end() || details.stop.is_some()).map(|usage| usage.output);
         let read = (usage.context_tokens() > 0).then_some(usage.input);
         let first = arrived.thinking.into_iter().chain(arrived.writing).min();
-        let since = |moment: Instant| milliseconds(moment.saturating_duration_since(asked.sent));
+        // The tries that came to nothing were requests of their own.
+        let sent = arrived.again.as_ref().map_or(asked.sent, |again| again.at);
+        let since = |moment: Instant| milliseconds(moment.saturating_duration_since(sent));
         let connection = asked.model.connection();
         Some(Used {
             id: self.id.clone(),

@@ -47,6 +47,7 @@ fn writing(finished: &View, last: &Arc<Row>) -> View {
         words: 1,
         whole: false,
         since: Instant::now(),
+        again: None,
         lore: Arc::default(),
     }));
     view

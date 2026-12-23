@@ -2,7 +2,7 @@
 //! that went into it, and the button that stops it.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rune::{
     Cursor, Curve, Easing, Effect, El, LiveShape, LiveText, Shape, TextStyle, Transition, Tx, Vec2, el, row, text,
@@ -79,7 +79,7 @@ impl Telling {
     /// Counts on and moves the bars. Says whether the names have been there long enough, and when to
     /// come back.
     pub fn go_on(&mut self, live: &Live, now: f64, theme: &Theme, still: bool) -> (bool, Duration) {
-        self.count.set_instant(counted(live, live.since.elapsed()));
+        self.count.set_instant(counted(live, Instant::now()));
         self.bars.update(|shape| wave(shape, (!still).then_some(now), theme));
         let folded = self.named.is_some_and(|until| now >= until);
         if folded {
@@ -97,7 +97,12 @@ impl Telling {
 }
 
 /// How far a reply is, in words.
-fn counted(live: &Live, took: Duration) -> String {
+fn counted(live: &Live, now: Instant) -> String {
+    if let Some(again) = live.again.as_ref().filter(|again| again.at > now && live.stage == Stage::Waiting) {
+        let left = again.at.duration_since(now).as_secs_f64().ceil();
+        return format!("Trying again in {left} s");
+    }
+    let took = now.saturating_duration_since(live.since);
     let words = |of: &str| format!("{} word{}{of}", live.words, if live.words == 1 { "" } else { "s" });
     let words = match live.stage {
         Stage::Thinking => words(" of reasoning"),

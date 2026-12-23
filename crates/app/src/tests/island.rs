@@ -95,6 +95,24 @@ fn what_just_happened_is_told_for_a_moment() {
 }
 
 #[test]
+fn asking_again_is_told_with_why() {
+    let mut real = Real::new(LAMP_ROOM);
+    real.send("Go on.");
+    real.home.provider.asked().busy(1);
+    real.until_chat(|chat| chat.live.as_ref().is_some_and(|live| live.again.is_some()));
+    real.draw(2);
+    assert!(real.window.state.island.count().starts_with("Trying again in "));
+    assert!(real.told() && real.says("Trying again") && real.says("Overloaded."));
+    let mut asked = real.home.provider.asked();
+    real.draw(1);
+    assert!(real.window.state.island.count().starts_with("Waiting for the first words · "));
+    asked.say("There.");
+    asked.end("stop");
+    real.until_chat(|chat| chat.live.is_none());
+    assert!(real.chat().trouble.is_none());
+}
+
+#[test]
 fn a_long_notice_stays_inside_its_pill() {
     let mut real = Real::sized(LAMP_ROOM, &json!({}), (1280.0, 860.0));
     // A path has nowhere to break, and beside a tool there is even less room for it.
