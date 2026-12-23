@@ -109,6 +109,14 @@ pub const SCENES: &[Scene] = &[
         app.line.unfold_guidance(&app.view.desk);
     }),
     ("inspect", |app| look_back(app, |_| ())),
+    ("ways to write", |app| {
+        look_back(app, |_| ());
+        let mut view = app.view.clone();
+        open(&mut view).blocked = None;
+        app.show(view);
+        app.line.begin("*She holds the lamp up.*");
+        app.popup = Some(Popup::Acts);
+    }),
     ("inspect unfolded", |app| {
         look_back(app, |_| ());
         app.inspect.unfold(&[1, 7]);

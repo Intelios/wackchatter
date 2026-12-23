@@ -9,6 +9,7 @@ use wackchatter_story::snippets::Edit;
 
 use super::FRAME;
 use super::replies::Real;
+use crate::margin::Tool;
 use crate::popup::Popup;
 
 impl Real {
@@ -231,6 +232,36 @@ fn a_reply_is_guided_and_a_note_is_pinned() {
     real.until_chat(|chat| chat.guides.is_empty());
     real.draw(2);
     assert_eq!(real.window.state.popup, None);
+}
+
+#[test]
+fn the_buttons_are_one_where_there_is_little_room() {
+    let mut real = Real::sized(LAMP_ROOM, &json!({}), (1280.0, 860.0));
+    let field = real.field();
+    let room = |real: &Real| real.place(&field).expect("somewhere to write")[2];
+    assert!(room(&real) > 500.0 && real.has_button("Impersonate"));
+    real.open(Tool::Inspect);
+    real.draw(2);
+    assert!(room(&real) > 200.0 && !real.has_button("Impersonate"), "{}", room(&real));
+
+    // All of them are in it, and what can't be done says why.
+    real.write("She drops the lamp.");
+    real.click("Other ways to write");
+    assert_eq!(real.window.state.popup, Some(Popup::Acts));
+    assert!(real.says("It goes by what you typed"));
+    real.click("Guide the next reply");
+    assert_eq!(real.window.state.popup, None);
+    let mut asked = real.home.provider.asked();
+    assert!(asked.body["messages"].to_string().contains("She drops the lamp."));
+    real.until_chat(|chat| chat.live.is_some());
+    real.click("Other ways to write");
+    assert!(real.says("Wait for the current reply to finish."));
+    real.click("Quick commands");
+    assert_eq!(real.window.state.popup, Some(Popup::Commands));
+    assert!(real.place("sheet").is_some_and(|[left, ..]| left >= 0.0));
+    asked.say("It breaks.");
+    asked.end("stop");
+    real.until_chat(|chat| chat.live.is_none());
 }
 
 #[test]

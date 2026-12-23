@@ -12,8 +12,8 @@ use std::f32::consts::FRAC_PI_4;
 use std::sync::Arc;
 
 use rune::{
-    Anim, Color, Cursor, Curve, Cx, Easing, El, Icon, KeyEvent, Live as Bound, ScrollSpec, TextEdit, TextStyle, Tx,
-    col, el, icon as sign, oklcha, row, text, text_input,
+    Align, Anim, Color, Cursor, Curve, Cx, Easing, El, Icon, KeyEvent, Live as Bound, ScrollSpec, Side, TextEdit,
+    TextStyle, Tx, col, el, icon as sign, oklcha, row, text, text_input,
 };
 use wackchatter_engine::{Act, Row, Transcript};
 use wackchatter_story::commands::{self, Command, whom};
@@ -29,7 +29,7 @@ use crate::chat::{Voice, inked, name as name_of};
 use crate::controls::QUICK;
 use crate::icons::{self, icon};
 use crate::margin::{BESIDE, column};
-use crate::popup::Popup;
+use crate::popup::{self, Popup};
 use crate::theme::{GLIDE, Theme, body};
 
 /// Room above the composer and below.
@@ -46,6 +46,8 @@ const UNDER: f32 = 12.0;
 const ACT: f32 = 36.0;
 const ACT_GAP: f32 = 2.0;
 const ROUND: f32 = 40.0;
+/// The least room for what is written that the buttons may leave. With less, all of them are one.
+const ROOMY: f32 = 300.0;
 
 /// The keys of what opens popups, and of the field with what is written.
 const COMMANDS: &str = "quick commands";
@@ -198,6 +200,13 @@ impl Line {
     pub fn trouble(&self) -> Option<&str> {
         self.trouble.as_deref()
     }
+}
+
+/// How much of a line this wide is for what is written, and whether the buttons beside it are one.
+fn share(width: f32) -> (f32, bool) {
+    let beside = 2.0 * (3.0 * ACT + 2.0 * ACT_GAP) + 3.0 * GAP + ROUND;
+    let folded = width - beside < ROOMY;
+    (width - if folded { ACT + 2.0 * GAP + ROUND } else { beside }, folded)
 }
 
 /// What the field of a chat is called.
@@ -429,35 +438,21 @@ pub fn view(app: &App, chat: &Transcript, cx: &Cx<App>) -> El {
         app.wake();
     }
 
-    let busy = chat.live.is_some();
-    let held = app.held();
-    let has = !line.words().is_empty();
-    let last = chat.rows.last();
-    let empty = |what: &'static str| (!has).then_some(what);
-    let no_reply = |none: &'static str, yours: &'static str| match last {
-        None => Some(none),
-        Some(last) if last.yours => Some(yours),
-        Some(_) => None,
+    let acts = |acts: &mut dyn Iterator<Item = El>| row().gap(ACT_GAP).pb(2.0).children(acts);
+    let button = |act: Way| match act.why_not {
+        Some(why) => button_of(act.sign, act.label, why, theme).disabled(true).opacity(0.4).cursor(Cursor::Default),
+        None => pressed(button_of(act.sign, act.label, act.label, theme), act.act, theme),
     };
-    let quick =
-        act(&icons::BOLT, "Quick commands", None, theme, |app, tx| app.open_sheet(Popup::Commands, tx)).key(COMMANDS);
-    let impersonate = act(&icons::MASK, "Impersonate", held, theme, |app, _| {
-        app.line.returns = true;
-        let steer = app.line.draft.text.text.clone();
-        app.act(Act::Write { kind: Kind::Impersonate, steer });
-    });
-    let further = held.or_else(|| no_reply("This chat has no messages yet.", "The last message is yours."));
-    let further = act(&icons::FORWARD, "Continue", further, theme, |app, _| app.write(Kind::Continue));
-    let guide = held.or(empty("Type what should happen, then Guide."));
-    let guide = act(&icons::COMPASS, "Guide the next reply", guide, theme, |app, tx| app.guide(Kind::Send, tx));
-    let swipe = held
-        .or_else(|| no_reply("Nothing to swipe yet.", "Waiting on a reply — guide it instead."))
-        .or(empty("Type what should happen, then Guided swipe."));
-    let swipe = act(&icons::GUIDED_SWIPE, "Guided swipe", swipe, theme, |app, tx| app.guide(Kind::Swipe, tx));
-    let pin = empty("Type a note, then pin it to steer every reply.");
-    let pin = act(&icons::PIN, "Pin as a guide", pin, theme, |app, _| app.pin());
-    let acts = |acts: [El; 3]| row().gap(ACT_GAP).pb(2.0).children(acts);
-
+    let (left, right) = if share(width).1 {
+        let label = "Other ways to write";
+        let all = pressed(button_of(&icons::MORE, label, label, theme), turn_acts, theme);
+        let open = app.popup == Some(Popup::Acts);
+        (acts(&mut [all.key(COMMANDS).expanded(open)].into_iter()), None)
+    } else {
+        let [quick, impersonate, further, guide, swipe, pin] = ways(app, chat).map(button);
+        let left = acts(&mut [quick.key(COMMANDS), impersonate, further].into_iter());
+        (left, Some(acts(&mut [guide, swipe, pin].into_iter())))
+    };
     let written = col().key(PLACE).grow(1.0).min_w(0.0).child(writing(app, chat, TALLEST * tall));
     let whole = row()
         .w_full()
@@ -465,10 +460,10 @@ pub fn view(app: &App, chat: &Transcript, cx: &Cx<App>) -> El {
         .gap(GAP)
         .pb(UNDER)
         .child(line.light.view())
-        .child(acts([quick, impersonate, further]))
+        .child(left)
         .child(written)
-        .child(acts([guide, swipe, pin]))
-        .child(round(&line.round, busy, chat.blocked.as_deref(), theme));
+        .children(right)
+        .child(round(&line.round, chat.live.is_some(), chat.blocked.as_deref(), theme));
     let whole = col()
         .w(width)
         .children(guides(&chat.guides, app.popup == Some(Popup::Guides), theme))
@@ -525,35 +520,114 @@ fn writing(app: &App, chat: &Transcript, tallest: f32) -> El {
     col().key("scroll").w_full().max_h(tallest).scroll(follow).child(writing)
 }
 
-/// One of the buttons, or why it can't be pressed.
-fn act(
+/// Something else that can be done with what is written, or asked of a model.
+struct Way<'a> {
     sign: &'static Icon,
     label: &'static str,
-    why_not: Option<&str>,
-    theme: &Theme,
-    act: impl Fn(&mut App, &mut Tx) + 'static,
-) -> El {
-    let button = el()
-        .w(ACT)
+    /// What comes of it.
+    about: &'static str,
+    /// Why it can't be done now.
+    why_not: Option<&'a str>,
+    act: fn(&mut App, &mut Tx),
+}
+
+/// All of them: three go before what is written, and three behind it.
+fn ways<'a>(app: &'a App, chat: &Transcript) -> [Way<'a>; 6] {
+    let held = app.held();
+    let has = !app.line.words().is_empty();
+    let last = chat.rows.last();
+    let empty = |what: &'static str| (!has).then_some(what);
+    let no_reply = |none: &'static str, yours: &'static str| match last {
+        None => Some(none),
+        Some(last) if last.yours => Some(yours),
+        Some(_) => None,
+    };
+    [
+        Way {
+            sign: &icons::BOLT,
+            label: "Quick commands",
+            about: "Puts one of yours into the Line",
+            why_not: None,
+            act: |app, tx| app.open_sheet(Popup::Commands, tx),
+        },
+        Way {
+            sign: &icons::MASK,
+            label: "Impersonate",
+            about: "The model writes your next message",
+            why_not: held,
+            act: |app, _| {
+                app.line.returns = true;
+                let steer = app.line.draft.text.text.clone();
+                app.act(Act::Write { kind: Kind::Impersonate, steer });
+            },
+        },
+        Way {
+            sign: &icons::FORWARD,
+            label: "Continue",
+            about: "The last reply goes on",
+            why_not: held.or_else(|| no_reply("This chat has no messages yet.", "The last message is yours.")),
+            act: |app, _| app.write(Kind::Continue),
+        },
+        Way {
+            sign: &icons::COMPASS,
+            label: "Guide the next reply",
+            about: "It goes by what you typed",
+            why_not: held.or(empty("Type what should happen, then Guide.")),
+            act: |app, tx| app.guide(Kind::Send, tx),
+        },
+        Way {
+            sign: &icons::GUIDED_SWIPE,
+            label: "Guided swipe",
+            about: "Another take that goes by what you typed",
+            why_not: held
+                .or_else(|| no_reply("Nothing to swipe yet.", "Waiting on a reply — guide it instead."))
+                .or(empty("Type what should happen, then Guided swipe.")),
+            act: |app, tx| app.guide(Kind::Swipe, tx),
+        },
+        Way {
+            sign: &icons::PIN,
+            label: "Pin as a guide",
+            about: "What you typed steers every reply",
+            why_not: empty("Type a note, then pin it to steer every reply."),
+            act: |app, _| app.pin(),
+        },
+    ]
+}
+
+fn turn_acts(app: &mut App, _: &mut Tx) {
+    app.popup = (app.popup != Some(Popup::Acts)).then_some(Popup::Acts);
+}
+
+/// All of them in a menu, where there is no room for the buttons.
+fn folded(app: &App, chat: &Transcript) -> Vec<El> {
+    let theme = &app.look.theme;
+    let choices = ways(app, chat).map(|way| match way.why_not {
+        Some(why) => popup::no_choice(way.sign, way.label, why, theme),
+        None => popup::choice(way.sign, way.label, way.about, theme, way.act),
+    });
+    let menu = popup::menu(theme, choices).key("menu").w(260.0);
+    let menu = popup::beside(menu, COMMANDS, Side::Top, Align::Start, 4.0);
+    popup::beneath(app).into_iter().chain([menu]).collect()
+}
+
+/// One of the buttons, with nothing that comes of it yet.
+fn button_of(sign: &'static Icon, label: &'static str, help: &str, theme: &Theme) -> El {
+    el().w(ACT)
         .h(ACT)
         .center()
         .radius(ACT / 2.0)
         .label_static(label)
-        .help(why_not.unwrap_or(label).to_owned())
+        .help(help.to_owned())
         .help_above()
         // The caret stays where it is.
         .preserve_focus_on_press(true)
         .keyboard_focus_only()
-        .child(icon(sign, icons::SMALL, theme.muted).group_color(theme.me).group_motion(QUICK, QUICK));
-    if why_not.is_some() {
-        return button.disabled(true).opacity(0.4).cursor(Cursor::Default);
-    }
-    button
-        .hover_group()
-        .hover_fill(theme.hover)
-        .hover_motion(QUICK, QUICK)
-        .cursor(Cursor::Pointer)
-        .on_press(move |app: &mut App, tx: &mut Tx| act(app, tx))
+        .child(icon(sign, icons::SMALL, theme.muted).group_color(theme.me).group_motion(QUICK, QUICK))
+}
+
+fn pressed(button: El, act: fn(&mut App, &mut Tx), theme: &Theme) -> El {
+    let button = button.hover_group().hover_fill(theme.hover).hover_motion(QUICK, QUICK).cursor(Cursor::Pointer);
+    button.on_press(act)
 }
 
 /// The round button, which sends, and stops what is being written.
@@ -690,11 +764,11 @@ pub fn over(app: &App, cx: &Cx<App>) -> Vec<El> {
     let writes = app.view.chat.is_some() && line.focused && app.held().is_none();
     let offer = writes.then(|| line.offers.open(&line.draft.text, true)).flatten();
     let offers = offer.map(|offer| {
-        let buttons = 2.0 * (3.0 * ACT + 2.0 * ACT_GAP) + ROUND;
-        let size = [line.width.get() - buttons - 3.0 * GAP, window[1]];
+        let size = [share(line.width.get()).0, window[1]];
         line.offers.view(&offer, PLACE, size, &app.look.theme, |app, n, _| {
             app.line.offers.press(&mut app.line.draft.text, true, n);
         })
     });
-    offers.into_iter().chain(sheets::open(app, window)).collect()
+    let acts = app.view.chat.as_ref().filter(|_| app.popup == Some(Popup::Acts)).map(|chat| folded(app, chat));
+    offers.into_iter().chain(acts.into_iter().flatten()).chain(sheets::open(app, window)).collect()
 }

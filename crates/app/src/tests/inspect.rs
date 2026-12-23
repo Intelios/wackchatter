@@ -28,7 +28,8 @@ impl Real {
         real
     }
 
-    fn open(&mut self, tool: Option<Tool>) {
+    pub fn open(&mut self, tool: impl Into<Option<Tool>>) {
+        let tool = tool.into();
         self.window.update(|app, _| app.open_tool(tool));
     }
 

@@ -8,6 +8,7 @@ use rune::{
 };
 
 use crate::app::App;
+use crate::controls::off;
 use crate::icons::{self, icon};
 use crate::theme::{GLIDE, Theme, body};
 
@@ -18,6 +19,8 @@ pub enum Popup {
     Chats,
     /// What else can be done with a message.
     More(Arc<str>),
+    /// The buttons beside what is written, where there is no room for them.
+    Acts,
     /// Quick commands, to pick one and to change them.
     Commands,
     EditCommands,
@@ -87,14 +90,20 @@ pub fn menu(theme: &Theme, choices: impl IntoIterator<Item = El>) -> El {
         .children(choices)
 }
 
+/// One that can't be done now, with why.
+pub fn no_choice(sign: &'static Icon, label: &'static str, why: &str, theme: &Theme) -> El {
+    off(choice(sign, label, why.to_owned(), theme, |_, _| ()))
+}
+
 /// One of them, with what comes of it.
 pub fn choice(
     sign: &'static Icon,
     label: &'static str,
-    about: &'static str,
+    about: impl Into<String>,
     theme: &Theme,
     act: impl Fn(&mut App, &mut Tx) + 'static,
 ) -> El {
+    let about: String = about.into();
     let about = text(about).font(rune::TextStyle { line_height: 14.85, ..body(11.0, 400.0) }).color(theme.faint);
     row()
         .w_full()
