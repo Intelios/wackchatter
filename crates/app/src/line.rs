@@ -28,15 +28,15 @@ use crate::app::{App, timers};
 use crate::chat::{Voice, inked, name as name_of};
 use crate::controls::QUICK;
 use crate::icons::{self, icon};
+use crate::margin::{BESIDE, column};
 use crate::popup::Popup;
 use crate::theme::{GLIDE, Theme, body};
 
-/// Room beside the composer, above it and below.
-const BESIDE: f32 = 32.0;
+/// Room above the composer and below.
 const ABOVE: f32 = 6.0;
 const BELOW: f32 = 28.0;
 /// The widest it gets.
-const WIDEST: f32 = 800.0;
+pub const WIDEST: f32 = 800.0;
 /// The most of the window's height that what is written takes before it scrolls.
 const TALLEST: f32 = 0.4;
 const WRITING: TextStyle = TextStyle { line_height: 26.35, ..TextStyle::new(17.0, 400.0) };
@@ -421,9 +421,9 @@ impl App {
 pub fn view(app: &App, chat: &Transcript, cx: &Cx<App>) -> El {
     let theme = &app.look.theme;
     let line = &app.line;
-    let (window, tall) = (cx.window_width(), cx.window_height());
-    let width = (window - 2.0 * BESIDE).min(WIDEST);
-    let caret = cx.caret(&field(&chat.chat)).map(|[x, ..]| x - (window - width) / 2.0);
+    let tall = cx.window_height();
+    let (left, width) = column(app.margin.leaves(cx.window_width()), WIDEST);
+    let caret = cx.caret(&field(&chat.chat)).map(|[x, ..]| x - left);
     if line.width.replace(width) != width || line.caret.replace(caret) != caret {
         // The bright spot goes there, and only this knows where.
         app.wake();
@@ -515,6 +515,8 @@ fn writing(app: &App, chat: &Transcript, tallest: f32) -> El {
             }
         });
     let writing = if chat.blocked.is_some() { writing.disabled(true) } else { writing };
+    // Beside a tool there may be room for a word or two, and the hint doesn't get a line for each.
+    let writing = if shown.text.is_empty() { writing.max_h(WRITING.line_height + 12.0) } else { writing };
     // Nobody has the caret in what a model writes, so its end is what is new.
     let follow = ScrollSpec { stick_bottom: line.coming.is_some() };
     col().key("scroll").w_full().max_h(tallest).scroll(follow).child(writing)

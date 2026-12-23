@@ -309,9 +309,10 @@ impl Writing {
         note("sent", Some(at(asked.map_or(end, |asked| asked.sent)).into()));
         note(
             "lore",
-            asked.map(
-                |asked| json!({ "ms": milliseconds(asked.ready.searched), "fired": asked.ready.lore.fired.len() }),
-            ),
+            asked.and_then(|asked| {
+                let took = milliseconds(asked.ready.searched?);
+                Some(json!({ "ms": took, "fired": asked.ready.lore.fired.len() }))
+            }),
         );
         note("thinking", arrived.thinking.map(|first| at(first).into()));
         note("writing", arrived.writing.map(|first| at(first).into()));

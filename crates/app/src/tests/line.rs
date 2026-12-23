@@ -12,25 +12,25 @@ use super::replies::Real;
 use crate::popup::Popup;
 
 impl Real {
-    fn field(&self) -> String {
+    pub fn field(&self) -> String {
         format!("write {}", self.chat().chat)
     }
 
     /// Types into the composer, wherever the caret was before.
-    fn write(&mut self, text: &str) {
+    pub fn write(&mut self, text: &str) {
         let field = self.field();
         self.window.click(&field);
         self.draw(2);
         self.type_in(text);
     }
 
-    fn type_in(&mut self, text: &str) {
+    pub fn type_in(&mut self, text: &str) {
         for letter in text.chars() {
             self.key(Key::Text(letter.into()), false);
         }
     }
 
-    fn written(&self) -> &str {
+    pub fn written(&self) -> &str {
         self.window.state.line.shown()
     }
 

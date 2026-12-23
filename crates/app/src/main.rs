@@ -11,8 +11,10 @@ mod dots;
 mod faces;
 mod fonts;
 mod icons;
+mod inspect;
 mod island;
 mod line;
+mod margin;
 mod popup;
 mod scenes;
 #[cfg(test)]
@@ -27,6 +29,7 @@ use wackchatter_engine::Folders;
 use wackchatter_library::Library;
 
 use crate::app::App;
+use crate::margin::glides;
 
 const APP_ID: &str = "com.intelios.wackchatter";
 
@@ -90,22 +93,31 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
     cx.foreground(app.look.theme.text);
     cx.press_cursor(Cursor::Pointer);
     cx.focus_ring(2.0, 2.0, app.look.theme.accent);
+    // The keyboard gets to every button, and a press on one doesn't take the caret from where somebody writes.
+    cx.web_focus();
+    cx.keyboard_focus_only();
     cx.help_look(popup::help(&app.look.theme));
     let page = match &app.view.chat {
-        Some(chat) => col().w_full().h_full().child(chat::view(app, chat, cx)).child(line::view(app, chat, cx)),
+        Some(chat) => {
+            let messages = glides(chat::view(app, chat, cx), &app.margin.messages);
+            let line = glides(line::view(app, chat, cx), &app.margin.line);
+            let room = app.margin.leaves(cx.window_width());
+            col().w(room).h_full().child(messages).child(line)
+        }
         None => col().w_full().h_full().child(welcome::view(app)),
     };
-    // The island comes before the chat and is painted over it. A screen reader then reads the window from the top, and
-    // macOS, which takes the first thing it finds under the pointer, finds the island and not the chat behind it.
-    // A menu can't do the same: it is laid out with what it hangs from, so it has to come later.
+    // The island and the margin come before the chat and are painted over it. A screen reader then reads the window
+    // from the top, and macOS, which takes the first thing it finds under the pointer, finds the island and not the
+    // chat behind it. A menu can't do the same: it is laid out with what it hangs from, so it has to come later.
     let under_list = (app.popup == Some(popup::Popup::Chats)).then(|| popup::beneath(app)).flatten();
     let menus = [chat::more(app)].into_iter().flatten().chain(line::over(app, cx));
     el().w_full()
         .h_full()
         .child(backdrop::view(app, cx))
-        .child(island::view(app, cx).paint_order(2))
+        .child(island::view(app, cx).paint_order(3))
+        .children(margin::view(app, cx).map(|margin| margin.paint_order(1)))
         .child(page)
         .child(backdrop::wash())
-        .children(under_list.map(|el| el.paint_order(1)))
-        .children(menus.map(|menu| menu.paint_order(3)))
+        .children(under_list.map(|el| el.paint_order(2)))
+        .children(menus.map(|menu| menu.paint_order(4)))
 }

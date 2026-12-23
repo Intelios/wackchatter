@@ -119,6 +119,7 @@ impl Inspector {
             self.sent.iter().filter(|sent| sent.chat == open.chat.id).map(|sent| &sent.known).collect();
         let mut inspection = Inspection {
             chat: open.chat.id.as_str().into(),
+            look: look.clone(),
             turns: turns(&open.chat.messages, replaced, &session).into(),
             sheet: None,
         };

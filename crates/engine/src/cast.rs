@@ -158,8 +158,8 @@ pub struct Ready {
     pub kind: Kind,
     pub prompt: Prompt,
     pub lore: Lore,
-    /// How long looking for it took.
-    pub searched: Duration,
+    /// How long looking for it took, if there was any book to look in.
+    pub searched: Option<Duration>,
     pub outgoing: Outgoing,
     pub names: Names,
 }
@@ -220,6 +220,7 @@ impl Cast {
             conversation: &chat.id,
         };
         let outgoing = model.ask(&prompt.messages, &ask);
+        let searched = (!self.books.is_empty()).then_some(searched);
         Some(Ready { kind, prompt, lore, searched, outgoing, names: self.names(chat, preset) })
     }
 }

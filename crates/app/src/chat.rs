@@ -35,11 +35,10 @@ use crate::app::App;
 use crate::controls::{off, words};
 use crate::faces::{Size, face};
 use crate::icons::{self, icon};
+use crate::margin::column;
 use crate::popup::{self, Popup};
 use crate::theme::{COLUMN, Theme, body, display};
 
-/// Room beside the column.
-const BESIDE: f32 = 32.0;
 /// Under the island, and what is left at the end of a chat.
 const ABOVE: f32 = 86.0;
 const BELOW: f32 = 24.0;
@@ -55,7 +54,8 @@ const BEYOND: [f32; 2] = [0.25, 0.1];
 
 pub fn view(app: &App, chat: &Arc<Transcript>, cx: &Cx<App>) -> El {
     let theme = &app.look.theme;
-    let (width, scale) = (column(cx), cx.env().scale);
+    let (_, width) = column(app.margin.leaves(cx.window_width()), COLUMN);
+    let scale = cx.env().scale;
     app.width.set(width);
     let plan = &app.plan;
     plan.want(width, scale);
@@ -112,11 +112,6 @@ pub fn view(app: &App, chat: &Arc<Transcript>, cx: &Cx<App>) -> El {
         .child(list)
         .scroll_bar_styled(bar)
         .clip_fade_linear(0.0, FADE[0], 0.0, FADE[1])
-}
-
-/// How wide the column of messages is.
-fn column(cx: &Cx<App>) -> f32 {
-    (cx.window_width() - 2.0 * BESIDE).min(COLUMN)
 }
 
 /// What its page is called.

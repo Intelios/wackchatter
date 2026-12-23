@@ -165,12 +165,16 @@ impl Real {
     }
 
     pub fn with(chat: &str, settings: &Value) -> Self {
+        Self::sized(chat, settings, SIZE)
+    }
+
+    pub fn sized(chat: &str, settings: &Value, size: (f32, f32)) -> Self {
         let home = Home::new(settings);
         let (wake, woken) = channel();
         let mut app = App::new();
         app.start(Some(home.root()), home.folders(), Arc::new(move || _ = wake.send(())));
         app.send(Command::OpenChat(chat.into()));
-        let window = crate::ending(crate::spec().with_init(move || app)).headless_runtime(SIZE, Env::new(true, 2.0));
+        let window = crate::ending(crate::spec().with_init(move || app)).headless_runtime(size, Env::new(true, 2.0));
         let mut real = Self { window, home, woken };
         real.until(|app| app.view.chat.as_ref().is_some_and(|open| *open.chat == *chat));
         real.draw(30);

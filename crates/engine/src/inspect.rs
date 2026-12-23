@@ -29,6 +29,8 @@ pub enum Look {
 pub struct Inspection {
     /// The chat's id.
     pub chat: Arc<str>,
+    /// What was asked to be looked at. Until this is what somebody picked, `sheet` is of another.
+    pub look: Look,
     /// The oldest first.
     pub turns: Arc<[Turn]>,
     /// What was sent for the one that is looked at, while that is kept.

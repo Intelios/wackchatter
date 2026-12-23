@@ -9,13 +9,14 @@ use crate::popup::Popup;
 
 impl Real {
     /// Where something is: its left, its top, its width and its height.
-    fn place(&self, key: &str) -> Option<[f32; 4]> {
+    pub fn place(&self, key: &str) -> Option<[f32; 4]> {
         let elements = self.window.elements();
         elements.iter().find(|one| one.path.rsplit('/').next() == Some(key)).map(|one| one.rect)
     }
 
-    fn says(&self, words: &str) -> bool {
-        self.window.elements().iter().any(|one| one.label.as_deref().is_some_and(|label| label.contains(words)))
+    pub fn says(&self, words: &str) -> bool {
+        let elements = self.window.elements();
+        elements.iter().any(|one| [&one.label, &one.text].into_iter().flatten().any(|said| said.contains(words)))
     }
 
     fn told(&self) -> bool {

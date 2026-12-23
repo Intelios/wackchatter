@@ -462,6 +462,8 @@ fn tool(sign: &'static Icon, label: &'static str, theme: &Theme) -> El {
 /// A button with nothing on it yet.
 fn plate(label: &'static str, theme: &Theme) -> El {
     row()
+        // They come and go, and none is to be taken for another.
+        .key(label)
         .h(TOOL)
         .center()
         .radius(9.0)
@@ -469,6 +471,8 @@ fn plate(label: &'static str, theme: &Theme) -> El {
         .hover_group()
         .hover_motion(Anim::INSTANT, Anim::INSTANT)
         .cursor(Cursor::Pointer)
+        // Somebody may be in the middle of a sentence.
+        .preserve_focus_on_press(true)
         .label_static(label)
         .help(label)
 }
@@ -540,6 +544,7 @@ fn takes(said: &Row, stance: &Stance, theme: &Theme) -> El {
     };
     let count = TextStyle { features: "'tnum' 1", ..body(12.0, 400.0) };
     row()
+        .key("takes")
         .items_center()
         .mr(6.0)
         .px(2.0)
@@ -558,6 +563,7 @@ fn takes(said: &Row, stance: &Stance, theme: &Theme) -> El {
 
 fn ask(wait: Option<&Wait>, theme: &Theme) -> El {
     let ask = row()
+        .key("ask")
         .h(TOOL)
         .items_center()
         .gap(6.0)

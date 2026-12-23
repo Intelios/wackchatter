@@ -42,6 +42,11 @@ impl Dates {
         Some(at.strftime(&format!("{date}{}", self.time("%H:%M", "%I:%M %p"))).to_string())
     }
 
+    /// Only the time, whichever day it was.
+    pub fn clock(&self, sent: i64) -> Option<String> {
+        Some(self.at(sent)?.strftime(self.time("%-H:%M", "%-I:%M %p")).to_string())
+    }
+
     /// Everything, for a tooltip.
     pub fn full(&self, sent: i64) -> Option<String> {
         let at = self.at(sent)?;
@@ -73,6 +78,7 @@ mod tests {
         assert_eq!(dates.short(sent("2026-12-22T09:05[Europe/London]")).as_deref(), Some("09:05"));
         assert_eq!(dates.short(sent("2026-12-21T23:59[Europe/London]")).as_deref(), Some("21 Dec, 23:59"));
         assert_eq!(dates.short(sent("2025-03-04T14:05[Europe/London]")).as_deref(), Some("4 Mar 2025, 14:05"));
+        assert_eq!(dates.clock(sent("2025-03-04T09:05[Europe/London]")).as_deref(), Some("9:05"));
         assert_eq!(
             dates.full(sent("2026-12-22T09:05:07[Europe/London]")).as_deref(),
             Some("Tuesday 22 December 2026 at 09:05:07")

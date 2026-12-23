@@ -3,6 +3,7 @@
 #[path = "../../engine/tests/common/mod.rs"]
 mod common;
 mod cost;
+mod inspect;
 mod island;
 mod line;
 mod replies;

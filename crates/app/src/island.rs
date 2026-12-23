@@ -3,10 +3,11 @@
 //! At rest it says who is in the scene. While a reply is written it says how far that is, and stops
 //! it. Opened, it is the list of chats. Other chats join it with their portrait while something is
 //! written in them, and stay with a dot once there is something new to read. What just happened is
-//! told in a pill under it, for a moment.
+//! told in a pill under it, for a moment. The tools fold out beside it while the pointer is there.
 
 mod chats;
 mod others;
+mod wings;
 mod writing;
 
 use std::cell::Cell;
@@ -18,11 +19,13 @@ use rune::{
 };
 use wackchatter_engine::{State, Transcript, View};
 
+use self::wings::{Place, Wings};
 use self::writing::Telling;
 use crate::app::{App, timers};
 use crate::controls::QUICK;
 use crate::faces::{Size, face};
 use crate::icons::{self, icon};
+use crate::margin::glides;
 use crate::popup::Popup;
 use crate::theme::{GLIDE, Theme, body, display};
 
@@ -31,6 +34,8 @@ const ABOVE: f32 = 12.0;
 const HEIGHT: f32 = 50.0;
 /// How it goes from one shape to the next.
 const MORPH: Anim = Anim::new(Curve::tween(0.6, GLIDE));
+/// Where the buttons that close, hide and zoom the window end, with a little room after them.
+const CLEAR: f32 = 92.0;
 /// How long a notice is there to be read, in seconds.
 const NOTICE: f64 = 3.2;
 
@@ -66,6 +71,7 @@ pub struct Island {
     rest: Shown,
     writing: Shown,
     opened: Bound<f32>,
+    wings: Wings,
     telling: Telling,
     /// Other chats that something goes on in, in the order they joined.
     others: Vec<Arc<str>>,
@@ -83,6 +89,7 @@ impl Default for Island {
             rest: Shown::default(),
             writing: Shown::default(),
             opened: Bound::new(0.0),
+            wings: Wings::default(),
             telling: Telling::default(),
             others: Vec::new(),
             notice: None,
@@ -97,25 +104,37 @@ impl Default for Island {
 struct Size2 {
     wide: Bound<f32>,
     tall: Bound<f32>,
-    /// It was measured before, and moves from here on.
-    known: Cell<bool>,
+    /// How far it stands beside the middle.
+    aside: Bound<[f32; 2]>,
+    /// It was measured before, in this much room, and moves from here on.
+    known: Cell<Option<f32>>,
 }
 
 impl Default for Size2 {
     fn default() -> Self {
-        Self { wide: Bound::new(300.0), tall: Bound::new(HEIGHT), known: Cell::new(false) }
+        let aside = Bound::new([0.0, 0.0]);
+        Self { wide: Bound::new(300.0), tall: Bound::new(HEIGHT), aside, known: Cell::new(None) }
     }
 }
 
 impl Size2 {
-    fn fit(&self, [wide, tall]: [f32; 2]) {
-        if self.known.replace(true) {
+    fn fit(&self, [wide, tall]: [f32; 2], room: f32) {
+        let before = self.known.replace(Some(room));
+        if before.is_some() {
             self.wide.set(wide);
             self.tall.set(tall);
         } else {
             self.wide.snap(wide);
             self.tall.snap(tall);
         }
+        let aside = [self.aside(room), 0.0];
+        // It goes along with its own size, and with the window at once.
+        let _ = if before == Some(room) { self.aside.set(aside) } else { self.aside.snap(aside) };
+    }
+
+    /// With little room it would lie over the buttons that close the window.
+    fn aside(&self, room: f32) -> f32 {
+        (CLEAR - (room - self.wide.get()) / 2.0).max(0.0)
     }
 }
 
@@ -226,6 +245,7 @@ impl App {
     pub fn move_island(&mut self, tx: &mut Tx) -> bool {
         let (now, sees) = (tx.clock(), tx.window_visible());
         let mut changed = false;
+        self.move_wings(tx);
         if let Some(until) = self.island.until {
             if now >= until {
                 self.hush();
@@ -245,6 +265,11 @@ impl App {
 }
 
 impl Island {
+    /// How far beside the middle of this much room it stands.
+    pub fn aside(&self, room: f32) -> f32 {
+        self.size.aside(room)
+    }
+
     /// Lets the notice come out from under the island, or go back there.
     fn hang(&self, out: bool) {
         self.told.show(out, 0.6, 0.0);
@@ -268,12 +293,15 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
     /// More room than any of the shapes needs, so that none is squeezed while the island grows.
     const ROOM: f32 = 400.0;
     let theme = &app.look.theme;
-    let anchor = col().pin(Some(0.0), Some(ABOVE), Some(0.0), None).items_center();
+    let window = cx.window_width();
+    let room = app.margin.leaves(window);
+    let anchor = col().pin(Some(0.0), Some(ABOVE), Some(window - room), None).items_center();
+    let anchor = glides(anchor, &app.margin.island);
     let Some(chat) = &app.view.chat else { return anchor };
     let island = &app.island;
     let shape = Shape::of(app, chat);
     if let Some(size) = cx.layout_size(shape.key()) {
-        island.size.fit(size);
+        island.size.fit(size, room);
     }
     island.opened.set(if shape == Shape::Chats { 1.0 } else { 0.0 });
 
@@ -294,10 +322,14 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
     let body = el()
         .live_width(island.size.wide.smooth_with(MORPH))
         .live_height(island.size.tall.smooth_with(MORPH))
+        .live_offset(island.size.aside.smooth_with(MORPH))
+        .on_hover_change(|app: &mut App, on, tx| app.visit(Place::Island, on, tx))
         .child(glow)
         .child(surface(theme, radius).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)))
-        .child(all().clip_rounded(radius).children([rest, writing].map(place)).children(chats.map(place)));
-    anchor.child(body).children(notice(app))
+        .child(all().clip_rounded(radius).children([rest, writing].map(place)).children(chats.map(place)))
+        // It comes out from under the island, and the keyboard gets there after it.
+        .child(wings::right(app).paint_order(-1));
+    anchor.child(body).children(notice(app, room))
 }
 
 /// Who is in the scene, and in which chat.
@@ -338,11 +370,12 @@ fn opener() -> El {
         .hover_motion(QUICK, QUICK)
         .cursor(Cursor::Pointer)
         .label_static("Chats")
+        .on_focus_change(|app: &mut App, on, tx| app.visit(Place::Keyboard, on, tx))
         .on_press(|app: &mut App, _: &mut Tx| app.popup = Some(Popup::Chats))
 }
 
 /// What just happened.
-fn notice(app: &App) -> Option<El> {
+fn notice(app: &App, room: f32) -> Option<El> {
     let (theme, island) = (&app.look.theme, &app.island);
     let Notice { sign, title, text: more, bad, stays } = island.notice.as_ref()?;
     let glide = || Curve::tween(0.55, GLIDE);
@@ -368,7 +401,7 @@ fn notice(app: &App) -> Option<El> {
         .key("notice")
         .mt(8.0)
         .min_h(42.0)
-        .max_w(560.0)
+        .max_w(f32::min(560.0, room - 24.0))
         .items_center()
         .pl(14.0)
         .pr(if *stays { 11.0 } else { 14.0 })

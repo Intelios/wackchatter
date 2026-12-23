@@ -6,14 +6,16 @@ use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 use rune::Tx;
+use wackchatter_engine::inspect::{Block, Change, Gone, Inspection, Line, Look, Mark, Outcome, Sheet, Sign, Source};
 use wackchatter_engine::{ChatLine, Command, Engine, Folders, Live, Reasoning, Row, Stage, State, Transcript, View};
 use wackchatter_library::sample;
 use wackchatter_story::markdown::read_arriving;
-use wackchatter_story::prompt::Kind;
+use wackchatter_story::prompt::{Kind, Role};
 use wackchatter_story::snippets::Snippet;
 
 use crate::app::App;
 use crate::chat::Part;
+use crate::margin::Tool;
 use crate::popup::Popup;
 
 pub type Scene = (&'static str, fn(&mut App));
@@ -105,6 +107,43 @@ pub const SCENES: &[Scene] = &[
         app.open_sheet(Popup::Guides, &mut Tx::default());
         app.line.unfold_guidance(&app.view.desk);
     }),
+    ("inspect", |app| look_back(app, |_| ())),
+    ("inspect unfolded", |app| {
+        look_back(app, |_| ());
+        app.inspect.unfold(&[1, 7]);
+    }),
+    ("inspect raw", |app| {
+        look_back(app, |_| ());
+        app.inspect.show_raw(true);
+    }),
+    ("inspect writing", |app| {
+        look_back(app, |inspection| {
+            let mut turns = inspection.turns.to_vec();
+            let last = turns.last_mut().and_then(|turn| turn.tries.last_mut()).expect("a reply");
+            (last.outcome, last.total, last.trace, last.written) = (Outcome::Live, None, None, None);
+            inspection.turns = turns.into();
+        });
+        let mut view = app.view.clone();
+        open(&mut view).live = Some(Arc::new(Live {
+            number: 1,
+            kind: Kind::Send,
+            row: None,
+            draft: None,
+            marks: Arc::default(),
+            stage: Stage::Writing,
+            words: 212,
+            whole: false,
+            since: Instant::now() - Duration::from_millis(7310),
+            lore: Arc::default(),
+        }));
+        app.show(view);
+    }),
+    ("inspect an old one", |app| {
+        look_back(app, |inspection| {
+            inspection.turns = inspection.turns[..60].into();
+            inspection.sheet = None;
+        });
+    }),
     ("ferry", |app| app.show(read(sample::FERRY_LOG, false))),
     ("long", |app| app.show(read(sample::LONG, false))),
     ("endless", |app| app.show(read(sample::ENDLESS, true))),
@@ -135,6 +174,87 @@ fn compose(app: &mut App, text: &str, change: fn(&mut Transcript)) {
     change(chat);
     app.show(view);
     app.line.begin(text);
+}
+
+/// A long chat with Inspect beside it.
+fn look_back(app: &mut App, change: fn(&mut Inspection)) {
+    let mut view = read(sample::LONG, false);
+    let inspection = view.inspection.as_mut().map(Arc::make_mut).expect("somebody looks");
+    let last = inspection.at(&Look::Newest).map(|(_, one)| Arc::clone(&one.key)).expect("a reply");
+    inspection.sheet = Some(Arc::new(sheet(last, view.chat.as_ref().expect("a chat"))));
+    change(inspection);
+    app.margin.tool = Some(Tool::Inspect);
+    app.show(view);
+}
+
+/// What could have been sent for the last reply of this chat.
+fn sheet(of: Arc<str>, chat: &Transcript) -> Sheet {
+    let line = |who: &str, role: Role, text: &str| Line {
+        who: who.into(),
+        role,
+        text: text.into(),
+        preview: text.split_whitespace().take(18).collect::<Vec<_>>().join(" ").into(),
+        tokens: text.len() / 4,
+    };
+    let block = |name: &str, source: Source, lines: Vec<Line>, mark: Option<Mark>| Block {
+        name: name.into(),
+        source,
+        role: lines.iter().all(|line| line.role == lines[0].role).then(|| lines[0].role),
+        history: source == Source::History,
+        tokens: lines.iter().map(|line| line.tokens).sum(),
+        lines,
+        mark,
+    };
+    let system =
+        |name: &str, source, text: &str, mark| block(name, source, vec![line("system", Role::System, text)], mark);
+    let main = "Write the next reply as Orsolya Reed, and never for Sam.\n\nKeep to what she would see from the \
+                wheelhouse. Two to five paragraphs. Let the crossing take as long as it takes.\n\n- Speech goes in \
+                quotation marks.\n- What she does goes without them.\n- The bell stays missing.";
+    let card = "Orsolya Reed runs the night ferry and keeps its log. She talks to it as if it answered.";
+    let rows = chat.rows[..chat.rows.len() - 1].iter().map(|row| {
+        let (who, role) = if row.yours { ("Sam", Role::User) } else { ("Orsolya Reed", Role::Assistant) };
+        line(who, role, &row.text)
+    });
+    let mut earlier: Vec<Line> = rows.collect();
+    let later = earlier.split_off(earlier.len() - 3);
+    let blocks = vec![
+        system("Main prompt", Source::Preset, main, None),
+        system("Orsolya Reed · description", Source::Card, &card.repeat(18), None),
+        system("Your persona · Sam", Source::You, "Sam came aboard with one bag and no ticket.", None),
+        system(
+            "Lore, before the card",
+            Source::Lore,
+            "The ferry has five buoys to pass. One of them is missing.",
+            None,
+        ),
+        system(
+            "Long evenings",
+            Source::Preset,
+            "Slow down. Nobody is in a hurry on a night crossing.",
+            Some(Mark::New),
+        ),
+        block("Chat history", Source::History, earlier, None),
+        system("Guides", Source::Preset, "Two paragraphs at most.", Some(Mark::Edited)),
+        block("Chat history", Source::History, later, None),
+    ];
+    let change = |sign, text: &str| Change { sign, text: text.into() };
+    let raw: Vec<_> = blocks.iter().flat_map(|block| &block.lines).map(|line| format!("    {:?}", line.text)).collect();
+    Sheet {
+        of,
+        tokens: blocks.iter().map(|block| block.tokens).sum(),
+        dropped: 14,
+        over: None,
+        changes: vec![
+            change(Sign::Came, "lore · The missing buoy"),
+            change(Sign::Went, "2 old messages no longer fit"),
+            change(Sign::Came, "Long evenings"),
+            change(Sign::Changed, "Guides edited"),
+            change(Sign::Went, "Author’s note"),
+        ],
+        gone: vec![Gone { name: "Author’s note".into(), source: Source::Preset }],
+        raw: format!("{{\n  \"model\": \"made/up\",\n  \"messages\": [\n{}\n  ]\n}}", raw.join(",\n")).into(),
+        blocks,
+    }
 }
 
 fn open(view: &mut View) -> &mut Transcript {
@@ -204,10 +324,12 @@ fn read(chat: &str, endless: bool) -> View {
     let (wake, woken) = channel();
     let engine = Engine::start(Folders::default(), move || _ = wake.send(()));
     engine.send(Command::OpenLibrary(root.clone()));
+    engine.send(Command::Inspect(Some(Look::Newest)));
     engine.send(Command::OpenChat(chat.into()));
     let (mut seen, mut view) = (0, View::default());
     while !(view.background.picture.is_some()
         && !view.chats.is_empty()
+        && view.inspection.is_some()
         && view.chat.as_ref().is_some_and(|open| *open.chat == *chat))
     {
         woken.recv_timeout(Duration::from_secs(30)).expect("the engine went quiet");

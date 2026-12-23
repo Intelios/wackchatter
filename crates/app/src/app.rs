@@ -17,8 +17,10 @@ use crate::backdrop::Backdrop;
 use crate::chat::{self, Edit, Part, Plan, Turn, Way};
 use crate::dates::Dates;
 use crate::dots::Dots;
+use crate::inspect::Inspect;
 use crate::island::{Island, Notice};
 use crate::line::Line;
+use crate::margin::Margin;
 use crate::popup::Popup;
 use crate::theme::Theme;
 
@@ -41,8 +43,9 @@ pub struct App {
     pub backdrop: Backdrop,
     /// The chat as a list.
     pub plan: Plan,
-    /// How wide its column was when it was last drawn.
+    /// How wide its column was when it was last drawn, and the window.
     pub width: Cell<f32>,
+    pub window: Cell<f32>,
     pub dates: RefCell<Dates>,
     /// Somebody asked their Mac to keep things still.
     pub still: Cell<bool>,
@@ -71,6 +74,9 @@ pub struct App {
     fades: bool,
     pub line: Line,
     pub island: Island,
+    /// What stands beside the chat, and what somebody looks at there.
+    pub margin: Margin,
+    pub inspect: Inspect,
     /// What is open over the page.
     pub popup: Option<Popup>,
 }
@@ -86,6 +92,10 @@ pub mod timers {
     pub const LIGHT: WakeKey = WakeKey::new(3);
     pub const NOTICE: WakeKey = WakeKey::new(4);
     pub const ISLAND: WakeKey = WakeKey::new(5);
+    pub const WINGS: WakeKey = WakeKey::new(6);
+    pub const INSPECT: WakeKey = WakeKey::new(7);
+    pub const COPIED: WakeKey = WakeKey::new(8);
+    pub const MARGIN: WakeKey = WakeKey::new(9);
 }
 
 impl App {
@@ -99,6 +109,7 @@ impl App {
             backdrop: Backdrop::default(),
             plan: Plan::default(),
             width: Cell::new(0.0),
+            window: Cell::new(0.0),
             dates: RefCell::new(Dates::new(&Zoned::now(), None, true)),
             still: Cell::new(false),
             behind: Cell::new(false),
@@ -115,6 +126,8 @@ impl App {
             fades: false,
             line: Line::default(),
             island: Island::default(),
+            margin: Margin::default(),
+            inspect: Inspect::default(),
             popup: None,
         }
     }
@@ -175,6 +188,8 @@ impl App {
         self.light_line(tx);
         changed |= self.fade(tx);
         changed |= self.move_island(tx);
+        changed |= self.follow_inspect(tx);
+        self.move_margin(tx);
         self.backdrop.poll() || changed
     }
 
@@ -243,6 +258,8 @@ impl App {
         self.tend_line();
         self.tend_sheet();
         self.tend_island(&before, now);
+        self.tend_margin();
+        self.tend_inspect();
         self.close_edits();
         self.plan.show(self.view.chat.as_ref());
         let light = |speaker: &Arc<Speaker>| -> Vec<Rgb> { speaker.colors.aura.clone() };
@@ -312,6 +329,7 @@ impl App {
         if let Ok(midnight) = now.tomorrow().and_then(|day| day.start_of_day()) {
             cx.wake_at_unix(midnight.timestamp().as_millisecond());
         }
+        self.window.set(cx.window_width());
         self.still.set(cx.is_reduced_motion());
         self.behind.set(!cx.window_focused());
     }
