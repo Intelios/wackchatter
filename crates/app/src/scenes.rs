@@ -7,9 +7,14 @@ use std::time::{Duration, Instant};
 
 use rune::Tx;
 use wackchatter_engine::inspect::{Block, Change, Gone, Inspection, Line, Look, Mark, Outcome, Sheet, Sign, Source};
-use wackchatter_engine::{ChatLine, Command, Engine, Folders, Live, Reasoning, Row, Stage, State, Transcript, View};
-use wackchatter_library::sample;
+use wackchatter_engine::model::{Level, Own};
+use wackchatter_engine::models::sample::market;
+use wackchatter_engine::{
+    Cached, ChatLine, Command, Engine, Folders, Live, Picked, Prompt, Reasoning, Row, Stage, State, Transcript, View,
+};
+use wackchatter_library::{Job, sample};
 use wackchatter_story::markdown::read_arriving;
+use wackchatter_story::preset::Effort;
 use wackchatter_story::prompt::{Kind, Role};
 use wackchatter_story::snippets::Snippet;
 
@@ -38,6 +43,30 @@ pub const SCENES: &[Scene] = &[
     ("search", |app| {
         app.show(read(sample::LAMP_ROOM, false));
         app.search(&mut Tx::default());
+    }),
+    ("blocked", |app| app.show(read(sample::LAMP_ROOM, false))),
+    ("models", |app| {
+        app.show(trading(read(sample::LAMP_ROOM, false)));
+        app.choose_model(Job::Chat, &mut Tx::default());
+    }),
+    ("models found", |app| {
+        app.show(trading(read(sample::LAMP_ROOM, false)));
+        app.choose_model(Job::Chat, &mut Tx::default());
+        app.look_for_model("opus");
+    }),
+    ("connections", |app| {
+        app.margin.tool = Some(Tool::Settings);
+        app.show(trading(read(sample::LAMP_ROOM, false)));
+    }),
+    ("connection", |app| {
+        app.margin.tool = Some(Tool::Settings);
+        app.show(trading(read(sample::LAMP_ROOM, false)));
+        app.turn_connection("cloud");
+    }),
+    ("new connection", |app| {
+        app.margin.tool = Some(Tool::Settings);
+        app.show(trading(read(sample::LAMP_ROOM, false)));
+        app.add_connection(&mut Tx::default());
     }),
     ("no chat", |app| app.show(View { chat: None, ..read(sample::LAMP_ROOM, false) })),
     ("waiting", |app| app.show(arriving(Stage::Waiting))),
@@ -278,6 +307,26 @@ fn sheet(of: Arc<str>, chat: &Transcript) -> Sheet {
 
 fn open(view: &mut View) -> &mut Transcript {
     Arc::make_mut(view.chat.as_mut().expect("a chat"))
+}
+
+/// With a few connections, and models on them.
+fn trading(mut view: View) -> View {
+    let market = market();
+    let desk = Arc::make_mut(&mut view.desk);
+    desk.model = market.favorites.first().map(|offer| Picked {
+        pick: offer.pick.clone(),
+        name: Arc::clone(&offer.name),
+        connection: Some("OpenRouter".into()),
+        levels: [Level::Low, Level::Medium, Level::High, Level::Xhigh, Level::Max].into(),
+        own: Some(Own::At(Level::High)),
+        preset: (Effort::Medium, Own::At(Level::Medium)),
+    });
+    view.market = Arc::new(market);
+    let chat = open(&mut view);
+    chat.blocked = None;
+    let share = |cached| Prompt { prompt: 8500, cached };
+    chat.cached = Some(Cached { last: share(8200), lately: share(7735), replies: 10 });
+    view
 }
 
 /// With something going on in other chats.

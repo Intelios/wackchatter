@@ -13,7 +13,7 @@ fn main() {
     // Somewhere of its own, so that a run can be timed with and without it.
     let cache = std::env::var_os("WACKCHATTER_CACHE").map(std::path::PathBuf::from);
     let (wake, woken) = channel();
-    let engine = Engine::start(Folders { cache, usage: None }, move || _ = wake.send(()));
+    let engine = Engine::start(Folders { cache, ..Folders::default() }, move || _ = wake.send(()));
     let mut seen = 0;
     let mut until = |ready: &dyn Fn(&View) -> bool| loop {
         if let Some((number, view)) = engine.newer(seen) {

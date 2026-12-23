@@ -22,6 +22,7 @@ use crate::island::{Island, Notice};
 use crate::line::Line;
 use crate::margin::Margin;
 use crate::popup::Popup;
+use crate::settings::Settings;
 use crate::theme::Theme;
 
 /// Everything drawn is drawn in one of these.
@@ -77,6 +78,7 @@ pub struct App {
     /// What stands beside the chat, and what somebody looks at there.
     pub margin: Margin,
     pub inspect: Inspect,
+    pub settings: Settings,
     /// What is open over the page.
     pub popup: Option<Popup>,
 }
@@ -128,6 +130,7 @@ impl App {
             island: Island::default(),
             margin: Margin::default(),
             inspect: Inspect::default(),
+            settings: Settings::default(),
             popup: None,
         }
     }
@@ -146,6 +149,7 @@ impl App {
 
     /// Ends every reply where it is, and waits until everything is written down.
     pub fn stop(&mut self) {
+        self.leave_settings();
         self.engine = None;
     }
 
@@ -260,6 +264,7 @@ impl App {
         self.tend_island(&before, now);
         self.tend_margin();
         self.tend_inspect();
+        self.tend_connections();
         self.close_edits();
         self.plan.show(self.view.chat.as_ref());
         let light = |speaker: &Arc<Speaker>| -> Vec<Rgb> { speaker.colors.aura.clone() };

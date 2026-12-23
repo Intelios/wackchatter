@@ -16,6 +16,7 @@ use rune::{
     TextStyle, Tx, col, el, icon as sign, oklcha, row, text, text_input,
 };
 use wackchatter_engine::{Act, Row, Transcript};
+use wackchatter_library::Job;
 use wackchatter_story::commands::{self, Command, whom};
 use wackchatter_story::js;
 use wackchatter_story::prompt::Kind;
@@ -26,7 +27,7 @@ use self::offers::Offers;
 use self::sheets::Sheet;
 use crate::app::{App, timers};
 use crate::chat::{Voice, inked, name as name_of};
-use crate::controls::QUICK;
+use crate::controls::{QUICK, words};
 use crate::icons::{self, icon};
 use crate::margin::{BESIDE, column};
 use crate::popup::{self, Popup};
@@ -464,7 +465,8 @@ pub fn view(app: &App, chat: &Transcript, cx: &Cx<App>) -> El {
         .child(left)
         .child(written)
         .children(right)
-        .child(round(&line.round, chat.live.is_some(), chat.blocked.as_deref(), theme));
+        .child(round(&line.round, chat.live.is_some(), chat.blocked.as_deref(), theme))
+        .children(chat.blocked.is_some().then(|| choose(theme)));
     let whole = col()
         .w(width)
         .children(guides(&chat.guides, app.popup == Some(Popup::Guides), theme))
@@ -473,6 +475,13 @@ pub fn view(app: &App, chat: &Transcript, cx: &Cx<App>) -> El {
     let line = col().w_full().items_center().px(BESIDE).pt(ABOVE).pb(BELOW).child(atmosphere(whole, theme));
     // It is as high as what is in it, at once. Sliding there, an emptied one would show its hint on many lines first.
     line.instant_changes()
+}
+
+/// The way out for a chat that nobody can answer. It hangs under the line, in the room that is there.
+fn choose(theme: &Theme) -> El {
+    words("Choose a model", TextStyle { line_height: 20.8, ..body(13.0, 600.0) }, theme.accent)
+        .on_press(|app: &mut App, tx: &mut Tx| app.choose_model(Job::Chat, tx))
+        .pin(None, None, Some(0.0), Some(-24.0))
 }
 
 /// What is written, and the caret in it.

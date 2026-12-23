@@ -7,6 +7,8 @@ use rune::{
     text,
 };
 
+use wackchatter_library::Job;
+
 use crate::app::App;
 use crate::controls::off;
 use crate::icons::{self, icon};
@@ -35,6 +37,8 @@ pub enum Pane {
     Cast,
     /// Who you are.
     Persona,
+    /// The model that does something.
+    Model(Job),
     /// Anything, by its name.
     Search,
 }

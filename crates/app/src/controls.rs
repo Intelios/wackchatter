@@ -1,8 +1,10 @@
 //! Small controls that turn up everywhere.
 
 use rune::{
-    Align, Anim, Color, Cursor, Curve, Easing, El, Icon, Side, TextEdit, TextStyle, Tx, col, el, row, text, text_input,
+    Align, Anim, Color, Cursor, Curve, Easing, El, Icon, ScrollSpec, Side, TextEdit, TextStyle, Tx, col, el, row, text,
+    text_input,
 };
+use rune_kit::{ScrollBar, ScrollBarStyle};
 
 use crate::app::App;
 use crate::icons::{self, icon};
@@ -102,6 +104,46 @@ pub fn labelled(label: &'static str, field: El, about: Option<&'static str>, the
     let about = about.map(|about| text(about).font(body(11.0, 400.0)).color(theme.faint).wrap().mt(4.0));
     let label = text(label).font(body(13.0, 500.0)).color(theme.muted).mb(8.0);
     col().w_full().min_w(0.0).child(label).child(field).children(about)
+}
+
+/// One of a few, side by side. Each is a word, whether it is the one, and whether it would be if
+/// nobody had picked any.
+pub fn segments(
+    label: &'static str,
+    all: impl IntoIterator<Item = (&'static str, bool, bool)>,
+    theme: &Theme,
+    pick: impl Fn(&mut App, usize, &mut Tx) + Clone + 'static,
+) -> El {
+    let all = all.into_iter().enumerate().map(|(n, (words, here, likely))| {
+        let pick = pick.clone();
+        let ink = if here || likely { theme.text } else { theme.faint };
+        let one = row()
+            .key(words)
+            // A longer word gets more of the room.
+            .grow(1.0)
+            .flex_basis(6.0 * words.len() as f32 + 8.0)
+            .h(28.0)
+            .center()
+            .px(4.0)
+            .radius(7.0)
+            .border(1.0, if likely { theme.line_strong } else { Color::TRANSPARENT })
+            .cursor(Cursor::Pointer)
+            .role("radio")
+            .checked(here)
+            .label_static(words)
+            .preserve_focus_on_press(true)
+            .on_press(move |app: &mut App, tx: &mut Tx| pick(app, n, tx))
+            .child(text(words).font(body(12.0, 400.0)).color(ink).nowrap());
+        if here { one.fill(theme.hover) } else { one }
+    });
+    let row = row().w_full().padding(3.0).radius(10.0).fill(theme.raised).role("radiogroup").label_static(label);
+    row.children(all)
+}
+
+/// Lets something scroll. Its bar comes and goes as the system's own do.
+pub fn scrolls(place: El, theme: &Theme) -> El {
+    let bar = ScrollBarStyle::neutral(true).thumb(theme.line_strong).thumb_hover(theme.faint);
+    place.scroll(ScrollSpec { stick_bottom: false }).scroll_bar_styled(bar)
 }
 
 /// Something that is on or off.

@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use wackchatter_library::{self as library, Chats, Connection, Key, Persona, Pick};
+use wackchatter_library::{self as library, Chats, Connection, Job, Key, Persona, Pick};
 use wackchatter_story::card::named;
 use wackchatter_story::chat::{Chat, Place, Sender};
 use wackchatter_story::js;
@@ -16,11 +16,12 @@ use wackchatter_story::random::Random;
 use wackchatter_story::scene::SOMEBODY;
 use wackchatter_story::snippets::{self, Of};
 use wackchatter_story::tokens::{Counter, Encoding};
+use wackcore::catalog::Listing;
 
 use super::{Act, ChatLine, Service, State, Step, now};
 use crate::cast::{Cast, Shelf, Wanted};
 use crate::ledger::Whose;
-use crate::model::Model;
+use crate::model::{Model, Own};
 use crate::open::{Open, character};
 use crate::people::{Person, you};
 use crate::reply::{Asked, End, Writing, listen};
@@ -34,16 +35,26 @@ pub(super) struct Stocked {
     pub identity: String,
     /// Everybody there is a card of, by name.
     pub people: Arc<[Arc<Person>]>,
-    /// What the picked model is called, with what that was worked out from.
-    pub named: Option<((Pick, String), Arc<str>)>,
+    pub named: Option<Named>,
+    /// How hard the preset with this name has models think.
+    pub effort: Option<(String, Effort)>,
     /// The settings on the disk are the ones here.
     pub settled: bool,
+}
+
+/// The model picked for chats, as it was last looked up.
+pub(super) struct Named {
+    pub pick: Pick,
+    pub connection: Option<Connection>,
+    pub name: Arc<str>,
+    pub model: Option<Model>,
 }
 
 /// A model, and what it was made with.
 pub(super) struct Kept {
     key: Option<Key>,
-    effort: Option<Effort>,
+    effort: Option<Own>,
+    listing: Option<Listing>,
     model: Arc<Model>,
 }
 
@@ -56,6 +67,7 @@ impl Stocked {
             shelf: Shelf::new(library)?,
             people: Arc::default(),
             named: None,
+            effort: None,
             settled: true,
         })
     }
@@ -217,11 +229,11 @@ impl Service {
         stock.chats.delete(id, now())?;
         self.open.retain(|open| open.chat.id != id);
         self.inspector.forget(Some(id));
+        self.list();
         if self.current.as_deref() == Some(id) {
             self.current = None;
             self.show();
         }
-        self.list();
         Ok(())
     }
 }
@@ -454,7 +466,7 @@ impl Service {
         let cast = Cast::read(chat, &stock.shelf);
         let wanted = Wanted { kind, steer, recalled: String::new() };
         let Some(ready) = cast.ask(chat, &wanted, &stock.shelf, &model, &counter) else {
-            return Err(blocked(&cast, &stock.shelf).unwrap_or_else(|| "There is nothing to reply to.".into()));
+            return Err(blocked(cast.lacks, &stock.shelf).unwrap_or_else(|| "There is nothing to reply to.".into()));
         };
         let ready = Arc::new(ready);
         let shown = stock.shelf.settings.get("revealReplies").and_then(serde_json::Value::as_str) != Some("finished");
@@ -492,15 +504,17 @@ impl Service {
         let Some(stock) = &self.stock else { return Err("There is no library open.".into()) };
         let (pick, connection) = picked(&stock.shelf)?;
         let key = stock.shelf.library.key(&connection.id).map_err(|error| error.to_string())?;
-        let effort = stock.shelf.settings.chat_effort(&pick);
+        let effort = stock.shelf.settings.chat_effort(&pick).and_then(Own::read);
+        let listing = self.shop.correct(self.almanac.lookup(&pick.model, &connection.address), &pick);
         if let Some(kept) = &self.model
             && (kept.model.connection(), &*pick.model) == (&connection, kept.model.id())
-            && (&kept.key, kept.effort) == (&key, effort)
+            && (&kept.key, kept.effort, &kept.listing) == (&key, effort, &listing)
         {
             return Ok(Arc::clone(&kept.model));
         }
-        let model = Arc::new(Model::new(&connection, key.as_ref(), &pick.model)?.with_effort(effort));
-        self.model = Some(Kept { key, effort, model: Arc::clone(&model) });
+        let model = Model::known(&connection, key.as_ref(), &pick.model, listing.clone())?;
+        let model = Arc::new(model.with_effort(effort));
+        self.model = Some(Kept { key, effort, listing, model: Arc::clone(&model) });
         Ok(model)
     }
 
@@ -568,13 +582,14 @@ impl Service {
 
 /// The model picked for chats, and its connection.
 fn picked(shelf: &Shelf) -> Result<(Pick, Connection), String> {
-    let pick = shelf.settings.chat_model().ok_or("Choose a chat model to start writing.")?;
+    let pick = shelf.settings.pick(Job::Chat).ok_or("Choose a chat model to start writing.")?;
     let connection = shelf.settings.connections().into_iter().find(|connection| connection.id == pick.connection);
     let gone = "The connection for the chat model was deleted. Choose another model.";
     Ok((pick, connection.ok_or(gone)?))
 }
 
-/// Why there can be no reply in a chat, in words for whoever would like one.
-pub(crate) fn blocked(cast: &Cast, shelf: &Shelf) -> Option<String> {
-    cast.lacks.map(Into::into).or_else(|| picked(shelf).err())
+/// Why there can be no reply in a chat, in words for whoever would like one. `lacks` is what it has
+/// to do without itself.
+pub(crate) fn blocked(lacks: Option<&'static str>, shelf: &Shelf) -> Option<String> {
+    lacks.map(Into::into).or_else(|| picked(shelf).err())
 }

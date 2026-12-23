@@ -9,8 +9,7 @@ mod times;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-use rune::{Color, Cx, El, LiveShape, LiveText, Pixels, ScrollSpec, TextStyle, Tx, el, oklcha, row, text};
-use rune_kit::{ScrollBar, ScrollBarStyle};
+use rune::{Color, Cx, El, LiveShape, LiveText, Pixels, TextStyle, Tx, el, oklcha, row, text};
 use wackchatter_engine::Command;
 use wackchatter_engine::inspect::{Look, Outcome, Phase, Source, Try, Turn};
 
@@ -198,12 +197,6 @@ fn memory() -> Color {
 /// What was changed.
 fn edited() -> Color {
     oklcha(0.84, 0.1, 70.0, 1.0)
-}
-
-/// Lets something scroll. Its bar comes and goes as the system's own do.
-fn scrolls(place: El, theme: &Theme) -> El {
-    let bar = ScrollBarStyle::neutral(true).thumb(theme.line_strong).thumb_hover(theme.faint);
-    place.scroll(ScrollSpec { stick_bottom: false }).scroll_bar_styled(bar)
 }
 
 fn waiting(theme: &Theme) -> Color {

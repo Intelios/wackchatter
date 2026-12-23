@@ -24,14 +24,33 @@ pub(crate) fn is_junk(name: &OsStr) -> bool {
 /// Writes a file whole or not at all: a crash leaves the old one or the new one. A file that is
 /// there already keeps its permissions.
 pub(crate) fn write(path: &Path, bytes: &[u8]) -> Result<()> {
+    put(path, bytes, false)
+}
+
+/// The same for a file that nobody else on this computer may read, not even while it is written.
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+    put(path, bytes, true)
+}
+
+fn put(path: &Path, bytes: &[u8], private: bool) -> Result<()> {
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder).map_err(Error::file(folder))?;
     }
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let beside = path.with_file_name(format!(".{name}.writing"));
     let done = (|| {
-        let mut file = fs::File::create(&beside)?;
-        if let Ok(old) = fs::metadata(path) {
+        // One a crash left behind would keep the permissions it has.
+        fs::remove_file(&beside).ok();
+        let mut options = fs::File::options();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        if private {
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        }
+        let mut file = options.open(&beside)?;
+        if let Ok(old) = fs::metadata(path)
+            && !private
+        {
             file.set_permissions(old.permissions())?;
         }
         file.write_all(bytes)?;

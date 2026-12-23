@@ -7,12 +7,15 @@ use crate::app::{App, timers};
 use crate::controls::QUICK;
 use crate::icons::{self, icon};
 use crate::inspect;
+use crate::settings;
 use crate::theme::{COLUMN, GLIDE, SETTLE, body, display};
 use rune::{Anim, Cursor, Curve, Cx, Effect, El, Icon, Live, TextStyle, Transition, Tx, Vec2, col, el, row, text};
+use wackchatter_engine::Library;
 
 /// What can stand there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
+    Settings,
     Inspect,
 }
 
@@ -27,29 +30,33 @@ pub enum Side {
 impl Tool {
     /// In the order the wings have them.
     pub fn all() -> impl Iterator<Item = Self> {
-        [Self::Inspect].into_iter()
+        [Self::Settings, Self::Inspect].into_iter()
     }
 
     pub const fn side(self) -> Side {
         match self {
-            Self::Inspect => Side::Right,
+            Self::Settings | Self::Inspect => Side::Right,
         }
     }
 
     pub const fn name(self) -> &'static str {
         match self {
+            Self::Settings => "Settings",
             Self::Inspect => "Inspect",
         }
     }
 
     pub const fn sign(self) -> &'static Icon {
         match self {
+            Self::Settings => &icons::GEAR,
             Self::Inspect => &icons::INSPECT,
         }
     }
 }
 
-/// A tool with a lot to show takes this much, as long as this much is left for the chat.
+/// How much of the window a tool takes. One with a lot to show takes more, as long as this much is
+/// left for the chat.
+const NARROW: f32 = 440.0;
 const WIDE: f32 = 880.0;
 const LEAST: f32 = 140.0;
 /// How long the chat and the island take to move over, in seconds.
@@ -87,6 +94,7 @@ impl Margin {
     /// How much of a window this wide it takes.
     fn width(&self, window: f32) -> f32 {
         match self.tool {
+            Some(Tool::Settings) => NARROW.min(window - LEAST),
             Some(Tool::Inspect) => WIDE.min(window - LEAST),
             None => 0.0,
         }
@@ -104,6 +112,7 @@ impl App {
     /// Whether there is anything for a tool to show.
     pub fn has(&self, tool: Tool) -> bool {
         match tool {
+            Tool::Settings => matches!(self.view.library, Library::Open(_)),
             Tool::Inspect => self.view.chat.is_some(),
         }
     }
@@ -114,6 +123,9 @@ impl App {
     }
 
     pub fn open_tool(&mut self, tool: Option<Tool>) {
+        if self.margin.tool == Some(Tool::Settings) {
+            self.leave_settings();
+        }
         let window = self.window.get();
         let (before, stood) = (self.margin.room(window), self.island.middle(self.stand()));
         self.margin.tool = tool;
@@ -178,6 +190,7 @@ pub fn view(app: &App, cx: &Cx<App>) -> Option<El> {
     let theme = &app.look.theme;
     let shade = theme.character.at(0.11, 0.02, 0.82);
     let (about, content) = match tool {
+        Tool::Settings => (settings::about(app), settings::view(app)),
         Tool::Inspect => (inspect::about(app), inspect::view(app, cx)),
     };
     let title = TextStyle { tracking: -0.48, line_height: 33.6, ..display(32.0, 750.0) };

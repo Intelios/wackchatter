@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use wackchatter_engine::{Act, Command, Engine, Folders, Transcript, View};
+use wackchatter_engine::{Act, Command, Engine, Folders, Outside, Transcript, View};
 use wackchatter_library::{Library, sample};
 use wackchatter_story::chat::Chat;
 
@@ -98,7 +98,10 @@ impl Home {
     }
 
     pub fn folders(&self) -> Folders {
-        Folders { cache: None, usage: Some(self.folder.path().join("home")) }
+        // Nobody outside the test is ever asked anything.
+        let nearby = vec![("Next door".to_owned(), self.provider.address.clone())];
+        let outside = Outside { almanac: Some(self.provider.address.clone()), nearby };
+        Folders { cache: Some(self.folder.path().join("cache")), usage: Some(self.folder.path().join("home")), outside }
     }
 
     pub fn root(&self) -> PathBuf {
@@ -244,7 +247,8 @@ fn read(socket: TcpStream) -> Asked {
     }
     let mut body = vec![0; length];
     lines.read_exact(&mut body).unwrap();
-    Asked { head, body: serde_json::from_slice(&body).unwrap(), socket, begun: false }
+    let body = if body.is_empty() { Value::Null } else { serde_json::from_slice(&body).unwrap() };
+    Asked { head, body, socket, begun: false }
 }
 
 impl Asked {
@@ -280,6 +284,13 @@ impl Asked {
             "completion_tokens_details": { "reasoning_tokens": 12 }
         } }));
         self.socket.write_all(b"data: [DONE]\n\n").unwrap();
+    }
+
+    /// Answers something other than a chat.
+    pub fn give(mut self, body: &Value) {
+        let body = body.to_string();
+        let head = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n", body.len());
+        self.socket.write_all(format!("{head}connection: close\r\n\r\n{body}").as_bytes()).unwrap();
     }
 
     pub fn refuse(self, status: &str, why: &str) {

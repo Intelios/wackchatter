@@ -3,12 +3,15 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use wackchatter_library::{self as library, CharacterFile, Pick};
+use wackchatter_library::{self as library, CharacterFile, Connection, Job, Pick};
+use wackchatter_story::preset::Effort;
 use wackchatter_story::snippets::Snippet;
-use wackcore::catalog::bundled_all;
 
-use super::chats::Stocked;
+use super::chats::{Named, Stocked};
 use super::{Desk, Picked, Service, Step};
+use crate::almanac::Almanac;
+use crate::model::{Model, Own};
+use crate::models::offer;
 use crate::people::{Eyes, Facts, Person, personas, with_recent, you};
 use crate::portrait::Portraits;
 
@@ -52,7 +55,7 @@ impl Stocked {
     }
 
     /// What somebody writes with, as things are now.
-    pub fn desk(&mut self, portraits: &Portraits) -> Desk {
+    pub fn desk(&mut self, portraits: &Portraits, almanac: &Almanac) -> Desk {
         let settings = &self.shelf.settings;
         Desk {
             commands: Snippet::list(settings.get("quickCommands")),
@@ -60,24 +63,50 @@ impl Stocked {
             personas: personas(&self.shelf.personas, portraits, settings),
             recent: settings.recent_personas(),
             persona: settings.persona().map(Into::into),
-            model: settings.chat_model().map(|pick| self.picked(pick)),
+            model: settings.pick(Job::Chat).map(|pick| self.picked(pick, almanac)),
         }
     }
 
-    /// A model by the name people have for it.
-    fn picked(&mut self, pick: Pick) -> Picked {
+    /// A model by the name people have for it, and what can be set for it.
+    fn picked(&mut self, pick: Pick, almanac: &Almanac) -> Picked {
         let connection = self.shelf.settings.connections().into_iter().find(|one| one.id == pick.connection);
-        let address = connection.as_ref().map_or("", |connection| &connection.address);
-        if let Some((of, name)) = &self.named
-            && (&of.0, &*of.1) == (&pick, address)
-        {
-            return Picked { pick, name: Arc::clone(name), connection: connection.map(|one| one.name) };
+        if self.named.as_ref().is_none_or(|named| (&named.pick, &named.connection) != (&pick, &connection)) {
+            let address = connection.as_ref().map_or("", |connection| &connection.address);
+            let listing = almanac.lookup(&pick.model, address);
+            // A model keeps its name when its connection is gone.
+            let nowhere = Connection::default();
+            let mut name = offer(&almanac.get(), connection.as_ref().unwrap_or(&nowhere), &pick.model).name;
+            if *name == *pick.model {
+                // Whoever made one that nobody knows says nothing here.
+                name = pick.model.rsplit('/').next().unwrap_or(&pick.model).into();
+            }
+            // How hard it thinks has nothing to do with the key.
+            let model = connection.as_ref().and_then(|it| Model::known(it, None, &pick.model, listing).ok());
+            self.named = Some(Named { pick: pick.clone(), connection: connection.clone(), name, model });
         }
-        let known = bundled_all().lookup(&pick.model, address).map(|found| found.listing.name);
-        let bare = || pick.model.rsplit('/').next().unwrap_or(&pick.model).to_owned();
-        let name: Arc<str> = known.filter(|name| !name.is_empty()).unwrap_or_else(bare).into();
-        self.named = Some(((pick.clone(), address.to_owned()), Arc::clone(&name)));
-        Picked { pick, name, connection: connection.map(|one| one.name) }
+        let effort = self.effort();
+        let named = self.named.as_ref();
+        let model = named.and_then(|named| named.model.as_ref());
+        let own = self.shelf.settings.chat_effort(&pick).and_then(Own::read);
+        Picked {
+            name: named.map(|named| Arc::clone(&named.name)).unwrap_or_default(),
+            connection: connection.map(|one| one.name),
+            levels: model.map(Model::levels).unwrap_or_default().into(),
+            own: own.map(|own| model.map_or(own, |model| model.settle(own))),
+            preset: (effort, model.map_or(Own::Auto, |model| model.means(effort))),
+            pick,
+        }
+    }
+
+    /// How hard the preset in use has models think. One that can't be read says nothing about it.
+    fn effort(&mut self) -> Effort {
+        let id = self.shelf.settings.preset().unwrap_or_default();
+        if let Some((_, effort)) = self.effort.as_ref().filter(|(known, _)| known == id) {
+            return *effort;
+        }
+        let effort = self.shelf.library.preset(id).ok().flatten().map_or(Effort::Auto, |preset| preset.effort());
+        self.effort = Some((id.to_owned(), effort));
+        effort
     }
 }
 
@@ -85,7 +114,7 @@ impl Service {
     /// Shows what somebody writes with as it is now.
     pub(super) fn show_desk(&mut self) {
         let Some(stock) = &mut self.stock else { return };
-        let desk = Arc::new(stock.desk(&self.portraits));
+        let desk = Arc::new(stock.desk(&self.portraits, &self.almanac));
         self.shared.show(|view| view.desk = desk);
     }
 
@@ -122,7 +151,8 @@ impl Service {
     pub(super) fn show_people(&mut self) {
         let Some(stock) = &mut self.stock else { return };
         stock.look_again(&self.portraits);
-        let (people, desk) = (Arc::clone(&stock.people), Arc::new(stock.desk(&self.portraits)));
+        let desk = Arc::new(stock.desk(&self.portraits, &self.almanac));
+        let people = Arc::clone(&stock.people);
         match self.lines() {
             Ok(chats) => self.shared.show(|view| (view.people, view.desk, view.chats) = (people, desk, chats)),
             Err(error) => self.refuse(&error.to_string()),

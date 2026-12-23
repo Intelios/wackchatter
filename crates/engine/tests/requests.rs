@@ -10,10 +10,10 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Map, Value, json};
-use wackchatter_engine::model::{Ask, Model, replies};
+use wackchatter_engine::model::{Ask, Model, Own, replies};
 use wackchatter_library::Connection;
 use wackchatter_story::chat::{self, Swipe};
-use wackchatter_story::preset::{Effort, Preset};
+use wackchatter_story::preset::Preset;
 use wackchatter_story::prompt::{Kind, Message, Role, cache_marks, marks_end};
 use wackcore::Keep;
 
@@ -277,7 +277,7 @@ fn text(message: &Value) -> &str {
 fn ours(case: &Value) -> Value {
     let connection = Connection::read(&case["connection"]).unwrap();
     let model = Model::new(&connection, None, case["model"].as_str().unwrap()).unwrap();
-    let model = model.with_effort(case["effort"].as_str().and_then(Effort::read));
+    let model = model.with_effort(case["effort"].as_str().and_then(Own::read));
     let preset = Preset::read(case["preset"].clone()).unwrap();
     let messages = case["body"]["messages"].as_array().unwrap();
     let prompt = messages.iter().zip(case["origins"].as_array().unwrap()).map(|(message, from)| Message {

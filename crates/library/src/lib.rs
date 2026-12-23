@@ -26,12 +26,12 @@ use std::path::{Path, PathBuf};
 pub use backup::{Copied, Kept, copy, renew};
 pub use characters::{Character, CharacterFile};
 pub use chats::{ChatSummary, Chats};
-pub use connections::{Connection, Key, Routing};
+pub use connections::{Connection, Key, Kind, Routing};
 pub use error::Error;
 use files::{file_in, is_junk};
 pub use journal::Journal;
 pub use personas::Persona;
-pub use settings::{Pick, Settings};
+pub use settings::{Job, Pick, Settings};
 use wackchatter_story::lore::Book;
 use wackchatter_story::preset::Preset;
 
@@ -126,6 +126,12 @@ impl Library {
     /// The key for the connection with this id. Read when it is needed, and not kept.
     pub fn key(&self, connection: &str) -> Result<Option<Key>> {
         connections::key(&self.root.join("secrets.json"), connection)
+    }
+
+    /// Keeps a key for a connection, or forgets it. Whoever does this notes it in the settings too
+    /// ([`Settings::note_key`]).
+    pub fn set_key(&self, connection: &str, key: Option<&Key>) -> Result<()> {
+        connections::set_key(&self.root.join("secrets.json"), connection, key)
     }
 
     pub fn personas(&self) -> Result<Vec<Persona>> {

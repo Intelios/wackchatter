@@ -7,6 +7,7 @@
 //! pill under it, for a moment. The tools fold out beside it while the pointer is there.
 
 mod cast;
+mod model;
 mod options;
 mod others;
 mod persona;
@@ -22,8 +23,13 @@ use rune::{
     Transition, Tx, col, el, oklcha, row, text,
 };
 use wackchatter_engine::{Library, State, View};
+use wackchatter_library::Job;
+
+pub use self::options::{armed, count};
+pub use self::others::ring;
 
 use self::cast::Cast;
+use self::model::Models;
 use self::options::face_of;
 use self::search::Search;
 use self::wings::{Place, Wings};
@@ -75,6 +81,7 @@ impl Shape {
             Self::Writing => "island writing",
             Self::Open(Pane::Cast) => "island of chats",
             Self::Open(Pane::Persona) => "island of personas",
+            Self::Open(Pane::Model(_)) => "island of models",
             Self::Open(Pane::Search) => "island of everything",
         }
     }
@@ -119,6 +126,7 @@ pub struct Island {
     wings: Wings,
     telling: Telling,
     cast: Cast,
+    models: Models,
     search: Search,
     /// Where the caret was before it opened.
     from: Option<String>,
@@ -141,6 +149,7 @@ impl Default for Island {
             wings: Wings::default(),
             telling: Telling::default(),
             cast: Cast::default(),
+            models: Models::default(),
             search: Search::default(),
             from: None,
             others: Vec::new(),
@@ -393,7 +402,8 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
     let open = match (shape, &app.view.chat) {
         (Shape::Open(Pane::Cast), Some(chat)) => Some(cast::view(app, chat)),
         (Shape::Open(Pane::Persona), _) => Some(persona::view(app)),
-        (Shape::Open(Pane::Search), _) => Some(search::view(app)),
+        (Shape::Open(Pane::Model(job)), _) => Some(model::view(app, job, cx)),
+        (Shape::Open(Pane::Search), _) => Some(search::view(app, cx)),
         _ => None,
     };
     let open = open.map(|pane| pane.key(shape.key()));
@@ -497,7 +507,38 @@ fn rest(app: &App) -> El {
         .child(icon(&icons::SEARCH, icons::MEDIUM, theme.muted).group_color(theme.text));
     let search = if snug { search.help("Search everything") } else { search.child(key) };
     let whole = row().h(HEIGHT).items_center().gap(4.0).px(6.0).children(who);
-    whole.child(me).child(search).children(others::view(app))
+    whole.child(writer(app, snug)).child(apart()).child(me).child(search).children(others::view(app))
+}
+
+/// The model that writes here.
+fn writer(app: &App, snug: bool) -> El {
+    let theme = &app.look.theme;
+    let name = app.view.desk.model.as_ref().filter(|model| model.connection.is_some()).map(|model| &*model.name);
+    let light = if name.is_some() { theme.accent } else { theme.danger };
+    let glow = Shadow { blur: 8.0, color: light, ..Shadow::default() };
+    let dot = el().w(7.0).h(7.0).radius(3.5).ml(4.0).fill(light).box_shadow(glow);
+    let ink = if name.is_some() { theme.text } else { theme.accent };
+    let said = text(name.unwrap_or("Choose a model").to_owned());
+    let said = said.font(TextStyle { line_height: 16.25, ..body(13.0, 600.0) }).color(ink).truncate();
+    let what = TextStyle { line_height: 13.2, ..body(11.5, 400.0) };
+    let label = name.map_or_else(|| "Choose a model".to_owned(), |name| format!("Model: {name}. Change it"));
+    row()
+        .key("model")
+        .h(38.0)
+        .max_w(if snug { 150.0 } else { 240.0 })
+        .items_center()
+        .gap(9.0)
+        .px(10.0)
+        .radius(19.0)
+        .hover_fill(over())
+        .hover_motion(QUICK, QUICK)
+        .cursor(Cursor::Pointer)
+        .label(label)
+        .help("The model writing this chat")
+        .on_focus_change(|app: &mut App, on, tx| app.visit(Place::Keyboard, on, tx))
+        .on_press(|app: &mut App, tx: &mut Tx| app.choose_model(Job::Chat, tx))
+        .child(dot)
+        .child(stack(text("Model").font(what).color(theme.muted).nowrap(), said).shrink())
 }
 
 /// Two lines of small text.

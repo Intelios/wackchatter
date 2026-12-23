@@ -2,21 +2,23 @@
 
 use std::sync::Arc;
 
-use rune::{El, Icon, Key, KeyEvent, TextEdit, TextStyle, Tx, oklcha, row, text_input};
+use rune::{Cx, El, Icon, Key, KeyEvent, TextEdit, Tx};
 use wackchatter_engine::{Command, Person, Speaker, by_use};
 
-use super::options::{count, end, face_of, feet, foot, list, option, sign};
+use super::options::{count, end, face_of, feet, field, foot, list, option, seek, sign};
 use super::{over, pane};
 use crate::app::App;
-use crate::icons::{self, icon};
+use crate::icons;
 use crate::margin::Tool;
 use crate::popup::{Pane, Popup};
-use crate::theme::body;
+use crate::settings::{Entry, Place};
 
 /// The field's key.
 const FIELD: &str = "search";
 /// Nobody reads further down than this before they type another letter.
 const SHOWN: usize = 9;
+/// Everything in the window that isn't the list.
+const REST: f32 = 200.0;
 
 #[derive(Default)]
 pub struct Search {
@@ -30,6 +32,8 @@ struct Found<'a> {
     kind: &'static str,
     label: String,
     about: String,
+    /// More words it answers to.
+    words: &'static str,
     sign: Sign<'a>,
     to: To,
 }
@@ -45,6 +49,7 @@ enum To {
     Character(String),
     Chat(String),
     Tool(Tool),
+    Setting(Place),
     Persona(String),
 }
 
@@ -77,6 +82,7 @@ impl App {
             kind: "Character",
             label: person.who.name.clone(),
             about: person.intro.to_string(),
+            words: "",
             sign: Sign::Face { who: &person.who, yours: false },
             to: To::Character(person.card.to_string()),
         });
@@ -86,6 +92,7 @@ impl App {
             kind: "Chat",
             label: line.chat.title.clone(),
             about: format!("{} · {}", line.character.name, count(line.chat.messages, "message")),
+            words: "",
             sign: Sign::Icon(&icons::CHAT),
             to: To::Chat(line.chat.id.clone()),
         });
@@ -93,17 +100,27 @@ impl App {
             kind: "Tool",
             label: tool.name().to_owned(),
             about: String::new(),
+            words: "",
             sign: Sign::Icon(tool.sign()),
             to: To::Tool(tool),
+        });
+        let settings = self.settings().map(|Entry { place, label, about, words, sign }| Found {
+            kind: "Setting",
+            label: label.into_owned(),
+            about: about.to_owned(),
+            words,
+            sign: Sign::Icon(sign),
+            to: To::Setting(place),
         });
         let personas = by_use(&view.desk.personas, &view.desk.recent).into_iter().map(|one| Found {
             kind: "Persona",
             label: one.title(),
             about: one.intro.to_string(),
+            words: "",
             sign: Sign::Face { who: &one.who, yours: true },
             to: To::Persona(one.id.to_string()),
         });
-        people.chain(chats).chain(tools).chain(personas)
+        people.chain(chats).chain(tools).chain(settings).chain(personas)
     }
 
     /// What answers to what was typed. Of those that do, the ones that are called that come before
@@ -113,8 +130,8 @@ impl App {
         if wanted.is_empty() {
             let here = self.view.chat.as_ref().map(|chat| &*chat.card);
             let near = |found: &Found<'_>| match &found.to {
-                // Personas wait to be asked for by name, and so do chats with other people.
-                To::Persona(_) => false,
+                // Personas wait to be asked for by name, and so do settings and chats with other people.
+                To::Persona(_) | To::Setting(_) => false,
                 To::Chat(id) => {
                     let line = self.view.chats.iter().find(|line| line.chat.id == *id);
                     line.is_some_and(|line| Some(&*line.chat.character) == here)
@@ -131,7 +148,8 @@ impl App {
             } else if label.contains(&wanted) {
                 Some(1)
             } else {
-                let rest = format!("{} {} {}", found.label, found.about, found.kind).to_lowercase();
+                let Found { label, about, kind, words, .. } = found;
+                let rest = format!("{label} {about} {kind} {words}").to_lowercase();
                 rest.contains(&wanted).then_some(2)
             }
         };
@@ -162,6 +180,7 @@ impl App {
             To::Character(card) => self.go_to(card),
             To::Chat(id) => self.open_chat(id, tx),
             To::Tool(tool) => self.open_tool(Some(tool)),
+            To::Setting(place) => self.show_setting(&place, tx),
             To::Persona(id) => self.play_as(Some(id)),
         }
     }
@@ -175,38 +194,16 @@ impl App {
     }
 }
 
-pub fn view(app: &App) -> El {
+pub fn view(app: &App, cx: &Cx<App>) -> El {
     let theme = &app.look.theme;
     let search = &app.island.search;
     let found = app.found();
     let hot = search.hot.min(found.len().saturating_sub(1));
-    let writing = TextStyle { line_height: 22.5, ..body(15.0, 400.0) };
-    let field = text_input(&search.edit, writing)
-        .key(FIELD)
-        .single_line()
-        .grow(1.0)
-        .min_w(0.0)
-        .color(theme.text)
-        .placeholder("Jump to a character, chat, persona or tool", theme.faint)
-        .caret(theme.text, theme.selection)
-        .no_focus_ring()
-        .label_static("Search everything")
+    let field = field(&search.edit, FIELD, "Search everything", "Jump to a character, chat, persona or tool", theme)
         .controls("list")
         .on_edit(|app: &mut App| &mut app.island.search.edit)
         .on_input_key(|app: &mut App, event: &KeyEvent, tx: &mut Tx| app.search_key(event, tx))
         .on_input_change(|app: &mut App, _: &mut Tx| app.island.search.hot = 0);
-    let field = row()
-        .w_full()
-        .h(44.0)
-        .items_center()
-        .gap(10.0)
-        .px(13.0)
-        .radius(14.0)
-        .fill(oklcha(1.0, 0.0, 0.0, 0.05))
-        .border(1.0, oklcha(1.0, 0.0, 0.0, 0.06))
-        .focus_within_ring(1.0, -1.0, theme.accent_line)
-        .child(icon(&icons::SEARCH, icons::MEDIUM, theme.muted))
-        .child(field);
     let nothing = found.is_empty().then(|| {
         let nothing = format!("Nothing matches “{}”.", search.edit.text.trim());
         feet([foot(nothing, theme)])
@@ -231,8 +228,9 @@ pub fn view(app: &App) -> El {
         if n == hot { option.fill(over()) } else { option }
     });
     let options: Vec<El> = options.collect();
-    let list = list(540.0).role("listbox").children(options).children(nothing);
+    let tallest = (cx.window_height() - REST).clamp(120.0, 540.0);
+    let list = list(tallest).role("listbox").children(options).children(nothing);
     let keys = feet([foot("↑ ↓ to move, Return to open", theme), foot("Esc closes", theme)]);
     // What is found is there at once: it changes with every letter.
-    pane(600.0).child(field).child(list.instant_changes()).child(keys)
+    pane(600.0).child(seek(field, None, theme)).child(list.instant_changes()).child(keys)
 }

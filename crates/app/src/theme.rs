@@ -165,6 +165,12 @@ impl Theme {
         }
     }
 
+    /// How dark or light it is behind something in the margin. 3.x doesn't make this one greyer for a
+    /// grey character.
+    pub fn under(&self, alpha: f32) -> Color {
+        oklcha(0.5, 0.02, self.character.hue, alpha)
+    }
+
     /// The round thing behind a face, or in place of one.
     pub fn orb(&self, yours: bool) -> [(f32, Color); 3] {
         let tint = if yours { self.you } else { self.character };

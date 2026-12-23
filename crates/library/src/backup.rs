@@ -211,6 +211,9 @@ fn keep(here: &Library, fresh: &Library) -> Result<Kept> {
     let mut settings = fresh.settings()?;
     settings.keep(&here.settings()?);
     fresh.save_settings(&settings)?;
+    for connection in settings.keys_changed() {
+        fresh.set_key(connection, here.key(connection)?.as_ref())?;
+    }
 
     let bin = here.root().join("backups");
     for file in if bin.is_dir() { list_files(&bin)? } else { Vec::new() } {

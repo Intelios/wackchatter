@@ -7,6 +7,7 @@ use std::time::Instant;
 use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
+use wackchatter_library as library;
 use wackchatter_story::chat::Message;
 use wackchatter_story::js;
 use wackchatter_story::palette::SpeakerColors;
@@ -40,6 +41,8 @@ pub struct Transcript {
     pub guides: Arc<[Snippet]>,
     /// Why nothing can be sent.
     pub blocked: Option<Arc<str>>,
+    /// How much of what was sent came out of the provider's cache, once one said so.
+    pub cached: Option<Cached>,
     /// Why the last reply isn't there, or isn't whole.
     pub trouble: Option<Arc<str>>,
     /// Why what is on screen isn't on the disk.
@@ -106,6 +109,60 @@ pub enum Stage {
     Waiting,
     Thinking,
     Writing,
+}
+
+/// How much of a chat's prompts its provider read from its cache. Only ever what it said itself: one
+/// that says nothing isn't one that read none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cached {
+    /// The last reply somebody said it of.
+    pub last: Prompt,
+    /// The last ten of them together, or as many as there are.
+    pub lately: Prompt,
+    pub replies: usize,
+}
+
+/// The tokens of a prompt, and how many of them came from the cache.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Prompt {
+    pub prompt: u64,
+    pub cached: u64,
+}
+
+impl Prompt {
+    /// In whole percent.
+    pub fn percent(self) -> u64 {
+        (self.cached * 200 + self.prompt).checked_div(self.prompt * 2).unwrap_or(0).min(100)
+    }
+
+    fn of(message: &Message) -> Option<Self> {
+        if message.yours {
+            return None;
+        }
+        let swipe = message.current();
+        let number = |value: Option<&serde_json::Value>| value.and_then(serde_json::Value::as_u64);
+        let prompt = number(swipe.extra("prompt_tokens")).filter(|tokens| *tokens > 0)?;
+        // 3.x wrote it into the trace first, and never when it was none.
+        let traced = || number(swipe.extra("trace")?.get("cachedTokens"));
+        Some(Self { prompt, cached: number(swipe.extra("cached_tokens")).or_else(traced)? })
+    }
+}
+
+impl Cached {
+    /// How many replies are looked back at.
+    pub const LATELY: usize = 10;
+
+    pub(crate) fn of(messages: &[Message]) -> Option<Self> {
+        let mut lately = messages.iter().rev().filter_map(Prompt::of).take(Self::LATELY);
+        let last = lately.next()?;
+        let mut cached = Self { last, lately: last, replies: 1 };
+        for Prompt { prompt, cached: read } in lately {
+            cached.lately.prompt += prompt;
+            cached.lately.cached += read;
+            cached.replies += 1;
+        }
+        Some(cached)
+    }
 }
 
 /// Something for the composer: your next message as a model would write it, or what you said when
@@ -265,11 +322,11 @@ pub(crate) fn row(message: &Message, shown: Shown, speaker: Arc<Speaker>) -> Row
         ending: if swipe.cut_short() { Some(Ending::CutShort) } else { swipe.filtered().then_some(Ending::Filtered) },
         sent: milliseconds(swipe.sent()),
         model: swipe.model().map(str::to_owned),
-        provider: match swipe.extra("api").and_then(|api| api.as_str()) {
-            Some("openrouter") => Some("OpenRouter"),
-            Some("custom") => Some("OpenAI-compatible"),
-            _ => None,
-        },
+        provider: swipe
+            .extra("api")
+            .and_then(|api| api.as_str())
+            .and_then(library::Kind::read)
+            .map(library::Kind::name),
     }
 }
 
@@ -283,6 +340,29 @@ pub(crate) fn milliseconds(date: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use wackchatter_story::chat::Loose;
+
+    #[test]
+    fn only_what_a_provider_said_about_its_cache_counts() {
+        let chat = |replies: &[serde_json::Value]| {
+            let message = |extra: &serde_json::Value| {
+                let yours = extra.get("yours").is_some();
+                let (swipes, info) = (serde_json::json!(["Hm."]), serde_json::json!([{ "extra": extra }]));
+                Message::read(Loose { yours, swipes, info, ..Loose::default() })
+            };
+            Cached::of(&replies.iter().map(message).collect::<Vec<_>>())
+        };
+        let reply = |prompt: u64, cached: u64| serde_json::json!({ "prompt_tokens": prompt, "cached_tokens": cached });
+        assert_eq!(chat(&[serde_json::json!({ "prompt_tokens": 100 }), serde_json::json!({})]), None, "nobody said");
+        let old = serde_json::json!({ "prompt_tokens": 50, "trace": { "cachedTokens": 25 } });
+        let yours = serde_json::json!({ "prompt_tokens": 100, "cached_tokens": 100, "yours": true });
+        let cached = chat(&[old, reply(100, 0), yours, reply(300, 299)]).unwrap();
+        assert_eq!((cached.replies, cached.last.percent()), (3, 100));
+        assert_eq!(cached.lately, Prompt { prompt: 450, cached: 324 });
+        let many = chat(&vec![reply(10, 5); 30]).unwrap();
+        assert_eq!((many.replies, many.lately.percent()), (10, 50));
+        assert_eq!(Prompt { prompt: 10, cached: 99 }.percent(), 100, "no provider's word is taken for more");
+    }
 
     #[test]
     fn dates() {

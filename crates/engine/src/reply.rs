@@ -306,7 +306,7 @@ impl Writing {
         let mut known = Map::new();
         let Some(asked) = &self.asked else { return known };
         let connection = asked.model.connection();
-        known.insert("api".into(), connection.kind().into());
+        known.insert("api".into(), connection.kind.word().into());
         known.insert("model".into(), details.model.as_deref().unwrap_or(asked.model.id()).into());
         known.insert("connection_id".into(), connection.id.as_str().into());
         if let Some(preset) = &asked.preset {
@@ -378,7 +378,7 @@ impl Writing {
                 "failed" => "failed",
                 _ => "completed",
             },
-            provider: connection.kind(),
+            provider: connection.kind.word(),
             provider_name: connection.name.clone(),
             connection_id: connection.id.clone(),
             model: details.model.clone().unwrap_or_else(|| asked.model.id().to_owned()),

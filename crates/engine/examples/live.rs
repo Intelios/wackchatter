@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 use wackchatter_engine::cast::{Cast, Shelf, Wanted};
 use wackchatter_engine::cocreator::{CARD, Desk, Entry, Event, Kind, Writer, run};
-use wackchatter_engine::model::Model;
+use wackchatter_engine::model::{Model, Own};
 use wackchatter_library::{Library, copy, sample};
 use wackchatter_story::chat::{Chat, Message, Swipe};
 use wackchatter_story::draft::Draft;
@@ -163,7 +163,10 @@ async fn main() {
     let bill = match &*arguments.0[0] {
         "card" => cocreate(&model, effort, Kind::Card, &arguments).await,
         "preset" => cocreate(&model, effort, Kind::Preset, &arguments).await,
-        "chat" => chat(&model.with_effort(effort), &arguments).await,
+        "chat" => {
+            let own = arguments.after("--effort").and_then(Own::read);
+            chat(&model.with_effort(own), &arguments).await
+        }
         other => panic!("{other} is neither card, preset nor chat"),
     };
     println!("\n{} tokens in, {}. ${:.4}", bill.sent, share(bill.read, bill.sent), bill.cost);

@@ -10,10 +10,11 @@
 use std::time::Duration;
 
 use serde_json::Value;
-use wackchatter_library::{Connection, Key};
+use wackchatter_library::{self as library, Connection, Key};
 use wackchatter_story::preset::{Effort, Preset};
 use wackchatter_story::prompt::{Kind, Message, Role};
-use wackcore::catalog::{Level, Listing, bundled_all};
+pub use wackcore::catalog::Level;
+use wackcore::catalog::{Listing, bundled_all};
 use wackcore::providers::{Routing, Takes};
 use wackcore::{
     AppIdentity, Cache, CachePoint, Extras, HttpProvider, Keep, Message as Sent, Provider, Request, Sampling, Thinking,
@@ -31,6 +32,59 @@ pub fn identity() -> AppIdentity {
     AppIdentity::new("WackChatter", env!("CARGO_PKG_VERSION"))
 }
 
+/// How hard a model is to think.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Strength {
+    /// As a preset has it, for whichever model comes along.
+    Preset(Effort),
+    /// As somebody set it for this very model.
+    Own(Own),
+}
+
+/// How hard one model is to think.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Own {
+    /// Nothing is said about it, and the model does as it does.
+    Auto,
+    At(Level),
+}
+
+impl From<Effort> for Strength {
+    fn from(effort: Effort) -> Self {
+        Self::Preset(effort)
+    }
+}
+
+impl Own {
+    /// What the settings remember for a model. 3.x only had the words of a preset for it.
+    pub fn read(word: &str) -> Option<Self> {
+        Some(Self::At(match word {
+            "auto" => return Some(Self::Auto),
+            "off" => Level::Off,
+            "min" | "minimal" => Level::Minimal,
+            "low" => Level::Low,
+            "medium" => Level::Medium,
+            "high" => Level::High,
+            "xhigh" => Level::Xhigh,
+            "max" => Level::Max,
+            _ => return None,
+        }))
+    }
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::At(Level::Off) => "off",
+            Self::At(Level::Minimal) => "minimal",
+            Self::At(Level::Low) => "low",
+            Self::At(Level::Medium) => "medium",
+            Self::At(Level::High) => "high",
+            Self::At(Level::Xhigh) => "xhigh",
+            Self::At(Level::Max) => "max",
+        }
+    }
+}
+
 /// A model somebody picked, on the connection they picked it from.
 pub struct Model {
     provider: HttpProvider,
@@ -41,7 +95,7 @@ pub struct Model {
     listing: Option<Listing>,
     shows_thinking: bool,
     /// How hard to think in a chat, when that was set for this model. It goes before the preset's.
-    effort: Option<Effort>,
+    effort: Option<Own>,
 }
 
 /// What a request asks for beside its prompt.
@@ -73,6 +127,8 @@ pub struct Outgoing {
 /// Thinking in the terms of one model.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Thought {
+    /// Not at all.
+    pub off: bool,
     pub level: Option<wackcore::Effort>,
     /// Tokens, for a model that takes no level.
     pub budget: Option<u32>,
@@ -94,19 +150,7 @@ impl Model {
         id: &str,
         listing: Option<Listing>,
     ) -> Result<Self, String> {
-        let Connection { address, routing, headers, .. } = connection;
-        // Every 3.x connection is one of these.
-        let format = WireFormat::OpenaiChat;
-        let provider = HttpProvider::new(&identity(), format, address, key.map_or("", Key::reveal))?
-            .with_headers(headers.iter().cloned())?
-            .with_patience(PATIENCE)
-            .with_usage(connection.counts.unwrap_or(true))
-            .with_routing(Routing {
-                order: routing.order.clone(),
-                strict: routing.strict,
-                quantizations: routing.quantizations.clone(),
-                middle_out: routing.middle_out,
-            });
+        let provider = provider(connection, key)?;
         let takes = provider.takes(id);
         Ok(Self {
             provider,
@@ -120,7 +164,7 @@ impl Model {
     }
 
     #[must_use]
-    pub fn with_effort(self, effort: Option<Effort>) -> Self {
+    pub fn with_effort(self, effort: Option<Own>) -> Self {
         Self { effort, ..self }
     }
 
@@ -158,7 +202,7 @@ impl Model {
 
     /// A prompt as a request to this model.
     pub fn ask(&self, prompt: &[Message], ask: &Ask<'_>) -> Outgoing {
-        let thought = self.think(self.effort.unwrap_or_else(|| ask.preset.effort()));
+        let thought = self.think(self.effort.map_or_else(|| ask.preset.effort().into(), Strength::Own));
         let mut outgoing = self.outgoing(thought, ask.conversation);
         for (index, message) in prompt.iter().enumerate() {
             outgoing.request.messages.push(match message.role {
@@ -182,7 +226,7 @@ impl Model {
     /// is in the cache then, and it stays there for an hour: people read, think and write for longer
     /// than five minutes. `sampling` is the preset whose samplers it uses, if any.
     pub(crate) fn converse(&self, effort: Effort, sampling: Option<&Preset>, conversation: &str) -> Outgoing {
-        let mut outgoing = self.outgoing(self.think(effort), conversation);
+        let mut outgoing = self.outgoing(self.think(effort.into()), conversation);
         outgoing.extras.cache = Cache::Automatic(Keep::Hour);
         if let Some(preset) = sampling {
             outgoing.extras.sampling = self.sampling(preset);
@@ -196,20 +240,64 @@ impl Model {
         request.max_output_tokens = thought.most;
         request.output_limit = self.most();
         let shown = Some(self.shows_thinking);
-        let extras = Extras::default().thinking(Thinking { off: false, budget: thought.budget, shown });
+        let extras = Extras::default().thinking(Thinking { off: thought.off, budget: thought.budget, shown });
         Outgoing { request, extras }
     }
 
-    /// How hard to think, in this model's own terms.
-    pub(crate) fn think(&self, effort: Effort) -> Thought {
-        if !self.takes.thinking_budget {
-            return Thought { level: level(effort, self.listing.as_ref()), ..Thought::default() };
+    /// How hard this model can be told to think, from the least to the most. Nothing for one that
+    /// doesn't think.
+    pub fn levels(&self) -> Vec<Level> {
+        if self.takes.thinking_budget {
+            // It takes any number. These are the shares SillyTavern has a name for.
+            return vec![Level::Minimal, Level::Low, Level::Medium, Level::High, Level::Max];
         }
+        levels(self.listing.as_ref())
+    }
+
+    /// What was set for this model as one of the levels it has. It may have been set in 3.x's words,
+    /// or when less was known.
+    pub fn settle(&self, own: Own) -> Own {
+        let Own::At(wanted) = own else { return Own::Auto };
+        nearest(&self.levels(), wanted).map_or(Own::Auto, Own::At)
+    }
+
+    /// What a preset's word for thinking comes to with this model.
+    pub fn means(&self, effort: Effort) -> Own {
+        if !self.takes.thinking_budget {
+            return preset_level(effort, self.listing.as_ref()).map_or(Own::Auto, Own::At);
+        }
+        Own::At(match effort {
+            Effort::Auto => return Own::Auto,
+            Effort::Min => Level::Minimal,
+            Effort::Low => Level::Low,
+            Effort::Medium => Level::Medium,
+            Effort::High => Level::High,
+            Effort::Max => Level::Max,
+        })
+    }
+
+    /// How hard to think, in this model's own terms.
+    pub(crate) fn think(&self, strength: Strength) -> Thought {
+        if !self.takes.thinking_budget {
+            let level = match strength {
+                Strength::Preset(effort) => preset_level(effort, self.listing.as_ref()),
+                Strength::Own(own) => match self.settle(own) {
+                    Own::Auto => None,
+                    Own::At(level) => Some(level),
+                },
+            };
+            let off = level == Some(Level::Off);
+            return Thought { off, level: level.and_then(wackcore::effort), ..Thought::default() };
+        }
+        let share = match strength {
+            Strength::Preset(effort) => share(effort),
+            Strength::Own(own) => own_share(own),
+        };
         // Anthropic takes nothing smaller, and OpenRouter nothing larger.
-        let budget = share(effort).map(|share| ((f64::from(BOUGHT) * share) as u32).clamp(1_024, 128_000));
+        let budget = share.map(|share| ((f64::from(BOUGHT) * share) as u32).clamp(1_024, 128_000));
         // The provider refuses a budget that isn't below this.
         let most = budget.map(|budget| self.most().unwrap_or(BOUGHT + budget));
-        Thought { level: None, budget, most }
+        Thought { off: false, level: None, budget, most }
     }
 
     /// A preset's settings, without the ones that would change nothing.
@@ -249,37 +337,83 @@ fn share(effort: Effort) -> Option<f64> {
     })
 }
 
-/// The level of this model's that a preset means: the least and the most are the model's own, and
+fn own_share(own: Own) -> Option<f64> {
+    Some(match own {
+        Own::Auto | Own::At(Level::Off) => return None,
+        Own::At(Level::Minimal) => 0.0,
+        Own::At(Level::Low) => 0.1,
+        Own::At(Level::Medium) => 0.25,
+        Own::At(Level::High) => 0.5,
+        Own::At(Level::Xhigh) => 0.75,
+        Own::At(Level::Max) => 0.95,
+    })
+}
+
+/// The levels to offer for a model that takes levels.
+fn levels(listing: Option<&Listing>) -> Vec<Level> {
+    // Every model that has levels has these three.
+    let common = [Level::Low, Level::Medium, Level::High];
+    match listing {
+        Some(listing) if listing.reasons == Some(false) => Vec::new(),
+        Some(Listing { efforts: Some(efforts), .. }) if !efforts.is_empty() => efforts.clone(),
+        // All that is said of it is that it can go without. Some take a number of tokens, which
+        // these stand for, and for the others each of them means to think.
+        Some(listing) if listing.switches => [&[Level::Off][..], &common].concat(),
+        _ => common.to_vec(),
+    }
+}
+
+/// The nearest to `wanted` of these levels. Of two as near, the lower: nobody asked to pay for more.
+fn nearest(levels: &[Level], wanted: Level) -> Option<Level> {
+    if levels.contains(&wanted) {
+        return Some(wanted);
+    }
+    let step = |level: Level| level as i32;
+    // Not to think isn't a little of it, so it is never near anything.
+    let thinking = levels.iter().copied().filter(|level| *level != Level::Off);
+    thinking.min_by_key(|level| ((step(*level) - step(wanted)).abs(), step(*level)))
+}
+
+/// The level of a model's that a preset means: the least and the most are the model's own, and
 /// anything between is the nearest it has.
-fn level(effort: Effort, listing: Option<&Listing>) -> Option<wackcore::Effort> {
-    use wackcore::Effort as Sent;
+fn preset_level(effort: Effort, listing: Option<&Listing>) -> Option<Level> {
     if listing.is_some_and(|listing| listing.reasons == Some(false)) {
         return None;
     }
+    let mut levels: Vec<Level> = listing.and_then(|listing| listing.efforts.clone()).unwrap_or_default();
+    levels.retain(|level| *level != Level::Off);
     // Levels borrowed from a model's maker may be more than this host takes, so the ends of them
     // aren't to be trusted.
-    let levels: Vec<Level> = listing.and_then(|listing| listing.efforts.clone()).unwrap_or_default();
-    let levels: Vec<Sent> = levels.into_iter().filter_map(wackcore::effort).collect();
     let trusted = listing.is_some_and(|listing| !listing.guessed);
     let wanted = match effort {
         Effort::Auto => return None,
         Effort::Min if trusted && !levels.is_empty() => return levels.first().copied(),
         Effort::Max if trusted && !levels.is_empty() => return levels.last().copied(),
-        Effort::Min | Effort::Low => Sent::Low,
-        Effort::Medium => Sent::Medium,
-        Effort::High | Effort::Max => Sent::High,
+        Effort::Min | Effort::Low => Level::Low,
+        Effort::Medium => Level::Medium,
+        Effort::High | Effort::Max => Level::High,
     };
-    let step = |level: &Sent| match level {
-        Sent::Minimal => 0_i32,
-        Sent::Low => 1,
-        Sent::Medium => 2,
-        Sent::High => 3,
-        Sent::Xhigh => 4,
-        Sent::Max => 5,
+    Some(nearest(&levels, wanted).unwrap_or(wanted))
+}
+
+/// What a connection is reached through.
+pub(crate) fn provider(connection: &Connection, key: Option<&Key>) -> Result<HttpProvider, String> {
+    let Connection { kind, address, routing, headers, .. } = connection;
+    let format = match kind {
+        library::Kind::OpenRouter | library::Kind::Compatible => WireFormat::OpenaiChat,
+        library::Kind::Anthropic => WireFormat::AnthropicMessages,
+        library::Kind::Google => WireFormat::GoogleGenerativeAi,
     };
-    // Of two as near, the lower: nobody asked to pay for more.
-    let nearest = levels.iter().min_by_key(|level| ((step(level) - step(&wanted)).abs(), step(level)));
-    Some(nearest.copied().unwrap_or(wanted))
+    Ok(HttpProvider::new(&identity(), format, address, key.map_or("", Key::reveal))?
+        .with_headers(headers.iter().cloned())?
+        .with_patience(PATIENCE)
+        .with_usage(connection.counts.unwrap_or(true))
+        .with_routing(Routing {
+            order: routing.order.clone(),
+            strict: routing.strict,
+            quantizations: routing.quantizations.clone(),
+            middle_out: routing.middle_out,
+        }))
 }
 
 #[cfg(test)]
@@ -292,12 +426,9 @@ mod tests {
         Connection {
             id: "c".into(),
             name: "Test".into(),
-            openrouter: false,
             address: address.into(),
-            routing: Default::default(),
-            headers: Vec::new(),
-            counts: None,
             shows_thinking: true,
+            ..Connection::default()
         }
     }
 
@@ -312,35 +443,87 @@ mod tests {
         let listing = |levels: &[Level]| Listing { efforts: Some(levels.to_vec()), ..Listing::default() };
         let opus = listing(&[Level::Low, Level::Medium, Level::High, Level::Xhigh, Level::Max]);
         let kimi = listing(&[Level::Off, Level::Low, Level::High, Level::Max]);
-        let of = |effort, listing: &Listing| level(effort, Some(listing));
-        assert_eq!((of(Effort::Min, &opus), of(Effort::Max, &opus)), (Some(Sent::Low), Some(Sent::Max)));
-        assert_eq!((of(Effort::Medium, &opus), of(Effort::Medium, &kimi)), (Some(Sent::Medium), Some(Sent::Low)));
+        let of = |effort, listing: &Listing| preset_level(effort, Some(listing));
+        assert_eq!((of(Effort::Min, &opus), of(Effort::Max, &opus)), (Some(Level::Low), Some(Level::Max)));
+        assert_eq!((of(Effort::Medium, &opus), of(Effort::Medium, &kimi)), (Some(Level::Medium), Some(Level::Low)));
+        assert_eq!(of(Effort::Min, &kimi), Some(Level::Low), "a preset never stops a model from thinking");
         assert_eq!(of(Effort::Auto, &opus), None);
-        assert_eq!(level(Effort::Max, None), Some(Sent::High), "every model that has levels has these three");
-        assert_eq!(level(Effort::Min, None), Some(Sent::Low));
+        assert_eq!(preset_level(Effort::Max, None), Some(Level::High), "every model that has levels has these three");
+        assert_eq!(preset_level(Effort::Min, None), Some(Level::Low));
         let borrowed = Listing { guessed: true, ..opus };
-        assert_eq!(of(Effort::Max, &borrowed), Some(Sent::High));
+        assert_eq!(of(Effort::Max, &borrowed), Some(Level::High));
         let plain = Listing { reasons: Some(false), ..Listing::default() };
         assert_eq!(of(Effort::High, &plain), None, "a model that doesn't reason is asked for none");
+    }
+
+    #[test]
+    fn a_model_is_offered_the_levels_it_has() {
+        let known = |listing| Model::known(&connection(OPENROUTER), None, "some/model", listing).unwrap();
+        let all = [Level::Off, Level::Low, Level::High, Level::Max];
+        let kimi = known(Some(Listing { efforts: Some(all.to_vec()), guessed: true, ..Listing::default() }));
+        assert_eq!(kimi.levels(), all);
+        // What 3.x remembered, as one of these.
+        let settled = |word| kimi.settle(Own::read(word).unwrap());
+        assert_eq!(
+            ["auto", "min", "medium", "max"].map(settled),
+            [Own::Auto, Own::At(Level::Low), Own::At(Level::Low), Own::At(Level::Max)]
+        );
+        assert_eq!(settled("off"), Own::At(Level::Off));
+        let thought = |model: &Model, own| model.think(Strength::Own(own));
+        assert_eq!(thought(&kimi, Own::At(Level::Off)), Thought { off: true, ..Thought::default() });
+        assert_eq!(thought(&kimi, Own::At(Level::Max)).level, Some(Sent::Max), "asked for by name, it is sent");
+        assert_eq!(thought(&kimi, Own::Auto), Thought::default());
+
+        let switch = known(Some(Listing { switches: true, ..Listing::default() }));
+        assert_eq!(switch.levels(), [Level::Off, Level::Low, Level::Medium, Level::High]);
+        assert!(thought(&switch, Own::At(Level::Off)).off);
+        assert_eq!(known(None).levels(), [Level::Low, Level::Medium, Level::High]);
+        assert_eq!(thought(&known(None), Own::At(Level::Off)).level, Some(Sent::Low), "nobody says it can stop");
+        let plain = known(Some(Listing { reasons: Some(false), ..Listing::default() }));
+        assert_eq!((plain.levels(), thought(&plain, Own::At(Level::High))), (Vec::new(), Thought::default()));
+        for own in all.into_iter().chain([Level::Minimal, Level::Medium, Level::Xhigh]).map(Own::At).chain([Own::Auto])
+        {
+            assert_eq!(Own::read(own.word()), Some(own));
+        }
+    }
+
+    #[test]
+    fn a_maker_is_spoken_to_as_it_speaks_itself() {
+        let asked = |kind: library::Kind, id: &str| {
+            let connection = Connection { kind, ..connection(kind.address()) };
+            let model = Model::new(&connection, None, id).unwrap().with_effort(Some(Own::At(Level::High)));
+            let mut outgoing = model.outgoing(model.think(Strength::Own(Own::At(Level::High))), "chat");
+            outgoing.request.messages.push(wackcore::Message::user("Hello"));
+            model.body(&outgoing)
+        };
+        let claude = asked(library::Kind::Anthropic, "claude-opus-5-6");
+        assert_eq!((&claude["output_config"]["effort"], &claude["max_tokens"]), (&json!("high"), &json!(128_000)));
+        let gemini = asked(library::Kind::Google, "gemini-4-neon");
+        assert!(gemini["contents"].is_array() && gemini.get("messages").is_none(), "{gemini}");
+        let gpt = asked(library::Kind::Compatible, "gpt-6.1-sol");
+        assert_eq!(gpt["reasoning_effort"], "high");
     }
 
     #[test]
     fn nothing_is_ever_capped() {
         for id in ["anthropic/claude-opus-5.6", "deepseek/deepseek-v4.1-flash", "nobody/knows-this-one"] {
             for effort in [Effort::Auto, Effort::Low, Effort::Max] {
-                assert_eq!(model(OPENROUTER, id).think(effort).most, None, "{id}");
+                assert_eq!(model(OPENROUTER, id).think(effort.into()).most, None, "{id}");
             }
         }
         // Bought by the token, in SillyTavern's proportions, with all the model can write to spend
         // it from.
         let old = model(OPENROUTER, "anthropic/claude-haiku-4.5");
         assert_eq!(old.most(), Some(64_000));
-        let thought = |budget| Thought { level: None, budget: Some(budget), most: Some(64_000) };
-        assert_eq!((old.think(Effort::High), old.think(Effort::Max)), (thought(16_000), thought(30_400)));
-        assert_eq!(old.think(Effort::Min), thought(1_024));
-        assert_eq!(old.think(Effort::Auto), Thought::default());
+        let bought = |budget| Thought { budget: Some(budget), most: Some(64_000), ..Thought::default() };
+        let think = |effort: Effort| old.think(effort.into());
+        assert_eq!((think(Effort::High), think(Effort::Max)), (bought(16_000), bought(30_400)));
+        assert_eq!((think(Effort::Min), think(Effort::Auto)), (bought(1_024), Thought::default()));
+        for (own, tokens) in [(Level::Minimal, 1_024), (Level::Medium, 8_000), (Level::Max, 30_400)] {
+            assert_eq!(old.think(Strength::Own(Own::At(own))), bought(tokens), "{own:?}");
+        }
         let unknown = Model::known(&connection(OPENROUTER), None, "anthropic/claude-haiku-4.5", None).unwrap();
-        assert_eq!(unknown.think(Effort::High).most, Some(48_000));
+        assert_eq!(unknown.think(Effort::High.into()).most, Some(48_000));
     }
 
     #[test]

@@ -201,10 +201,13 @@ These rules were checked against SillyTavern where they apply. Breaking one corr
 - **Never mark the end of a chat's prompt for the cache on every turn:** the author's note and the post-history prompt move, so it would be written every time and never read. Mark the end of the fixed prompt and the last message before the first injection, and the end itself only where a resend is likely.
 - Count what the provider reported, and keep estimates apart. A reply whose provider said nothing about caching is unknown, not a miss.
 
-## Models and connections (`shared/models/slots.ts`)
+## Models and connections (`engine::models`)
 
 - **Models are picked, connections are not.** A connection is an endpoint, its key and its headers. Each feature holds its own model: chat, summary, Nexus, Co-Creator and side chat. Summary and Co-Creator follow the chat's when empty; Nexus and the side chat never do.
 - A key belongs to its endpoint, so changing the address drops it. Custom headers win over ours whatever their case, an empty one removes ours, and `{{key}}` stands for the stored key.
+- **models.dev only hears from the app when somebody presses the picker's refresh.** Until then WackCore's own list says what a model is called, holds and costs. A connection is asked what it has when the picker opens, once per start, and its last answer is kept in the cache.
+- What a server says about itself is believed over any list.
+- A key goes into its file and from there into requests to its own endpoint. The window only ever knows its last four letters.
 
 ## Arena and tournaments (`src/features/arena/`)
 

@@ -5,8 +5,9 @@ use wackchatter_engine::Transcript;
 use wackchatter_engine::inspect::{Inspection, Outcome, Phase, Search, Sign, Span as Lane, Tokens, Trace, Try, Turn};
 
 use super::times::{grouped, seconds};
-use super::{ending, filled, heading, scrolls, sent, waiting};
+use super::{ending, filled, heading, sent, waiting};
 use crate::app::App;
+use crate::controls::scrolls;
 use crate::faces::{Size, face};
 use crate::theme::{SETTLE, Theme, body, display, mono};
 

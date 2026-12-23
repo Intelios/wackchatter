@@ -1,6 +1,6 @@
 //! What the island is made of once it is opened: headings, things to pick from, and small print.
 
-use rune::{Anim, Cursor, El, Icon, ScrollSpec, Shadow, TextStyle, col, el, oklcha, row, text};
+use rune::{Anim, Cursor, El, Icon, ScrollSpec, Shadow, TextEdit, TextStyle, col, el, oklcha, row, text, text_input};
 use wackchatter_engine::Speaker;
 
 use super::over;
@@ -27,6 +27,37 @@ pub fn foot(words: impl Into<String>, theme: &Theme) -> El {
 
 pub fn feet(children: impl IntoIterator<Item = El>) -> El {
     row().w_full().items_center().justify_between().gap(8.0).pt(2.0).px(4.0).children(children)
+}
+
+/// What is typed to look for something. What comes of it is up to whoever has it.
+pub fn field(edit: &TextEdit, key: &'static str, label: &'static str, hint: &'static str, theme: &Theme) -> El {
+    text_input(edit, TextStyle { line_height: 22.5, ..body(15.0, 400.0) })
+        .key(key)
+        .single_line()
+        .grow(1.0)
+        .min_w(0.0)
+        .color(theme.text)
+        .placeholder(hint, theme.faint)
+        .caret(theme.text, theme.selection)
+        .no_focus_ring()
+        .label_static(label)
+}
+
+/// The box around it.
+pub fn seek(field: El, end: Option<El>, theme: &Theme) -> El {
+    row()
+        .w_full()
+        .h(44.0)
+        .items_center()
+        .gap(10.0)
+        .px(13.0)
+        .radius(14.0)
+        .fill(oklcha(1.0, 0.0, 0.0, 0.05))
+        .border(1.0, oklcha(1.0, 0.0, 0.0, 0.06))
+        .focus_within_ring(1.0, -1.0, theme.accent_line)
+        .child(icon(&icons::SEARCH, icons::MEDIUM, theme.muted))
+        .child(field)
+        .children(end)
 }
 
 /// Things to pick from, as many as there are.

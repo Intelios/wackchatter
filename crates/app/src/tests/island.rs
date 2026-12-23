@@ -332,6 +332,7 @@ fn in_a_narrow_window_it_keeps_clear_of_the_others() {
         inside(&real, "Inspect");
         for (button, pane) in [
             ("chats", "island of chats"),
+            ("model", "island of models"),
             ("persona switch", "island of personas"),
             ("search everything", "island of everything"),
         ] {

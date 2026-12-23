@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use wackchatter_engine::cast::{Cast, Ready, Shelf, Wanted};
-use wackchatter_engine::model::Model;
-use wackchatter_library::Library;
+use wackchatter_engine::model::{Model, Own};
+use wackchatter_library::{Job, Library};
 use wackchatter_story::chat::{Chat, Message, Swipe};
 use wackchatter_story::js;
 use wackchatter_story::preset::Preset;
@@ -31,10 +31,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut ids: Vec<String> = chats.list()?.into_iter().map(|chat| chat.id).collect();
     ids.sort_unstable();
 
-    let pick = shelf.settings.chat_model().ok_or("no model is picked for chats")?;
+    let pick = shelf.settings.pick(Job::Chat).ok_or("no model is picked for chats")?;
     let connection = shelf.settings.connections().into_iter().find(|connection| connection.id == pick.connection);
     let connection = connection.ok_or("its connection is gone")?;
-    let effort = shelf.settings.chat_effort(&pick);
+    let effort = shelf.settings.chat_effort(&pick).and_then(Own::read);
     let known = Model::new(&connection, None, &pick.model)?.with_effort(effort);
     // Nobody knows how much this one can read, so everything goes in.
     let unknown = Model::known(&connection, None, &pick.model, None)?.with_effort(effort);

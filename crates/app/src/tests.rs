@@ -6,6 +6,7 @@ mod cost;
 mod inspect;
 mod island;
 mod line;
+mod models;
 mod replies;
 
 use std::sync::Arc;

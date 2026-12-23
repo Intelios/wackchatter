@@ -5,6 +5,7 @@
 
 mod chats;
 mod inspect;
+mod models;
 mod people;
 
 use std::collections::HashSet;
@@ -18,18 +19,25 @@ use serde_json::Value;
 use tokio::runtime::Runtime;
 use wackchatter_library::{self as library, ChatSummary, Pick};
 use wackchatter_story::dice::Formula;
+use wackchatter_story::preset::Effort;
 use wackchatter_story::prompt::{Guidance, Kind};
 use wackchatter_story::regex::Patterns;
 use wackchatter_story::snippets::{self, Edit, Of, Snippet};
 use wackchatter_story::tokens::{Counter, Encoding};
+use wackcore::catalog::Level;
 
 pub(crate) use self::chats::blocked;
 use self::chats::{Kept, Stocked};
 use self::inspect::Inspector;
+pub use self::models::{Change, Choose};
+use self::models::{Described, NEARBY, Shop};
+use crate::almanac::Almanac;
 use crate::background::{self, Background};
 use crate::cast::Shelf;
 use crate::inspect::{Inspection, Look};
 use crate::ledger::Ledger;
+use crate::model::Own;
+use crate::models::{Market, Running};
 use crate::open::Open;
 use crate::people::{Person, Somebody};
 use crate::portrait::Portraits;
@@ -68,6 +76,13 @@ pub enum Command {
     Commands(Edit),
     /// Change how replies are guided.
     Guidance(Guidance),
+    /// Pick a model, or see which there are.
+    Models(Choose),
+    /// Do something to the connection with this id.
+    Connection {
+        id: String,
+        change: Change,
+    },
     /// Look back at the replies of the chat on screen, and at one of them closely. `None` is enough
     /// of that.
     Inspect(Option<Look>),
@@ -134,6 +149,8 @@ pub struct View {
     /// The replies of the chat on screen, while somebody inspects them.
     pub inspection: Option<Arc<Inspection>>,
     pub desk: Arc<Desk>,
+    /// The connections, and the models on them. Empty until somebody could want to see it.
+    pub market: Arc<Market>,
     pub background: Background,
     /// Why the last thing asked for didn't happen, in words for the person who asked.
     pub problem: Option<Arc<str>>,
@@ -195,15 +212,39 @@ pub struct Picked {
     pub name: Arc<str>,
     /// What its connection is called, unless it was deleted.
     pub connection: Option<String>,
+    /// How hard it can be told to think, from the least to the most. Nothing for one that doesn't.
+    pub levels: Arc<[Level]>,
+    /// How hard it was told to, when that was set for this very model.
+    pub own: Option<Own>,
+    /// What the preset has for all models, and what that comes to with this one.
+    pub preset: (Effort, Own),
 }
 
-/// The folders beside the library that the engine writes to.
+/// The folders beside the library that the engine writes to, and whom it asks without being told
+/// where.
 #[derive(Clone, Debug, Default)]
 pub struct Folders {
     /// For things that can be worked out again.
     pub cache: Option<PathBuf>,
     /// For the usage log.
     pub usage: Option<PathBuf>,
+    pub outside: Outside,
+}
+
+/// Whom the engine asks that no connection names. A test puts somebody of its own here.
+#[derive(Clone, Debug)]
+pub struct Outside {
+    /// Where to read what is known about models, when that isn't models.dev.
+    pub almanac: Option<String>,
+    /// The servers this computer may be running, by name.
+    pub nearby: Vec<(String, String)>,
+}
+
+impl Default for Outside {
+    fn default() -> Self {
+        let nearby = NEARBY.map(|(name, address)| (name.to_owned(), address.to_owned()));
+        Self { almanac: None, nearby: nearby.into() }
+    }
 }
 
 /// The service. Dropping it writes everything down and stops it.
@@ -221,6 +262,19 @@ enum Step {
     Ended(u64, End),
     /// More portraits have been read, of people in this library.
     Faces(PathBuf),
+    /// What a connection answered to the question with this number.
+    Listed {
+        connection: String,
+        asked: u64,
+        took: Duration,
+        found: Result<Described, String>,
+    },
+    /// Lists there already, of connections in this library, with what is known about their models.
+    Described(PathBuf, Vec<Described>),
+    /// There is a newer list of what is known about models, or there isn't.
+    Learned(Result<(), String>),
+    /// Whether the server at this place in the list of nearby ones is running.
+    Nearby(usize, Running),
     Quit,
 }
 
@@ -287,6 +341,11 @@ struct Service {
     /// What replies are written on.
     runtime: std::io::Result<Runtime>,
     counters: [Arc<Counter>; 2],
+    almanac: Arc<Almanac>,
+    cache: Option<PathBuf>,
+    /// The servers this computer may be running.
+    nearby: Vec<(String, String)>,
+    shop: Shop,
     /// The model last asked, with its connection still open.
     model: Option<Kept>,
     stock: Option<Stocked>,
@@ -304,15 +363,16 @@ impl Service {
         let counters = [Encoding::Cl100k, Encoding::O200k].map(|encoding| Arc::new(Counter::new(encoding)));
         // Reading a word list or what is known about models takes longer than a prompt does, so it is
         // done before anybody asks.
-        let warm = Arc::clone(&counters[0]);
+        let almanac = Arc::new(Almanac::new(folders.cache.as_deref(), folders.outside.almanac));
+        let warm = (Arc::clone(&almanac), Arc::clone(&counters[0]));
         let _ = std::thread::Builder::new().name("words".into()).spawn(move || {
-            wackcore::catalog::bundled_all();
-            warm.text("a");
+            warm.0.get();
+            warm.1.text("a");
         });
         Self {
             shared,
             steps,
-            portraits: Arc::new(Portraits::new(folders.cache.map(|cache| cache.join("portraits")))),
+            portraits: Arc::new(Portraits::new(folders.cache.as_ref().map(|cache| cache.join("portraits")))),
             patterns: Patterns::default(),
             ledger: Ledger::new(folders.usage),
             runtime: tokio::runtime::Builder::new_multi_thread()
@@ -321,6 +381,10 @@ impl Service {
                 .enable_all()
                 .build(),
             counters,
+            almanac,
+            cache: folders.cache,
+            nearby: folders.outside.nearby,
+            shop: Shop::default(),
             model: None,
             stock: None,
             open: Vec::new(),
@@ -357,6 +421,22 @@ impl Service {
                     }
                     Step::Faces(root) => {
                         self.meet(&root);
+                        Ok(())
+                    }
+                    Step::Listed { connection, asked, took, found } => {
+                        self.listed(&connection, asked, took, found);
+                        Ok(())
+                    }
+                    Step::Described(root, described) => {
+                        self.described(&root, described);
+                        Ok(())
+                    }
+                    Step::Learned(result) => {
+                        self.learned(result);
+                        Ok(())
+                    }
+                    Step::Nearby(at, running) => {
+                        self.found(at, running);
                         Ok(())
                     }
                     Step::Quit => break 'open,
@@ -396,6 +476,8 @@ impl Service {
                 self.set("quickCommands", |commands| snippets::edit(commands, Of::Commands, edit));
             }
             Command::Guidance(new) => self.set("guidance", |guidance| new.write(guidance)),
+            Command::Models(choose) => self.choose(choose),
+            Command::Connection { id, change } => self.change_connection(&id, change)?,
             Command::Inspect(look) => {
                 self.inspector.look(look);
                 self.show();
@@ -437,7 +519,7 @@ impl Service {
             }
         };
         let background = Background::new(&stock.shelf.settings);
-        let desk = Arc::new(stock.desk(&self.portraits));
+        let desk = Arc::new(stock.desk(&self.portraits, &self.almanac));
         self.shared.show(|view| {
             *view = View { library: Library::Open(root), background, desk, ..View::default() };
         });
@@ -453,6 +535,8 @@ impl Service {
             self.fetch_faces();
         }
         self.show_people();
+        self.recall();
+        self.show_market();
         Ok(())
     }
 

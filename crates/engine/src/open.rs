@@ -18,7 +18,9 @@ use crate::pieces::cut_arriving;
 use crate::portrait::{Portrait, Portraits};
 use crate::reply::Writing;
 use crate::service::{State, blocked};
-use crate::transcript::{Drafted, Live, Reasoning, Row, Speaker, Stage, Transcript, numbered, read, row, unique};
+use crate::transcript::{
+    Cached, Drafted, Live, Reasoning, Row, Speaker, Stage, Transcript, numbered, read, row, unique,
+};
 
 /// Every message of a chat, as rows. The list is another one whenever any of them is.
 pub(crate) type Rows = Arc<[Arc<Row>]>;
@@ -39,6 +41,8 @@ pub(crate) struct Open {
     live: Option<Arc<Live>>,
     pub trouble: Option<Arc<str>>,
     pub drafted: Option<Drafted>,
+    /// What there can be no reply without, of the chat's own.
+    lacks: Option<&'static str>,
     /// Why nothing can be sent.
     blocked: Option<Arc<str>>,
     /// What it goes on without, because it couldn't be read.
@@ -88,6 +92,7 @@ impl Open {
             live: None,
             trouble: None,
             drafted: None,
+            lacks: None,
             blocked: None,
             problem: None,
             unseen: false,
@@ -100,11 +105,17 @@ impl Open {
     /// Takes note of who is in it, as their files have them now.
     pub fn meet(&mut self, cast: &Cast, shelf: &Shelf, portraits: &Portraits) {
         self.scene = cast.scene(&self.chat, &shelf.settings);
-        self.blocked = blocked(cast, shelf).map(Into::into);
+        self.lacks = cast.lacks;
+        self.check(shelf);
         let problems = cast.problems.iter().map(ToString::to_string);
         self.problem = problems.reduce(|all, one| format!("{all} {one}")).map(Into::into);
         self.speakers = speakers(&self.chat, cast, shelf, portraits);
         self.intro = intro(&self.scene.fill(&self.scene.environment.description, "description")).into();
+    }
+
+    /// Works out whether anything can be sent.
+    pub fn check(&mut self, shelf: &Shelf) {
+        self.blocked = blocked(self.lacks, shelf).map(Into::into);
     }
 
     /// Something other than a message isn't stored as it is.
@@ -330,6 +341,7 @@ impl Open {
             live: self.live.clone(),
             guides: Snippet::list(self.chat.metadata.get("guides")).into(),
             blocked: self.blocked.clone(),
+            cached: Cached::of(&self.chat.messages),
             trouble: self.trouble.clone(),
             unsaved: self.refused.clone(),
             drafted: self.drafted.clone(),

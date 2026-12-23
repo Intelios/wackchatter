@@ -4,6 +4,7 @@
 
 mod app;
 mod backdrop;
+mod brands;
 mod chat;
 mod controls;
 mod dates;
@@ -17,6 +18,7 @@ mod line;
 mod margin;
 mod popup;
 mod scenes;
+mod settings;
 #[cfg(test)]
 mod tests;
 mod theme;
@@ -49,7 +51,7 @@ fn main() {
     let mut spec = spec();
     if !headless {
         spec.setup = Some(|app, wake| {
-            let folders = Folders { cache: Library::cache_root(), usage: Library::usage_root() };
+            let folders = Folders { cache: Library::cache_root(), usage: Library::usage_root(), ..Folders::default() };
             app.start(Library::default_root(), folders, wake);
         });
     }

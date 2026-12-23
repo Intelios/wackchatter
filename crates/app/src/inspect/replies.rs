@@ -4,13 +4,13 @@
 use std::f32::consts::FRAC_PI_2;
 use std::ops::{Range, RangeInclusive};
 
-use rune::{Anim, Color, Cursor, Curve, El, Shadow, Shape, Tx, col, el, memo, oklcha, row, text};
+use rune::{Anim, Cursor, Curve, El, Shadow, Shape, Tx, col, el, memo, oklcha, row, text};
 use wackchatter_engine::inspect::{Outcome, Phase, Span, Try, Turn};
 
 use super::times::{middle_and_slowest, scale, seconds, shown};
-use super::{filled, ink, label, scrolls, waiting};
+use super::{filled, ink, label, waiting};
 use crate::app::App;
-use crate::controls::QUICK;
+use crate::controls::{QUICK, scrolls};
 use crate::theme::{SETTLE, Theme, body, mono};
 
 const WIDTH: f32 = 300.0;
@@ -67,12 +67,6 @@ fn tried(one: &Try) -> String {
         None if one.outcome == Outcome::Live => "new".into(),
         None => "try".into(),
     }
-}
-
-/// How dark it is behind bars.
-fn under(theme: &Theme, alpha: f32) -> Color {
-    // 3.x doesn't make this one greyer for a grey character.
-    oklcha(0.5, 0.02, theme.character.hue, alpha)
 }
 
 /// Where the columns of the strip are.
@@ -178,7 +172,7 @@ fn strip(turns: &[Turn], picked: usize, around: &RangeInclusive<usize>, sharp: f
         .fill(theme.accent_soft)
         .border(1.0, theme.accent_line)
         .inert();
-    let strip = el().w(STRIP[0]).h(STRIP[1]).fill(under(theme, 0.08)).clip_rounded(10.0);
+    let strip = el().w(STRIP[0]).h(STRIP[1]).fill(theme.under(0.08)).clip_rounded(10.0);
     let bars = el().key("bars").absolute(0.0, 0.0).w(STRIP[0]).h(STRIP[1]).shape(bars).inert();
     let strip = strip.child(bars).children(striped).children(buttons).child(frame);
 
@@ -247,7 +241,7 @@ fn line(app: &App, one: &Try, name: String, scale: f64, current: bool, other: bo
     let time = text(&*time).font(mono(10.5)).color(color).nowrap();
     let time = if live { time.live_text_reflow(&app.inspect.time) } else { time };
 
-    let bar = el().w(BAR[0]).h(if other { 5.0 } else { BAR[1] }).fill(under(theme, 0.12)).clip_rounded(3.0);
+    let bar = el().w(BAR[0]).h(if other { 5.0 } else { BAR[1] }).fill(theme.under(0.12)).clip_rounded(3.0);
     let bar = match share {
         None => bar.child(el().w_full().h_full().live_shape(&app.inspect.bar)),
         Some(share) => {

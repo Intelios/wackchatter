@@ -18,7 +18,7 @@ wackchatter-engine = { path = "crates/engine" }
 
 # Everything between the app and a model. It is a folder beside this one until its `chat` branch is
 # on GitHub; a pinned revision then, like Rune.
-wackcore = { path = "../WackCore/crates/wackcore", default-features = false, features = ["providers", "catalog", "agent"] }
+wackcore = { path = "../WackCore/crates/wackcore", default-features = false, features = ["providers", "catalog", "agent", "logos"] }
 
 # Rune is pre-release: one pinned revision, bumped on purpose and never by accident (AGENTS.md).
 # Of the kit, only the scroll bar.

@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use wackchatter_story::chat::{Chat, Sender};
 
 use super::*;
-use crate::{Chats, sample};
+use crate::{Chats, Key, sample};
 
 /// A library as 3.x would leave it: no stamp.
 fn original(folder: &Path) -> PathBuf {
@@ -206,6 +206,10 @@ fn a_renewed_copy_keeps_what_was_done_here() {
     let here = Library::open(&both.to).unwrap();
     let mut settings = here.settings().unwrap();
     assert!(settings.set("personaId", "wren") && !settings.set("personaId", "wren"));
+    let made = crate::Connection { id: "mine".into(), name: "Made here".into(), ..Default::default() };
+    settings.put_connection(&made);
+    settings.note_key("mine");
+    here.set_key("mine", Key::new("sk-made-here").as_ref()).unwrap();
     here.save_settings(&settings).unwrap();
     let theirs = both.from.join("settings.json");
     let changed = fs::read_to_string(&theirs).unwrap().replace("\"sam\"", "\"nobody\"").replace("0.55", "0.3");
@@ -228,8 +232,11 @@ fn a_renewed_copy_keeps_what_was_done_here() {
         assert_eq!(last(sample::LAMP_ROOM), "Went on here");
         assert_ne!(last("the-form"), "Went on in both");
         assert!(chats.get(&new.id).unwrap().unwrap() == new);
-        let settings = Library::open(&both.to).unwrap().settings().unwrap();
+        let library = Library::open(&both.to).unwrap();
+        let settings = library.settings().unwrap();
         assert_eq!((settings.persona(), settings.background_dim()), (Some("wren"), 0.3));
+        assert_eq!(settings.connections().last().unwrap().name, "Made here");
+        assert_eq!(library.key("mine").unwrap().unwrap().reveal(), "sk-made-here", "round {round}");
         assert_eq!(fs::read_dir(both.to.join("backups")).unwrap().count(), 1, "the bin came along");
     }
     assert!(before == contents(&both.from), "3.x's own library is as it was");

@@ -17,9 +17,9 @@ use wackchatter_story::prompt::Role;
 
 use super::reply::boxed;
 use super::times::grouped;
-use super::{dot, edited, heading, scrolls};
+use super::{dot, edited, heading};
 use crate::app::{App, timers};
-use crate::controls::QUICK;
+use crate::controls::{QUICK, scrolls};
 use crate::icons::{self, icon};
 use crate::theme::{Theme, body, mono};
 
