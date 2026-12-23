@@ -57,6 +57,11 @@ impl Tint {
     }
 }
 
+/// The colour of somebody who isn't in the scene, from theirs with the main one first.
+pub fn tint(colors: &[Rgb]) -> Tint {
+    Tint::of(colors.first())
+}
+
 /// Every colour on screen.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
@@ -92,6 +97,9 @@ pub struct Theme {
     pub danger: Color,
     pub danger_soft: Color,
     pub danger_line: Color,
+    /// Lore that went into a reply.
+    pub lore: Color,
+    pub lore_soft: Color,
     pub selection: Color,
     /// Over the picture, before the dim is applied.
     pub scrim: Color,
@@ -139,6 +147,8 @@ impl Theme {
             danger: oklcha(0.74, 0.15, 30.0, 1.0),
             danger_soft: oklcha(0.74, 0.15, 30.0, 0.1),
             danger_line: oklcha(0.74, 0.15, 30.0, 0.38),
+            lore: oklcha(0.84, 0.11, 150.0, 1.0),
+            lore_soft: oklcha(0.8, 0.11, 150.0, 0.14),
             selection: character.at(0.77, 0.15, 0.3),
             scrim: character.at(0.08, 0.012, 1.0),
             code: Color::srgb(0x51_a0_de),

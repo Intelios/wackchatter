@@ -170,7 +170,7 @@ impl Real {
         let mut app = App::new();
         app.start(Some(home.root()), home.folders(), Arc::new(move || _ = wake.send(())));
         app.send(Command::OpenChat(chat.into()));
-        let window = crate::spec().with_init(move || app).headless_runtime(SIZE, Env::new(true, 2.0));
+        let window = crate::ending(crate::spec().with_init(move || app)).headless_runtime(SIZE, Env::new(true, 2.0));
         let mut real = Self { window, home, woken };
         real.until(|app| app.view.chat.as_ref().is_some_and(|open| *open.chat == *chat));
         real.draw(30);
@@ -211,6 +211,13 @@ impl Real {
     /// Presses a button of a message.
     pub fn press(&mut self, message: &str, button: &str) {
         self.window.click_by_role_in(message, "button", button);
+        self.draw(2);
+    }
+
+    /// Presses the mouse here, and lets it go.
+    pub fn press_at(&mut self, x: f32, y: f32) {
+        self.window.pointer_down(x, y);
+        self.window.pointer_up(x, y);
         self.draw(2);
     }
 
@@ -313,4 +320,19 @@ fn a_reply_that_is_wanted_whole_is_dots_until_it_is_finished() {
     real.until_chat(|chat| chat.live.is_none());
     assert!(real.window.state.dots.is_none());
     assert_eq!(way(&real), Some(Way::Whole));
+}
+
+#[test]
+fn quitting_keeps_what_there_is_of_a_reply() {
+    let mut real = Real::new(LAMP_ROOM);
+    let count = real.chat().rows.len();
+    real.press("lamp-16", "Regenerate");
+    let mut asked = real.home.provider.asked();
+    asked.say("The lamp goes");
+    real.until_chat(|chat| chat.live.as_ref().is_some_and(|live| live.words == 3));
+    real.window.request_quit(rune::QuitReason::User);
+    real.draw(1);
+    // It is on the disk by then, not a moment later.
+    let stored = real.home.stored(LAMP_ROOM);
+    assert_eq!((stored.messages.len(), stored.messages[16].text()), (count, "The lamp goes"));
 }

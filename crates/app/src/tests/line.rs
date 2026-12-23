@@ -7,6 +7,7 @@ use wackchatter_library::sample::{FERRY_LOG, LAMP_ROOM};
 use wackchatter_story::prompt::Role;
 use wackchatter_story::snippets::Edit;
 
+use super::FRAME;
 use super::replies::Real;
 use crate::popup::Popup;
 
@@ -34,16 +35,16 @@ impl Real {
     }
 
     /// Writes something and sends it.
-    fn send(&mut self, text: &str) {
+    pub fn send(&mut self, text: &str) {
         self.write(text);
         self.key(Key::Enter, false);
     }
 
-    fn has_button(&self, name: &str) -> bool {
+    pub fn has_button(&self, name: &str) -> bool {
         self.window.elements().iter().any(|one| one.role == "button" && one.label.as_deref() == Some(name))
     }
 
-    fn click(&mut self, name: &str) {
+    pub fn click(&mut self, name: &str) {
         self.window.click_by_role("button", name);
         self.draw(2);
     }
@@ -84,7 +85,7 @@ fn a_reply_is_stopped_and_what_there_is_stays() {
     let mut asked = real.home.provider.asked();
     asked.say("The lamp ");
     real.until_chat(|chat| chat.live.as_ref().is_some_and(|live| live.words == 2));
-    real.click("Stop");
+    real.window.click("send");
     real.until_chat(|chat| chat.live.is_none());
     assert_eq!(&*real.chat().rows.last().unwrap().text, "The lamp ");
 }
@@ -271,9 +272,7 @@ fn names_are_finished_while_they_are_typed() {
     // A press takes it too, and leaves the caret where it was.
     let option = real.window.elements().iter().find(|one| one.role == "option").map(|one| one.rect).unwrap();
     real.window.pointer_move(option[0] + 20.0, option[1] + 10.0);
-    real.window.pointer_down(option[0] + 20.0, option[1] + 10.0);
-    real.window.pointer_up(option[0] + 20.0, option[1] + 10.0);
-    real.draw(2);
+    real.press_at(option[0] + 20.0, option[1] + 10.0);
     assert_eq!(real.written(), "/unhide ");
     real.type_in("1");
     assert_eq!(real.written(), "/unhide 1");
@@ -299,4 +298,25 @@ fn a_quick_command_goes_under_what_is_written() {
     assert_eq!(real.window.state.view.desk.commands[2].name, "Command 1");
     real.key(Key::Escape, false);
     assert_eq!(real.window.state.popup, None);
+}
+
+#[test]
+fn a_window_at_rest_is_drawn_no_more_often_than_the_light_breathes() {
+    let mut real = Real::new(LAMP_ROOM);
+    real.window.window_focus(true);
+    real.draw(120);
+    // Whatever else wakes it doesn't leave it drawing more often than before.
+    for _ in 0..5 {
+        real.window.frame(0.013);
+    }
+    let (mut passed, mut frames) = (0.0, 0);
+    while let Some(wait) = real.window.next_wake() {
+        let wait = wait.as_secs_f64().max(FRAME);
+        real.window.frame(wait);
+        (passed, frames) = (passed + wait, frames + 1);
+        if passed > 5.0 {
+            break;
+        }
+    }
+    assert!((40..=52).contains(&frames), "{frames}");
 }

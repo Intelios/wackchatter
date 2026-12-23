@@ -41,6 +41,7 @@ icons! {
     GUIDED_SWIPE: r#"<path d="M4 12h10M10 7l5 5-5 5"/><path d="M19 5v14"/>"#;
     PIN: r#"<path d="M9 4h6l-1 5 3 3H7l3-3z"/><path d="M12 12v8"/>"#;
     BOLT: r#"<path d="M13 3 5 14h6l-1 7 8-11h-6z"/>"#;
+    BOOK: r#"<path d="M5 4.5h9.5a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h9.5"/>"#;
     TICK: r#"<path stroke-width="3.8" stroke-linecap="butt" d="m5.5 12.5 4.2 4.6L18 6.5"/>"#;
 }
 

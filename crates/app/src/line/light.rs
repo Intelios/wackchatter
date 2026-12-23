@@ -35,6 +35,9 @@ const BREATH_FRAME: Duration = Duration::from_millis(100);
 const COMET: f32 = 140.0;
 const START: f32 = -60.0;
 const THERE: Easing = Easing::cubic(0.45, 0.0, 0.55, 1.0);
+/// From the left to the right. Rune draws a gradient at an angle in one piece from stop to stop. One between two points
+/// it cuts into a strip for every shade, which made nine thousand pieces of a frame.
+const ACROSS: f32 = std::f32::consts::FRAC_PI_2;
 /// How far it goes for each letter that arrives, and for one arrival at least and at most.
 const PER_LETTER: f32 = 2.4;
 const CARRY: [f32; 2] = [4.0, 140.0];
@@ -404,7 +407,7 @@ fn draw(shape: Shape, frame: &Frame, width: f32) -> Shape {
     shape = glow(shape, line, 8.0, bright.alpha(0.55 * frame.halo * lit));
     let beam =
         [(0.0, bright.alpha(0.0)), (0.16, bright.alpha(lit)), (0.84, bright.alpha(lit)), (1.0, bright.alpha(0.0))];
-    shape = shape.rect_gradient(line, ShapeGradient::linear([left, 0.0], [left + long, 0.0], beam));
+    shape = shape.rect_gradient(line, ShapeGradient::linear_angle(ACROSS, beam));
 
     let (at, seen) = frame.comet;
     if seen > 0.0 {
@@ -483,7 +486,7 @@ fn cloud(
         if stops.iter().all(|(_, color)| color.a < NOTHING) {
             return shape;
         }
-        shape.rect_gradient([*first, y, long, tall], ShapeGradient::linear([*first, y], [*last, y], stops))
+        shape.rect_gradient([*first, y, long, tall], ShapeGradient::linear_angle(ACROSS, stops))
     })
 }
 
@@ -613,5 +616,35 @@ mod tests {
         let yours = Cue { reply: Some(Reply { theirs: false, ..theirs }), ..WRITING };
         assert_eq!(light.frame(2.8, &yours, WIDTH, &theme, false).ink.hex(), theme.accent.hex());
         assert_eq!(light.frame(3.7, &yours, WIDTH, &theme, false).ink.hex(), theme.me.hex());
+    }
+
+    /// It is drawn sixty times a second while somebody writes. Past a thousand pieces that changed, Rune draws the whole
+    /// window again for it.
+    #[test]
+    fn all_of_it_together_is_drawn_in_few_pieces() {
+        fn page(shape: &LiveShape, _: &mut rune::Cx<LiveShape>) -> El {
+            el().w_full().h_full().child(el().absolute(0.0, 0.0).w(WIDTH + 2.0 * BESIDE).h(200.0).live_shape(shape))
+        }
+        let frame = Frame {
+            ink: theme().accent,
+            dashes: None,
+            lit: 1.0,
+            wide: 1.0,
+            halo: 1.0,
+            breath: 0.2,
+            flash: 1.0,
+            pool: 1.0,
+            spot: (120.0, 1.0),
+            comet: (400.0, 1.0),
+            flare: (0.0, 0.0),
+        };
+        let shape = LiveShape::default();
+        shape.set(draw(Shape::new(), &frame, WIDTH));
+        let size = (1200.0, 200.0);
+        let spec = rune::AppSpec::without_init("The light", size, page).with_init(move || shape);
+        let mut window = spec.headless_runtime(size, rune::Env::new(true, 2.0));
+        window.frame(1.0 / 60.0);
+        let pieces = window.instances().len();
+        assert!((100..1000).contains(&pieces), "{pieces}");
     }
 }

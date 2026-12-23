@@ -6,7 +6,7 @@ use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 use rune::Tx;
-use wackchatter_engine::{Command, Engine, Folders, Live, Reasoning, Row, Stage, Transcript, View};
+use wackchatter_engine::{ChatLine, Command, Engine, Folders, Live, Reasoning, Row, Stage, State, Transcript, View};
 use wackchatter_library::sample;
 use wackchatter_story::markdown::read_arriving;
 use wackchatter_story::prompt::Kind;
@@ -32,6 +32,17 @@ pub const SCENES: &[Scene] = &[
     ("waiting", |app| app.show(arriving(Stage::Waiting))),
     ("thinking", |app| app.show(arriving(Stage::Thinking))),
     ("writing", |app| app.show(arriving(Stage::Writing))),
+    ("others", |app| app.show(elsewhere(read(sample::LAMP_ROOM, false)))),
+    ("others in the list", |app| {
+        app.show(elsewhere(read(sample::LAMP_ROOM, false)));
+        app.popup = Some(Popup::Chats);
+    }),
+    ("lore", |app| {
+        let mut view = elsewhere(arriving(Stage::Thinking));
+        let live = open(&mut view).live.as_mut().map(Arc::make_mut).expect("a reply");
+        live.lore = ["The thirteenth step", "Lamp oil", "The keeper's log", "Fog"].map(Into::into).into();
+        app.show(view);
+    }),
     ("editing", |app| {
         app.show(read(sample::LAMP_ROOM, false));
         for (message, part) in [("lamp-14", Part::Words), ("lamp-15", Part::Words), ("lamp-16", Part::Thoughts)] {
@@ -130,6 +141,17 @@ fn open(view: &mut View) -> &mut Transcript {
     Arc::make_mut(view.chat.as_mut().expect("a chat"))
 }
 
+/// With something going on in other chats.
+fn elsewhere(mut view: View) -> View {
+    let state = |chat: &str| match chat {
+        sample::FERRY_LOG => State::Writing,
+        sample::LONG => State::Unread,
+        _ => State::Quiet,
+    };
+    view.chats = view.chats.iter().map(|line| ChatLine { state: state(&line.chat.id), ..line.clone() }).collect();
+    view
+}
+
 /// The last reply of a chat, while it is still being written.
 fn arriving(stage: Stage) -> View {
     const THOUGHTS: &str = "The user has been asked whether it is polite. Mira would take the question seriously, \
@@ -163,7 +185,7 @@ fn arriving(stage: Stage) -> View {
         draft: None,
         marks: [1].into(),
         stage,
-        words: 0,
+        words: if stage == Stage::Writing { written.split_whitespace().count() } else { 34 },
         whole: false,
         since: Instant::now(),
         lore: Arc::default(),

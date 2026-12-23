@@ -17,6 +17,7 @@ use crate::backdrop::Backdrop;
 use crate::chat::{self, Edit, Part, Plan, Turn, Way};
 use crate::dates::Dates;
 use crate::dots::Dots;
+use crate::island::{Island, Notice};
 use crate::line::Line;
 use crate::popup::Popup;
 use crate::theme::Theme;
@@ -69,8 +70,22 @@ pub struct App {
     /// It is on its way out.
     fades: bool,
     pub line: Line,
+    pub island: Island,
     /// What is open over the page.
     pub popup: Option<Popup>,
+}
+
+/// What the window is woken for, by a name of its own. A timer without one stays when another is
+/// set, and each sets the next: whatever else woke the window would leave it drawing more often,
+/// for good.
+pub mod timers {
+    use rune::WakeKey;
+
+    pub const LIT: WakeKey = WakeKey::new(1);
+    pub const DOTS: WakeKey = WakeKey::new(2);
+    pub const LIGHT: WakeKey = WakeKey::new(3);
+    pub const NOTICE: WakeKey = WakeKey::new(4);
+    pub const ISLAND: WakeKey = WakeKey::new(5);
 }
 
 impl App {
@@ -99,6 +114,7 @@ impl App {
             lit: None,
             fades: false,
             line: Line::default(),
+            island: Island::default(),
             popup: None,
         }
     }
@@ -113,6 +129,11 @@ impl App {
             engine.send(Command::OpenLibrary(root));
         }
         self.engine = Some(engine);
+    }
+
+    /// Ends every reply where it is, and waits until everything is written down.
+    pub fn stop(&mut self) {
+        self.engine = None;
     }
 
     /// Has the next poll come now.
@@ -141,7 +162,7 @@ impl App {
         if let Some((number, view)) = self.engine.as_ref().and_then(|engine| engine.newer(self.seen)) {
             self.seen = number;
             let turns = self.turns;
-            self.show(view);
+            self.show_at(view, tx.clock());
             if self.turns != turns {
                 // Rune moves nothing on its own for news from another thread. Asked for motion and
                 // then for none, it moves what enters even so, and that is only the new words.
@@ -153,6 +174,7 @@ impl App {
         self.wait(tx);
         self.light_line(tx);
         changed |= self.fade(tx);
+        changed |= self.move_island(tx);
         self.backdrop.poll() || changed
     }
 
@@ -172,14 +194,14 @@ impl App {
         let ends = if self.fades { LIT + f64::from(chat::FADES) } else { LIT };
         let left = since + ends - tx.clock();
         if left > 0.0 {
-            tx.wake_after(Duration::from_secs_f64(left));
+            tx.wake_at_key(timers::LIT, since + ends);
             return false;
         }
         if self.fades {
             self.lit = None;
         } else {
             self.fades = true;
-            tx.wake_after(Duration::ZERO);
+            tx.wake_after_key(timers::LIT, Duration::ZERO);
         }
         true
     }
@@ -198,38 +220,43 @@ impl App {
         let still = self.still.get();
         dots.step(tx.clock(), chat::dots_width(self.width.get()), &self.look.theme, still);
         if !still && tx.window_visible() {
-            tx.wake_after(Duration::ZERO);
+            tx.wake_after_key(timers::DOTS, Duration::ZERO);
         }
     }
 
-    pub fn show(&mut self, view: View) {
-        let before = self.view.chat.take();
-        let now = view.chat.clone();
-        if now.as_ref().map(|chat| &chat.chat) != before.as_ref().map(|chat| &chat.chat) {
+    /// Shows this from now on.
+    pub fn show_at(&mut self, view: View, now: f64) {
+        let before = std::mem::replace(&mut self.view, view);
+        let (was, is) = (before.chat.clone(), self.view.chat.clone());
+        if is.as_ref().map(|chat| &chat.chat) != was.as_ref().map(|chat| &chat.chat) {
             self.unfolded.clear();
             (self.turning, self.turned, self.armed, self.saying, self.lit) = (None, None, None, false, None);
             self.popup = self.popup.take().filter(|popup| *popup == Popup::Chats);
-        } else if let (Some(now), Some(before)) = (&now, &before) {
-            self.arrive(now, before);
+        } else if let (Some(is), Some(was)) = (&is, &was) {
+            self.arrive(is, was);
         }
-        if let (Some(now), Some(before)) = (&now, &before)
-            && now.card != before.card
+        if let (Some(is), Some(was)) = (&is, &was)
+            && is.card != was.card
         {
             self.backdrop.switches += 1;
         }
-        self.view = view;
         self.tend_line();
         self.tend_sheet();
+        self.tend_island(&before, now);
         self.close_edits();
         self.plan.show(self.view.chat.as_ref());
-        let chat = self.view.chat.as_ref();
         let light = |speaker: &Arc<Speaker>| -> Vec<Rgb> { speaker.colors.aura.clone() };
-        let character = chat.map(|chat| light(&chat.character)).unwrap_or_default();
-        let you = chat.and_then(|chat| chat.persona.as_ref()).map(light).unwrap_or_default();
+        let character = is.as_ref().map(|chat| light(&chat.character)).unwrap_or_default();
+        let you = is.as_ref().and_then(|chat| chat.persona.as_ref()).map(light).unwrap_or_default();
         let theme = Theme::new(&character, &you);
         if theme != self.look.theme {
             self.look = Look { theme, revision: self.look.revision + 1 };
         }
+    }
+
+    /// The same for scenes and tests, whose clock hasn't moved yet.
+    pub fn show(&mut self, view: View) {
+        self.show_at(view, 0.0);
     }
 
     /// Works out whether something new in a chat should come in some way of its own. Nearly
@@ -319,6 +346,7 @@ impl App {
 
     pub fn copy(&mut self, words: &str, tx: &mut Tx) {
         tx.copy(words);
+        self.tell(Notice::copied(), tx.clock());
     }
 
     /// The message with this id, and where in the chat it is.

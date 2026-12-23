@@ -94,8 +94,10 @@ impl Compositor<App> for Room {
         self.wash = self.wash.filter(|since| !still && *since < GLIDE);
 
         let numbers = numbers(theme, app.view.background.dim, self.lights.now(), self.wash, window, picture.is_some());
+        let mut changed = false;
         if self.gpu.as_ref().is_none_or(|gpu| gpu.format != frame.format) {
             self.gpu = Some(Gpu::new(device, queue, frame.format));
+            changed = true;
         }
         let gpu = self.gpu.as_mut().expect("just made");
         let same = |(old, new): (&Arc<Softened>, &Arc<Softened>)| Arc::ptr_eq(old, new);
@@ -104,10 +106,15 @@ impl Compositor<App> for Room {
         {
             gpu.bound = gpu.bind(device, queue, picture.as_deref());
             gpu.picture = picture;
+            changed = true;
         }
         if gpu.written != numbers {
             frame.write_buffer(&gpu.numbers, 0, &numbers);
             gpu.written = numbers;
+            changed = true;
+        }
+        if !changed {
+            frame.effects_unchanged();
         }
 
         // Rune's own way of drawing a frame, but for the two places kept for this.
@@ -130,6 +137,12 @@ impl Compositor<App> for Room {
 
     fn animating(&self) -> bool {
         self.lights.from.is_some() || self.wash.is_some()
+    }
+
+    /// Only what changed is drawn again. All of this goes through Rune's renderer, inside the part
+    /// of the window it asks for.
+    fn partial_frames(&self) -> bool {
+        true
     }
 
     fn release_gpu(&mut self) {

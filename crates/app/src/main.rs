@@ -57,14 +57,22 @@ fn main() {
         .run();
 }
 
-/// How the window is drawn, on a screen or for a test.
+/// How the window is drawn, on a screen or for a picture.
 fn window(spec: AppSpec<App>) -> rune::App<App> {
-    spec.with_init(App::new)
+    ending(spec.with_init(App::new))
         // Colours were picked in a browser, which mixes them this way.
         .srgb_blend(true)
         // And it drew letters as they are, where a Mac makes them a little heavier.
         .font_smoothing(FontSmoothing::Off)
         .compositor(backdrop::Room::default())
+        // The light under the composer breathes for as long as the window is in front. For the
+        // memory of one more picture of the window, only that part of it is drawn each time.
+        .retain_large_damage(true)
+}
+
+/// What has to be done before the app is gone: a Mac ends it without another word.
+fn ending(app: rune::App<App>) -> rune::App<App> {
+    app.on_quit(|app, _| app.stop())
 }
 
 fn spec() -> AppSpec<App> {
@@ -87,13 +95,17 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
         Some(chat) => col().w_full().h_full().child(chat::view(app, chat, cx)).child(line::view(app, chat, cx)),
         None => col().w_full().h_full().child(welcome::view(app)),
     };
+    // The island comes before the chat and is painted over it. A screen reader then reads the window from the top, and
+    // macOS, which takes the first thing it finds under the pointer, finds the island and not the chat behind it.
+    // A menu can't do the same: it is laid out with what it hangs from, so it has to come later.
+    let under_list = (app.popup == Some(popup::Popup::Chats)).then(|| popup::beneath(app)).flatten();
+    let menus = [chat::more(app)].into_iter().flatten().chain(line::over(app, cx));
     el().w_full()
         .h_full()
         .child(backdrop::view(app, cx))
+        .child(island::view(app, cx).paint_order(2))
         .child(page)
         .child(backdrop::wash())
-        .children((app.popup == Some(popup::Popup::Chats)).then(|| popup::beneath(app)).flatten())
-        .child(island::view(app))
-        .children(chat::more(app))
-        .children(line::over(app, cx))
+        .children(under_list.map(|el| el.paint_order(1)))
+        .children(menus.map(|menu| menu.paint_order(3)))
 }

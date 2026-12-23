@@ -24,7 +24,7 @@ use wackchatter_story::snippets::{Edit, Snippet};
 use self::light::{Cue, Light, Reply};
 use self::offers::Offers;
 use self::sheets::Sheet;
-use crate::app::App;
+use crate::app::{App, timers};
 use crate::chat::{Voice, inked, name as name_of};
 use crate::controls::QUICK;
 use crate::icons::{self, icon};
@@ -251,7 +251,7 @@ impl App {
         };
         let next = line.light.step(now, &cue, line.width.get(), &self.look.theme, self.still.get());
         if let Some(wait) = next.filter(|_| tx.window_visible()) {
-            tx.wake_after(wait);
+            tx.wake_after_key(timers::LIGHT, wait);
         }
         if reply.is_none() && std::mem::take(&mut line.returns) {
             // Somebody who went on to something else meanwhile stays there.
@@ -569,6 +569,7 @@ fn round(round: &Round, busy: bool, blocked: Option<&str>, theme: &Theme) -> El 
         None => ("Send", "Send (Enter)"),
     };
     let button = el()
+        .key("send")
         .w(ROUND)
         .h(ROUND)
         .radius(ROUND / 2.0)

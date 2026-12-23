@@ -169,7 +169,11 @@ impl Service {
         let at = match self.position(id) {
             Some(at) => at,
             None => {
-                let Some(chat) = stock.chats.get(id)? else { return Ok(()) };
+                let Some(chat) = stock.chats.get(id)? else {
+                    self.refuse("This chat isn't in your library any more.");
+                    self.list();
+                    return Ok(());
+                };
                 self.open.push(Open::new(chat, &stock.shelf, &self.portraits, &mut self.patterns));
                 self.open.len() - 1
             }
