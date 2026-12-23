@@ -5,11 +5,14 @@
 mod app;
 mod backdrop;
 mod chat;
+mod controls;
 mod dates;
+mod dots;
 mod faces;
 mod fonts;
 mod icons;
 mod island;
+mod popup;
 mod scenes;
 #[cfg(test)]
 mod tests;
@@ -86,6 +89,7 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
         .child(backdrop::view(app, cx))
         .child(rune::col().w_full().h_full().child(page))
         .child(backdrop::wash())
-        .children(island::beneath(app))
+        .children((app.popup == Some(popup::Popup::Chats)).then(|| popup::beneath(app)).flatten())
         .child(island::view(app))
+        .children(chat::more(app))
 }

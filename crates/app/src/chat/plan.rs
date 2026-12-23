@@ -15,7 +15,7 @@ use jiff::Zoned;
 use rune::{AppSpec, Cx, El, Env, Latest, Waker, col};
 use wackchatter_engine::{Row, Transcript};
 
-use super::message::{Sight, Stance, piece};
+use super::message::{Edits, Sight, Stance, piece};
 use crate::dates::Dates;
 use crate::fonts::{FAMILIES, FONTS};
 use crate::theme::Theme;
@@ -44,11 +44,25 @@ type Known = HashMap<u64, Box<[f32]>>;
 /// A height nobody has measured yet.
 const UNKNOWN: f32 = f32::NAN;
 
+/// A message of a chat. The one after the last is the reply that is being written.
+pub fn row(chat: &Transcript, message: usize) -> Option<&Arc<Row>> {
+    let coming = || chat.live.as_ref().filter(|_| message == chat.rows.len())?.row.as_ref();
+    chat.rows.get(message).or_else(coming)
+}
+
+/// How many pieces there are of the reply that is being written.
+fn coming(chat: &Transcript) -> usize {
+    let Some(live) = &chat.live else { return 0 };
+    // Until there is something to read, one thing stands for all of it.
+    live.row.as_ref().map_or(0, |row| if live.is_silent() { 1 } else { row.pieces.len() })
+}
+
 #[derive(Default)]
 pub struct Plan {
     chat: Option<Arc<Transcript>>,
     places: Rc<[Place]>,
-    /// As many as there are places, for the room they were measured in.
+    /// For the room they were measured in. The reply that is being written is another height with
+    /// every word, so it has places and no heights.
     heights: Vec<f32>,
     measured_in: Room,
     /// Goes up with every change to the places or the heights.
@@ -68,8 +82,10 @@ impl Plan {
     /// Lays a chat out as a list. What is known of messages that haven't changed is kept.
     pub fn show(&mut self, chat: Option<&Arc<Transcript>>) {
         let before = self.chat.take();
+        let coming = chat.map_or(0, |chat| coming(chat));
         if let (Some(before), Some(chat)) = (&before, chat)
             && Arc::ptr_eq(&before.rows, &chat.rows)
+            && self.places.len() == self.heights.len() + coming
         {
             self.chat = Some(Arc::clone(chat));
             return;
@@ -89,6 +105,7 @@ impl Plan {
                 None => self.heights.extend(row.pieces.iter().map(|_| UNKNOWN)),
             }
         }
+        places.extend((0..coming).map(|piece| Place { message: new.len(), piece }));
         self.places = places.into();
         self.chat = chat.cloned();
         self.version += 1;
@@ -119,7 +136,7 @@ impl Plan {
     /// The message a row of the list is part of, and which piece of it.
     pub fn at(&self, place: usize) -> Option<(&Arc<Row>, Place)> {
         let place = *self.places.get(place)?;
-        Some((self.chat.as_ref()?.rows.get(place.message)?, place))
+        Some((row(self.chat.as_ref()?, place.message)?, place))
     }
 
     pub fn height(&self, place: usize) -> Option<f32> {
@@ -246,9 +263,11 @@ fn view(page: &Page, _: &mut Cx<Page>) -> El {
     let sight = Sight { theme: &page.theme, dates: &page.dates, width: page.width };
     col().w(page.width).children(page.pieces.iter().enumerate().map(|(n, (said, at))| {
         let heights = Rc::clone(&page.heights);
-        piece(said, *at, Stance::default(), sight).on_layout_any_exact(move |[_, _, _, height], tx| {
-            heights.borrow_mut()[n] = height;
-            tx.live_only();
-        })
+        piece(said, *at, &Stance::default(), Edits::default(), sight).on_layout_any_exact(
+            move |[_, _, _, height], tx| {
+                heights.borrow_mut()[n] = height;
+                tx.live_only();
+            },
+        )
     }))
 }

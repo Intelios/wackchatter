@@ -219,6 +219,18 @@ fn gradient(words: &Words, range: Range<usize>, colors: &[Rgb], paint: &mut impl
     }
 }
 
+/// The same for a quote on its own.
+pub fn along_letters(quote: &str, colors: &[Rgb], mut paint: impl FnMut(Range<usize>, Color)) {
+    let letters = quote.chars().count() as f64;
+    for (n, (at, letter)) in quote.char_indices().enumerate() {
+        if !letter.is_whitespace()
+            && let Some(color) = along(colors, (n as f64 + 0.5) / letters)
+        {
+            paint(at..at + letter.len_utf8(), solid(color));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use wackchatter_story::markdown::{Block, read};

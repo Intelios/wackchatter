@@ -740,3 +740,114 @@ await save(
   }),
   'engine',
 );
+
+// --- A draft while it is typed ---
+
+const { inkSegments } = await from('src/shell/ink.ts');
+const DRAFT = [
+  '*', '*', '"', '"', '“', '”', 'waves', ' and ', '\n', '`', '``', '```\n', '~~~\n', '{{', '}}', '{{char}}', '{{roll::1d6}}', '/hide', '/',
+  '   ', '\t', 'ü', '😶‍🌫️', '\r\n', '{', '}', '~~~~\n', '````', "don't", '_2',
+];
+await save(
+  'ink',
+  () => many(cases(500), () => {
+    const text = many(1 + Math.floor(random() * 14), () => pick(DRAFT)).join('');
+    const parts = inkSegments(text).filter((part: { kind: string }) => part.kind !== 'plain');
+    return { text, parts: parts.map((part: { kind: string; text: string }) => [part.kind, part.text]) };
+  }),
+);
+
+// --- Slash commands ---
+
+const { parseSlashCommand, slashCompletion } = await from('src/features/chat/slashCommands.ts');
+const NAMES = ['hide', 'unhide', 'HIDE', 'jump', 'Jump', 'rename', 'reload', 'card', 'persona', 'roll', 'impersonate', 'imp', 'h', 'r', 're', 'x', '', '-'];
+const ABOUT = ['', '', '3', '3-5', ' 5 - 2', '12 -14', '-1', '3d6+4', '2x6', 'd20', 'A colder  night', 'none', '3 4', 'ü', '\t7', '0-0', '007', '1.5', '3-', '--'];
+await save(
+  'commands',
+  () => many(cases(400), () => {
+    const text = pick(['/', '/', '/', '/', ' /', '', '//']) + pick(NAMES) + pick(['', ' ', '  ', '\n']) + pick(ABOUT) + pick(['', ' ']);
+    const suggested = slashCompletion(text);
+    return {
+      text,
+      read: parseSlashCommand(text),
+      suggested: suggested && [suggested.suggestions.map((s: { name: string }) => s.name), suggested.completing],
+    };
+  }),
+);
+
+// --- Finding a macro ---
+
+const { MACRO_CATALOG, MACRO_CATEGORY_LABELS } = await from('shared/prompt/macroCatalog.ts');
+const { macroCompletion, macroInsertion } = await from('src/components/macroCompletion.ts');
+type Macro = { name: string; aliases?: string[]; category: string; usage: string; description: string };
+await save('catalog', () =>
+  MACRO_CATALOG.map((m: Macro) => [m.name, m.aliases ?? [], MACRO_CATEGORY_LABELS[m.category], m.usage, m.description]),
+);
+const BRACES = ['{{', '{{', '{{ ', '{', '}}', '}', '\n', ':', '::', ' ', 'ro', 'R', 'char', 'var', 'user', '//', 'x', 'trim', 'ü', 'last', '😶‍🌫️'];
+await save(
+  'completions',
+  () => many(cases(400), () => {
+    const parts = many(1 + Math.floor(random() * 6), () => pick(BRACES));
+    // Never in the middle of a letter, where no caret can be.
+    const before = parts.slice(0, 1 + Math.floor(random() * parts.length)).join('');
+    const text = parts.join('');
+    const found = macroCompletion(text, before.length);
+    const taken = found && macroInsertion(text, found, found.suggestions.at(-1));
+    return {
+      text,
+      before,
+      found: found && found.suggestions.map((s: Macro) => s.name),
+      start: found && text.slice(0, found.start),
+      taken: taken && [taken.text, taken.text.slice(0, taken.caret)],
+    };
+  }),
+);
+
+// --- The writing dots ---
+
+const { SCENES, SCENE_NAMES, layoutStage, sceneFrame, createDirector } = await from('src/shell/writingDots.ts');
+/** Numbers of its own for each question, so that the test can draw the same ones. */
+const chance = (seed: number) => () => {
+  seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+  return seed / 2 ** 32;
+};
+const KINDS = { disc: 1, arc: 3, rays: 4 };
+const numbers = (shape: Record<string, number> & { kind: keyof typeof KINDS; role?: string }) => {
+  const { kind, role, ...rest } = shape;
+  return [role === 'bead' ? 2 : KINDS[kind], ...Object.values(rest)];
+};
+/** How many shapes there are, and their numbers added up, each counted as often as its place. */
+const sums = (shapes: Parameters<typeof numbers>[0][]) => {
+  const all = shapes.map(numbers);
+  const sum = (column: number) => all.reduce((sum, row, i) => sum + (i + 1) * row[column]!, 0);
+  return [shapes.length, ...many(7, sum)].map((n) => Number(n.toFixed(6)));
+};
+await save(
+  'dots',
+  () => SCENE_NAMES.flatMap((scene: string) => many(cases(3), () => {
+    const fits = [748, 500, 260, 90].filter((width) => layoutStage(width).beads.length >= SCENES[scene].minBeads);
+    const width = pick(fits);
+    const seed = Math.floor(random() * 2 ** 31);
+    const stage = layoutStage(width);
+    const params = SCENES[scene].params(chance(seed), stage);
+    const moments = many(8, () => {
+      const t = Number(random().toFixed(4));
+      return { t, sums: sums(sceneFrame(scene, t, stage, params)) };
+    });
+    return { scene, width, seed, moments };
+  })),
+  'app',
+);
+await save(
+  'dots_order',
+  () => many(cases(6), (i) => {
+    const [width, seed, every] = [[748, 260, 90, 20][i % 4]!, Math.floor(random() * 2 ** 31), 0.4];
+    const director = createDirector(chance(seed));
+    const cues = many(40, (i) => {
+      const { name, seconds, rest } = director.next(i * every, layoutStage(width));
+      return { name, seconds, rest };
+    });
+    return { width, seed, every, cues };
+  }),
+  'app',
+);

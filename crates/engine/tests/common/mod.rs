@@ -4,6 +4,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
@@ -71,18 +72,17 @@ pub fn library() -> TempDir {
     folder
 }
 
-/// A library whose chats are answered by a provider in the test.
-pub struct Desk {
+/// A made-up library whose chats are answered by a provider in the test.
+pub struct Home {
     pub folder: TempDir,
     pub provider: Provider,
-    pub window: Window,
 }
 
 pub const KEY: &str = "sk-nobody-may-see-this";
 
-impl Desk {
-    /// Opens it on `chat`. `settings` are laid over the made-up library's.
-    pub fn new(chat: &str, settings: &Value) -> Self {
+impl Home {
+    /// `settings` are laid over the made-up library's.
+    pub fn new(settings: &Value) -> Self {
         let (folder, provider) = (library(), Provider::new());
         let root = folder.path().join("library");
         change(
@@ -94,15 +94,11 @@ impl Desk {
         );
         change(&root.join("settings.json"), settings);
         std::fs::write(root.join("secrets.json"), json!({ "here": KEY }).to_string()).unwrap();
-        let mut desk = Self { window: Window::with(Self::folders(&folder)), folder, provider };
-        desk.window.engine.send(Command::OpenLibrary(root));
-        desk.window.chat(chat);
-        desk.window.until(|view| !view.chats.is_empty());
-        desk
+        Self { folder, provider }
     }
 
-    fn folders(folder: &TempDir) -> Folders {
-        Folders { cache: None, usage: Some(folder.path().join("home")) }
+    pub fn folders(&self) -> Folders {
+        Folders { cache: None, usage: Some(self.folder.path().join("home")) }
     }
 
     pub fn root(&self) -> PathBuf {
@@ -143,13 +139,47 @@ impl Desk {
             })
             .collect()
     }
+}
+
+/// The same with a window on it.
+pub struct Desk {
+    home: Home,
+    pub window: Window,
+}
+
+impl Deref for Desk {
+    type Target = Home;
+
+    fn deref(&self) -> &Home {
+        &self.home
+    }
+}
+
+impl DerefMut for Desk {
+    fn deref_mut(&mut self) -> &mut Home {
+        &mut self.home
+    }
+}
+
+impl Desk {
+    /// Opens it on `chat`.
+    pub fn new(chat: &str, settings: &Value) -> Self {
+        let home = Home::new(settings);
+        let mut desk = Self { window: Window::with(home.folders()), home };
+        desk.open(chat);
+        desk
+    }
+
+    fn open(&mut self, chat: &str) {
+        self.window.engine.send(Command::OpenLibrary(self.home.root()));
+        self.window.chat(chat);
+        self.window.until(|view| !view.chats.is_empty());
+    }
 
     /// Quits, and starts again on the same library.
     pub fn restart(&mut self, chat: &str) {
-        self.window = Window::with(Self::folders(&self.folder));
-        self.window.engine.send(Command::OpenLibrary(self.root()));
-        self.window.chat(chat);
-        self.window.until(|view| !view.chats.is_empty());
+        self.window = Window::with(self.home.folders());
+        self.open(chat);
     }
 }
 

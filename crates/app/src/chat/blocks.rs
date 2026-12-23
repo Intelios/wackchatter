@@ -5,7 +5,8 @@
 
 use std::cell::Cell;
 
-use rune::{Color, El, Family, TextStyle, col, el, row, text};
+use rune::text::{InlineAlign, InlineBox};
+use rune::{Beat, Color, El, Family, Sequence, TextStyle, col, el, row, text};
 use wackchatter_story::markdown::{Block, Item, List, Words};
 
 use super::words::{Pen, Voice, draw, selectable, widths};
@@ -56,6 +57,8 @@ pub struct Setting<'a> {
     pub lists: Lists,
     /// What text is in unless it is something special.
     pub color: Color,
+    /// More is still coming at the end of it.
+    pub growing: bool,
     /// Texts drawn so far. Each is named after its number, so that copying knows which one it is in.
     texts: &'a Cell<usize>,
     name: char,
@@ -67,6 +70,7 @@ impl<'a> Setting<'a> {
             pen: Pen { theme, voice, strong: 700.0 },
             lists: Lists { indent: 40.0, around: [16.0, 16.0], inside: [0.0, 0.0] },
             color: theme.soft,
+            growing: false,
             texts,
             name: MESSAGE,
         }
@@ -78,9 +82,15 @@ impl<'a> Setting<'a> {
             pen: Pen { theme, voice, strong: 600.0 },
             lists: Lists { indent: 18.0, around: [0.0, 8.0], inside: [0.0, 8.0] },
             color: theme.soft,
+            growing: false,
             texts,
             name: 'r',
         }
+    }
+
+    /// For one of several blocks. Only the last of them grows.
+    fn part(self, last: bool) -> Self {
+        Self { growing: self.growing && last, ..self }
     }
 
     fn name(&self) -> String {
@@ -127,9 +137,13 @@ impl<'a> Setting<'a> {
         };
         let mut drawn = Vec::with_capacity(blocks.len());
         for (n, block) in blocks.iter().enumerate() {
-            let [asks, below] = self.room(block, 0, [!top, !(last && n + 1 == blocks.len())]);
-            drawn.push(self.block(block, 0, width).mt(asks.max(above)));
+            let last = last && n + 1 == blocks.len();
+            let [asks, below] = self.room(block, 0, [!top, !last]);
+            drawn.push(self.part(last).block(block, 0, width).mt(asks.max(above)));
             (above, top) = (below, false);
+        }
+        if last && self.growing && blocks.is_empty() {
+            drawn.push(self.text(&Words::default(), PROSE).mt(above));
         }
         drawn
     }
@@ -138,9 +152,10 @@ impl<'a> Setting<'a> {
     fn inside(&self, blocks: &[Block], deep: usize, width: f32) -> Vec<El> {
         let mut above = None;
         let mut drawn = Vec::with_capacity(blocks.len());
-        for block in blocks {
+        for (n, block) in blocks.iter().enumerate() {
             let [asks, below] = self.room(block, deep, [true; 2]);
-            drawn.push(self.block(block, deep, width).mt(above.map_or(0.0, |above| asks.max(above))));
+            let this = self.part(n + 1 == blocks.len());
+            drawn.push(this.block(block, deep, width).mt(above.map_or(0.0, |above| asks.max(above))));
             above = Some(below);
         }
         drawn
@@ -171,12 +186,29 @@ impl<'a> Setting<'a> {
     }
 
     fn text(&self, words: &Words, style: TextStyle) -> El {
-        draw(words, style, self.color, self.pen).key(self.name()).w_full()
+        self.end(draw(words, style, self.color, self.pen), words.text.len(), style).key(self.name()).w_full()
+    }
+
+    /// Puts a blinking caret behind text that is still growing.
+    fn end(&self, text: El, length: usize, style: TextStyle) -> El {
+        const WIDE: f32 = 2.0;
+        const SECOND: &[Beat] =
+            &[Beat::new(0.0), Beat::new(0.499), Beat::new(0.5).opacity(0.0), Beat::new(1.0).opacity(0.0)];
+        if !self.growing {
+            return text;
+        }
+        let blink = Sequence::new(SECOND).repeating().fps(10.0);
+        let caret = el().w(WIDE).h(style.size).fill(self.pen.theme.accent).sequence(blink);
+        // Half of it is the room before it.
+        let room = InlineBox::new(2.0 * WIDE, style.size).align(InlineAlign::TextBottom);
+        text.inline(length, room, row().justify_end().child(caret))
     }
 
     fn code(&self, code: &str) -> El {
         let theme = self.pen.theme;
+        let length = code.len();
         let code = text(code).font(PREFORMATTED).color(self.color).nowrap().by_line();
+        let code = self.end(code, length, PREFORMATTED);
         col()
             .w_full()
             .radius(10.0)
@@ -197,7 +229,7 @@ impl<'a> Setting<'a> {
             let gap = above.map_or(0.0, |above: f32| above.max(asks));
             above = Some(inside(item.blocks.last())[1]);
             let number = list.from.map(|from| from.saturating_add(n as u32));
-            self.item(item, number, deep, width).mt(gap)
+            self.part(n + 1 == list.items.len()).item(item, number, deep, width).mt(gap)
         });
         col().w_full().children(items.collect::<Vec<_>>())
     }
@@ -256,8 +288,10 @@ impl<'a> Setting<'a> {
         let mut table = col().w_fit().border_sides([1.0, 0.0, 0.0, 1.0], theme.line).pl(1.0).pt(1.0);
         for (n, cells) in rows.iter().enumerate() {
             let mut line = row().items_stretch();
-            for (words, width) in cells.iter().zip(&columns) {
-                let words = draw(words, style(n), self.color, self.pen).key(self.name()).w(*width);
+            for (column, (words, width)) in cells.iter().zip(&columns).enumerate() {
+                let this = self.part(n + 1 == rows.len() && column + 1 == cells.len());
+                let written = draw(words, style(n), self.color, self.pen);
+                let words = this.end(written, words.text.len(), style(n)).key(self.name()).w(*width);
                 line = line.child(
                     col()
                         .justify_center()

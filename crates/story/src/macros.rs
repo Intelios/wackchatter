@@ -4,6 +4,8 @@
 //! over a finished prompt. `{{random}}` has to roll again for each one, and a token count is only
 //! right when it is taken after the names are in.
 
+pub mod catalog;
+
 use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 

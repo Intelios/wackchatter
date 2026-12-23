@@ -14,6 +14,7 @@ use wackchatter_story::scene::Scene;
 use wackchatter_story::snippets::Snippet;
 
 use crate::cast::{Cast, Shelf};
+use crate::pieces::cut_arriving;
 use crate::portrait::{Portrait, Portraits};
 use crate::reply::Writing;
 use crate::service::{State, blocked};
@@ -219,13 +220,14 @@ impl Open {
         let old = self.live.as_ref().filter(|live| live.number == reply.number);
         let row = reply.place.as_ref().map(|place| {
             let mut row = self.beginning(place, reply.started);
-            row.text = reply.text(&arrived.text).into();
+            let text = reply.text(&arrived.text);
+            row.pieces = cut_arriving(&text);
+            row.text = text.into();
+            row.source = Arc::clone(&row.text);
+            // Nobody unfolds these before the reply is there, so they are only words.
             if !js::trim(&arrived.thoughts).is_empty() {
-                row.reasoning = Some(Reasoning::new(arrived.thoughts.clone()));
+                row.reasoning = Some(Reasoning::new(arrived.thoughts.clone(), &arrived.thoughts));
             }
-            let mut rows = [(row, old.and_then(|live| live.row.as_ref()))];
-            read(&mut rows);
-            let [(row, _)] = rows;
             row
         });
         let marks = row.iter().flat_map(|row| {
@@ -283,6 +285,7 @@ impl Open {
             name,
             speaker: Arc::clone(&self.speakers.character),
             text: Arc::default(),
+            source: Arc::default(),
             pieces: Arc::default(),
             reasoning: further.and_then(|old| old.reasoning.clone()),
             swipe,

@@ -33,6 +33,7 @@ rune-kit.workspace = true
 [dev-dependencies]
 # A chosen clock and hand-built input in tests.
 rune = { workspace = true, features = ["test-support"] }
+serde_json.workspace = true
 tempfile.workspace = true
 
 [lints]

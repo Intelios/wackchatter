@@ -1,6 +1,9 @@
 //! The window as a whole, drawn without a screen.
 
+#[path = "../../engine/tests/common/mod.rs"]
+mod common;
 mod cost;
+mod replies;
 
 use std::sync::Arc;
 
@@ -113,7 +116,7 @@ fn another_take_comes_in_from_its_side_when_it_was_asked_for() {
     let first = with_take(&app.view, "lamp-16", 0);
     let second = with_take(&app.view, "lamp-16", 1);
     let id: Arc<str> = "lamp-16".into();
-    let turned = |app: &App| app.turned.as_ref().map(|(message, turn)| (message.to_string(), turn.count, turn.way));
+    let turned = |app: &App| app.turned("lamp-16").map(|turn| ("lamp-16".to_owned(), turn.count, turn.way));
 
     // One that turns up on its own is only shown.
     app.show(first.clone());
@@ -191,16 +194,16 @@ fn the_list_of_chats_closes_on_escape_and_on_a_press_beside_it() {
     let mut window = window("chat", (1680.0, 1050.0));
     window.click("chats");
     window.frame(2.0);
-    assert!(window.state.picking);
+    assert!(window.state.popup.is_some());
     window.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
     window.frame(2.1);
-    assert!(!window.state.picking);
+    assert!(window.state.popup.is_none());
     window.click("chats");
     window.frame(2.2);
     window.pointer_down(200.0, 800.0);
     window.pointer_up(200.0, 800.0);
     window.frame(2.3);
-    assert!(!window.state.picking);
+    assert!(window.state.popup.is_none());
 }
 
 #[test]

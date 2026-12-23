@@ -8,15 +8,10 @@ use crate::app::App;
 use crate::dates::Dates;
 use crate::faces::{Size, face};
 use crate::icons::{self, icon};
+use crate::popup::Popup;
 use crate::theme::{Theme, body, display};
 
 const HEIGHT: f32 = 50.0;
-
-/// Under the open list and over the rest: a press anywhere else closes it.
-pub fn beneath(app: &App) -> Option<El> {
-    let all = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).a11y_hidden();
-    app.picking.then(|| all.cursor(Cursor::Default).on_press(|app: &mut App, _: &mut Tx| app.picking = false))
-}
 
 pub fn view(app: &App) -> El {
     let theme = &app.look.theme;
@@ -39,14 +34,16 @@ pub fn view(app: &App) -> El {
         .hover_fill(over())
         .cursor(Cursor::Pointer)
         .label_static("Chats")
-        .on_press(|app: &mut App, _: &mut Tx| app.picking = !app.picking)
+        .on_press(|app: &mut App, _: &mut Tx| {
+            app.popup = if app.popup.is_some() { None } else { Some(Popup::Chats) };
+        })
         .child(face(theme, who.portrait.as_deref(), &who.name, false, Size::SMALL))
         .child(stack.shrink())
         .child(icon(&icons::CHEVRON_DOWN, icons::SMALL, theme.muted));
     let island = surface(theme, HEIGHT / 2.0).h(HEIGHT).items_center().justify_center().px(6.0).child(button);
     let mut anchor = anchor.child(island);
-    if app.picking {
-        anchor = anchor.child(chats(app).key("list").on_escape(|app: &mut App, _: &mut Tx| app.picking = false));
+    if app.popup == Some(Popup::Chats) {
+        anchor = anchor.child(chats(app).key("list").on_escape(|app: &mut App, _: &mut Tx| app.popup = None));
     }
     anchor
 }

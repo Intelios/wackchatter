@@ -7,9 +7,11 @@
 pub mod card;
 pub mod chat;
 pub mod color;
+pub mod commands;
 pub mod dialogue;
 pub mod dice;
 pub mod draft;
+pub mod ink;
 pub mod js;
 pub mod lore;
 pub mod macros;

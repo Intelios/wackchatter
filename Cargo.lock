@@ -2421,6 +2421,7 @@ dependencies = [
  "jiff",
  "rune",
  "rune-kit",
+ "serde_json",
  "tempfile",
  "wackchatter-engine",
  "wackchatter-library",

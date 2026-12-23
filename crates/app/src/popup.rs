@@ -1,0 +1,94 @@
+//! What opens over the page. There is one at a time, and Escape or a press beside it closes it.
+
+use std::sync::Arc;
+
+use rune::{
+    Align, Anim, Cursor, Curve, Effect, El, Icon, Shadow, Side, Transition, Tx, Vec2, col, el, oklcha, row, text,
+};
+
+use crate::app::App;
+use crate::icons::{self, icon};
+use crate::theme::{GLIDE, Theme, body};
+
+/// Which one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Popup {
+    /// The list of chats, under the island.
+    Chats,
+    /// What else can be done with a message.
+    More(Arc<str>),
+}
+
+/// How it comes in. It is simply gone when it closes.
+pub const OPEN: Anim = Anim::new(Curve::tween(0.26, GLIDE));
+
+/// Lies under what is open and over everything else, for the press beside it.
+pub fn beneath(app: &App) -> Option<El> {
+    let all = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).a11y_hidden().cursor(Cursor::Default);
+    app.popup.is_some().then(|| all.on_press(|app: &mut App, _: &mut Tx| app.popup = None))
+}
+
+/// Puts something beside the button that opened it.
+pub fn beside(open: El, button: impl Into<String>, side: Side, align: Align, gap: f32) -> El {
+    let button = button.into();
+    let from = if side == Side::Top { 4.0 } else { -4.0 };
+    let insertion = Effect { offset: Vec2::new(0.0, from), scale: 0.98, ..Effect::opacity(0.0) };
+    open.anchored_fit(button.clone(), side, align, gap)
+        .focus_return(button)
+        .on_escape(|app: &mut App, _: &mut Tx| app.popup = None)
+        .transition(Transition { insertion, ..Transition::none() })
+        .transition_motion(OPEN, Anim::INSTANT)
+}
+
+/// The shadow under everything that floats, but for the island.
+pub fn shadow() -> Shadow {
+    Shadow { y: 18.0, blur: 50.0, spread: -12.0, color: oklcha(0.0, 0.0, 0.0, 0.6), ..Shadow::default() }
+}
+
+/// Things to do, one under another.
+pub fn menu(theme: &Theme, choices: impl IntoIterator<Item = El>) -> El {
+    col()
+        .w(220.0)
+        .padding(4.0)
+        .radius(16.0)
+        .fill(theme.solid)
+        .border(1.0, theme.line_strong)
+        .box_shadow(shadow())
+        .children(choices)
+}
+
+/// One of them, with what comes of it.
+pub fn choice(
+    sign: &'static Icon,
+    label: &'static str,
+    about: &'static str,
+    theme: &Theme,
+    act: impl Fn(&mut App, &mut Tx) + 'static,
+) -> El {
+    let about = text(about).font(rune::TextStyle { line_height: 14.85, ..body(11.0, 400.0) }).color(theme.faint);
+    row()
+        .w_full()
+        .items_center()
+        .gap(8.0)
+        .padding(8.0)
+        .radius(12.0)
+        .hover_group()
+        .hover_fill(theme.hover)
+        .hover_motion(Anim::INSTANT, Anim::INSTANT)
+        .press_scale(0.98)
+        .cursor(Cursor::Pointer)
+        .label_static(label)
+        .on_press(move |app: &mut App, tx: &mut Tx| {
+            app.popup = None;
+            act(app, tx);
+        })
+        .child(icon(sign, icons::SMALL, theme.faint).group_color(theme.text))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(1.0)
+                .child(text(label).font(body(13.0, 400.0)).color(theme.text))
+                .child(about.wrap()),
+        )
+}

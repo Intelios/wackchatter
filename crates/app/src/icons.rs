@@ -29,9 +29,14 @@ icons! {
     MORE: r#"<circle cx="6" cy="12" r="1.3" fill="currentColor"/><circle cx="12" cy="12" r="1.3" fill="currentColor"/><circle cx="18" cy="12" r="1.3" fill="currentColor"/>"#;
     EYE_OFF: r#"<path d="M4 4l16 16"/><path d="M9.9 5.2A9.6 9.6 0 0 1 12 5c5 0 8.5 4.5 9 7-.2 1-1 2.5-2.3 3.9M6.4 6.6C4.4 8 3.3 10.4 3 12c.5 2.5 4 7 9 7 1.6 0 3-.4 4.2-1"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/>"#;
     SPARK: r#"<path d="M12 3.5 13.8 9 19.5 10.5 13.8 12 12 17.5 10.2 12 4.5 10.5 10.2 9z"/><path d="M18.5 16v4M16.5 18h4"/>"#;
+    EYE: r#"<path d="M3 12c.5-2.5 4-7 9-7s8.5 4.5 9 7c-.5 2.5-4 7-9 7s-8.5-4.5-9-7z"/><circle cx="12" cy="12" r="3"/>"#;
+    BRANCH: r#"<circle cx="7" cy="5.5" r="1.8"/><circle cx="7" cy="18.5" r="1.8"/><circle cx="17" cy="8" r="1.8"/><path d="M7 7.3v9.4M17 9.8c0 4-6 3-9.2 6.8"/>"#;
+    ALERT: r#"<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5.5M12 16.2v.3"/>"#;
     TICK: r#"<path stroke-width="3.8" stroke-linecap="butt" d="m5.5 12.5 4.2 4.6L18 6.5"/>"#;
 }
 
+/// On its own.
+pub const MEDIUM: f32 = 18.0;
 /// Inside a button or beside small text.
 pub const SMALL: f32 = 15.0;
 /// Beside the smallest.

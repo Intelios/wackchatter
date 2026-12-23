@@ -3,12 +3,15 @@
 //! The parser gives a tree. The rest is what 3.x and the browser made of it: a single line break
 //! counts, HTML is only text, spaces in a row are one, and speech has a colour of its own.
 
+mod arriving;
+
 use std::fmt::Write;
 use std::ops::Range;
 
 use comrak::nodes::{ListType, Node, NodeValue};
 use comrak::{Arena, Options, parse_document};
 
+pub use self::arriving::read_arriving;
 use crate::dialogue;
 
 /// Nothing sensible goes deeper, and walking down a message made of a million `>` would crash.

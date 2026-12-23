@@ -5,9 +5,12 @@ use serde_json::{Value, json};
 use wackchatter_story::card::{Card, intro};
 use wackchatter_story::chat::{self, Chat, Swipe};
 use wackchatter_story::color::{self, Oklch, Rgb};
+use wackchatter_story::commands::{self, Command};
 use wackchatter_story::dialogue::speech;
+use wackchatter_story::ink::ink;
 use wackchatter_story::js;
 use wackchatter_story::lore::{Book, Lore, Owner, Reason, Search, Settings, Source, Which, Why};
+use wackchatter_story::macros::catalog::{CATALOG, finish, unfinished};
 use wackchatter_story::macros::{
     Environment, Extra, Moment, Runtime, Variable, Variables, read_variables, substitute, substitute_with,
 };
@@ -485,5 +488,66 @@ fn prompts_come_out_the_same() {
         same(&question, &json!(warnings), &answer["warnings"])?;
         same(&question, &json!(ours.local), &answer["local"])?;
         same(&question, &json!(ours.global), &answer["global"])
+    });
+}
+
+#[test]
+fn a_draft_has_the_same_colours() {
+    ask("drafts", "ink", |answer| {
+        let text = text(answer, "text");
+        let ours: Vec<_> =
+            ink(text).into_iter().map(|(range, ink)| json!([format!("{ink:?}").to_lowercase(), text[range]])).collect();
+        same(text, &json!(ours), &answer["parts"])
+    });
+}
+
+#[test]
+fn commands_are_read_the_same() {
+    ask("commands", "commands", |answer| {
+        let text = text(answer, "text");
+        let ends = |range: &Option<(usize, usize)>| (range.map(|(start, _)| start), range.map(|(_, end)| end));
+        let read = commands::read(text).map(|read| match read {
+            Ok(command) => {
+                let command = match &command {
+                    Command::Hide(range) => json!({"type": "hide", "start": ends(range).0, "end": ends(range).1}),
+                    Command::Unhide(range) => json!({"type": "unhide", "start": ends(range).0, "end": ends(range).1}),
+                    Command::Jump(index) => json!({"type": "jump", "index": index}),
+                    Command::Rename(title) => json!({"type": "rename", "title": title}),
+                    Command::Reload => json!({"type": "reload"}),
+                    Command::Card(query) => json!({"type": "card", "query": query}),
+                    Command::Persona(query) => json!({"type": "persona", "query": query}),
+                    Command::Roll(formula) => json!({"type": "roll", "formula": formula.to_string()}),
+                    Command::Impersonate(how) => json!({"type": "impersonate", "instruction": how}),
+                };
+                json!({"ok": true, "command": command})
+            }
+            Err(error) => json!({"ok": false, "error": error}),
+        });
+        same(text, &json!(read), &answer["read"])?;
+        let suggested = commands::suggest(text)
+            .map(|found| (found.helps.iter().map(|help| help.name).collect::<Vec<_>>(), found.unfinished));
+        same(text, &json!(suggested), &answer["suggested"])
+    });
+}
+
+#[test]
+fn macros_are_found_the_same() {
+    let mut ours = CATALOG.iter();
+    ask("macros", "catalog", |theirs| {
+        let ours = ours.next().map(|entry| (entry.name, entry.also, entry.group.name(), entry.usage, entry.about));
+        same("", &json!(ours), theirs)
+    });
+    assert_eq!(ours.next(), None);
+    ask("drafts", "completions", |answer| {
+        let (text, before) = (text(answer, "text"), text(answer, "before"));
+        let found = unfinished(text, before.len());
+        let names = found.as_ref().map(|found| found.entries.iter().map(|entry| entry.name).collect::<Vec<_>>());
+        same(text, &json!(names), &answer["found"])?;
+        let taken = found.map(|found| {
+            let (taken, caret) = finish(text, found.range.clone(), found.entries.last().unwrap());
+            json!([&text[..found.range.start], [taken, taken[..caret]]])
+        });
+        let theirs = json!([answer["start"], answer["taken"]]);
+        same(text, &taken.unwrap_or(json!([null, null])), &theirs)
     });
 }

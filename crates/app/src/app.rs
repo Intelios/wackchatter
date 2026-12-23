@@ -2,17 +2,22 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
+use std::hash::{BuildHasher, Hasher, RandomState};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use jiff::Zoned;
 use rune::{Cx, Tx, Waker};
-use wackchatter_engine::{Act, Command, Engine, Folders, Speaker, View};
+use wackchatter_engine::{Act, Command, Engine, Folders, Row, Speaker, Transcript, View};
 use wackchatter_story::color::Rgb;
+use wackchatter_story::prompt::Kind;
 
 use crate::backdrop::Backdrop;
-use crate::chat::{Plan, Turn, Way};
+use crate::chat::{self, Edit, Part, Plan, Turn, Way};
 use crate::dates::Dates;
+use crate::dots::Dots;
+use crate::popup::Popup;
 use crate::theme::Theme;
 
 /// Everything drawn is drawn in one of these.
@@ -35,14 +40,27 @@ pub struct App {
     /// How wide its column was when it was last drawn.
     pub width: Cell<f32>,
     pub dates: RefCell<Dates>,
+    /// Somebody asked their Mac to keep things still.
+    pub still: Cell<bool>,
     /// Messages whose reasoning is unfolded.
     pub unfolded: HashSet<Arc<str>>,
+    /// Messages being edited, whichever chat they are in.
+    pub edits: Vec<Edit>,
+    /// Goes up whenever a message becomes another height than it was measured at.
+    pub shape: u64,
     /// The message another take was asked for, and the one it showed.
     turning: Option<(Arc<str>, usize)>,
-    /// The last message that got one, which comes in from its side.
-    pub turned: Option<(Arc<str>, Turn)>,
-    /// The list of chats is open.
-    pub picking: bool,
+    /// Something was said that isn't in the chat yet.
+    saying: bool,
+    /// The last message that came in some way of its own, and how many did.
+    turned: Option<(Arc<str>, Turn)>,
+    turns: u32,
+    /// The message another press deletes.
+    pub armed: Option<Arc<str>>,
+    /// What plays where the reply with this number will be.
+    pub dots: Option<(u64, Dots)>,
+    /// What is open over the page.
+    pub popup: Option<Popup>,
 }
 
 impl App {
@@ -56,10 +74,17 @@ impl App {
             plan: Plan::default(),
             width: Cell::new(0.0),
             dates: RefCell::new(Dates::new(&Zoned::now(), None, true)),
+            still: Cell::new(false),
             unfolded: HashSet::new(),
+            edits: Vec::new(),
+            shape: 0,
             turning: None,
+            saying: false,
             turned: None,
-            picking: false,
+            turns: 0,
+            armed: None,
+            dots: None,
+            popup: None,
         }
     }
 
@@ -92,9 +117,9 @@ impl App {
         let mut changed = self.plan.poll();
         if let Some((number, view)) = self.engine.as_ref().and_then(|engine| engine.newer(self.seen)) {
             self.seen = number;
-            let turns = self.turns();
+            let turns = self.turns;
             self.show(view);
-            if self.turns() != turns {
+            if self.turns != turns {
                 // Rune moves nothing on its own for news from another thread. Asked for motion and
                 // then for none, it moves what enters even so, and that is only the new words.
                 tx.animated();
@@ -102,32 +127,45 @@ impl App {
             }
             changed = true;
         }
+        self.wait(tx);
         self.backdrop.poll() || changed
     }
 
+    /// Keeps the dots going for as long as there is nothing else to see of a reply.
+    fn wait(&mut self, tx: &mut Tx) {
+        let live = self.view.chat.as_ref().and_then(|chat| chat.live.as_ref());
+        let Some(live) = live.filter(|live| live.row.is_some() && live.is_silent()) else {
+            self.dots = None;
+            return;
+        };
+        let (_, dots) = match self.dots.take().filter(|(number, _)| *number == live.number) {
+            Some(playing) => self.dots.insert(playing),
+            None => self.dots.insert((live.number, Dots::new(RandomState::new().build_hasher().finish()))),
+        };
+        let still = self.still.get();
+        dots.step(tx.clock(), chat::dots_width(self.width.get()), &self.look.theme, still);
+        if !still {
+            tx.wake_after(Duration::ZERO);
+        }
+    }
+
     pub fn show(&mut self, view: View) {
-        let (now, before) = (view.chat.as_ref(), self.view.chat.as_ref());
-        if now.map(|chat| &chat.chat) != before.map(|chat| &chat.chat) {
+        let before = self.view.chat.take();
+        let now = view.chat.clone();
+        if now.as_ref().map(|chat| &chat.chat) != before.as_ref().map(|chat| &chat.chat) {
             self.unfolded.clear();
-            (self.turning, self.turned) = (None, None);
+            (self.turning, self.turned, self.armed, self.saying) = (None, None, None, false);
+            self.popup = self.popup.take().filter(|popup| *popup == Popup::Chats);
+        } else if let (Some(now), Some(before)) = (&now, &before) {
+            self.arrive(now, before);
         }
-        if let Some((message, from)) = &self.turning
-            && let Some(row) = now.and_then(|chat| chat.rows.iter().rfind(|row| row.id == *message))
-            && row.swipe != *from
-        {
-            let way = if row.swipe > *from { Way::Next } else { Way::Previous };
-            let count = self.turns() + 1;
-            // Another take has other thoughts.
-            self.unfolded.remove(message);
-            self.turned = Some((Arc::clone(message), Turn { count, way }));
-            self.turning = None;
-        }
-        if let (Some(now), Some(before)) = (now, before)
+        if let (Some(now), Some(before)) = (&now, &before)
             && now.card != before.card
         {
             self.backdrop.switches += 1;
         }
         self.view = view;
+        self.close_edits();
         self.plan.show(self.view.chat.as_ref());
         let chat = self.view.chat.as_ref();
         let light = |speaker: &Arc<Speaker>| -> Vec<Rgb> { speaker.colors.aura.clone() };
@@ -139,6 +177,51 @@ impl App {
         }
     }
 
+    /// Works out whether something new in a chat should come in some way of its own. Nearly
+    /// everything is simply there.
+    fn arrive(&mut self, now: &Transcript, before: &Transcript) {
+        let ended = before.live.as_ref().filter(|was| now.live.as_ref().is_none_or(|live| live.number != was.number));
+        let begun = now.live.as_ref().filter(|live| before.live.as_ref().is_none_or(|was| was.number != live.number));
+        let last = now.rows.last();
+        if let Some((message, from)) = &self.turning
+            && let Some(row) = now.rows.iter().rfind(|row| row.id == *message)
+            && row.swipe != *from
+        {
+            let (message, way) = (Arc::clone(message), if row.swipe > *from { Way::Next } else { Way::Previous });
+            self.turn_to(message, way);
+            self.turning = None;
+        } else if let Some(row) = begun.and_then(|live| live.row.as_ref().filter(|_| again(live.kind))) {
+            // Another try at a reply is a new take of it, even where the old one is given up.
+            self.turn_to(Arc::clone(&row.id), Way::Next);
+        } else if let Some(was) = ended
+            && let (Some(row), Some(arrived)) = (last, &was.row)
+            && row.id == arrived.id
+        {
+            if row.swipe < arrived.swipe {
+                // It came to nothing, and the last one is back.
+                self.turn_to(Arc::clone(&row.id), Way::Previous);
+            } else if was.whole {
+                self.turn_to(Arc::clone(&row.id), Way::Whole);
+            } else {
+                self.turned = None;
+            }
+        } else if self.saying
+            && let Some(said) = last.filter(|row| row.yours && before.rows.last().is_none_or(|last| last.id != row.id))
+        {
+            self.saying = false;
+            self.turn_to(Arc::clone(&said.id), Way::Said);
+        }
+    }
+
+    fn turn_to(&mut self, message: Arc<str>, way: Way) {
+        self.turns += 1;
+        // Another take has other thoughts.
+        if self.unfolded.remove(&message) {
+            self.shape += 1;
+        }
+        self.turned = Some((message, Turn { count: self.turns, way }));
+    }
+
     /// Before each drawing: what today is, and how this Mac writes it.
     pub fn note(&self, cx: &Cx<App>) {
         let now = Zoned::now();
@@ -147,6 +230,7 @@ impl App {
         if let Ok(midnight) = now.tomorrow().and_then(|day| day.start_of_day()) {
             cx.wake_at_unix(midnight.timestamp().as_millisecond());
         }
+        self.still.set(cx.is_reduced_motion());
     }
 
     /// Whether something is still being made for the window on another thread.
@@ -158,10 +242,12 @@ impl App {
         if !self.unfolded.remove(message) {
             self.unfolded.insert(Arc::clone(message));
         }
+        self.shape += 1;
     }
 
-    fn turns(&self) -> u32 {
-        self.turned.as_ref().map_or(0, |(_, turn)| turn.count)
+    /// How a message comes in, if it does in some way of its own.
+    pub fn turned(&self, message: &str) -> Option<Turn> {
+        self.turned.as_ref().filter(|(turned, _)| **turned == *message).map(|(_, turn)| *turn)
     }
 
     /// Shows another take of a message.
@@ -170,12 +256,74 @@ impl App {
         self.act(Act::Take { message: Arc::clone(message), to });
     }
 
+    /// Has something written, with nothing said about how.
+    pub fn write(&mut self, kind: Kind) {
+        self.act(Act::Write { kind, steer: String::new() });
+    }
+
+    pub fn copy(&mut self, words: &str, tx: &mut Tx) {
+        tx.copy(words);
+    }
+
+    /// The message with this id, and where in the chat it is.
+    pub fn row(&self, message: &str) -> Option<(usize, &Arc<Row>)> {
+        self.view.chat.as_ref()?.rows.iter().enumerate().rfind(|(_, row)| *row.id == *message)
+    }
+
+    pub fn edit(&mut self, message: &Arc<str>, part: Part, tx: &mut Tx) {
+        let field = chat::field_of(message, part);
+        if !self.edits.iter().any(|edit| edit.is_of(message, part))
+            && let (Some(chat), Some((_, said))) = (&self.view.chat, self.row(message))
+            && let Some(edit) = Edit::new(&chat.chat, said, part)
+        {
+            self.edits.push(edit);
+            // It opens where the words are, without coming in from anywhere.
+            self.turned = None;
+            self.shape += 1;
+        }
+        tx.focus_when_shown(field, false);
+    }
+
+    pub fn finish_edit(&mut self, message: &Arc<str>, part: Part, save: bool, tx: &mut Tx) {
+        tx.blur();
+        let Some(at) = self.edits.iter().position(|edit| edit.is_of(message, part)) else { return };
+        let edit = &mut self.edits[at];
+        if save && *edit.text.text != *edit.was {
+            // It stays until the chat has the new words, or the old ones would be there for a moment.
+            edit.sent = true;
+            let (message, text) = (Arc::clone(message), edit.text.text.clone());
+            self.act(match part {
+                Part::Words => Act::Edit { message, text },
+                Part::Thoughts => Act::Rethink { message, text },
+            });
+            return;
+        }
+        self.edits.remove(at);
+        self.shape += 1;
+    }
+
+    /// Closes the editors whose words are in the chat by now, and those of a message or a take that
+    /// isn't.
+    fn close_edits(&mut self) {
+        let Some(chat) = &self.view.chat else { return };
+        let count = self.edits.len();
+        self.edits.retain(|edit| edit.stands(chat));
+        if self.edits.len() != count {
+            self.shape += 1;
+        }
+    }
+
     pub fn open_chat(&mut self, id: String, _: &mut Tx) {
-        self.picking = false;
+        self.popup = None;
         self.send(Command::OpenChat(id));
     }
 
     pub fn copy_library(&self, from: PathBuf, to: PathBuf) {
         self.send(Command::CopyLibrary { from, to });
     }
+}
+
+/// Whether this is another try at something that was there.
+fn again(kind: Kind) -> bool {
+    matches!(kind, Kind::Swipe | Kind::Regenerate)
 }

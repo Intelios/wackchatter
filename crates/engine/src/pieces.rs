@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::thread;
 
-use wackchatter_story::markdown::{Block, Link, Run, Words, read};
+use wackchatter_story::markdown::{Block, Link, Run, Words, read, read_arriving};
 
 /// How many bytes of text a piece should have, more or less. One laid out in full is about a
 /// third of a millisecond's work.
@@ -38,6 +38,11 @@ pub(crate) fn cut_all(texts: &[(Arc<str>, bool)]) -> Vec<Pieces> {
             .flat_map(|reader| reader.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
             .collect()
     })
+}
+
+/// The same for a reply that is still being written.
+pub(crate) fn cut_arriving(text: &str) -> Pieces {
+    cut(read_arriving(text), false)
 }
 
 fn cut(blocks: Vec<Block>, yours: bool) -> Pieces {

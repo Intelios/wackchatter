@@ -4,7 +4,7 @@
 //! lightness whoever it is for, and text on it stays as easy to read. A grey character makes a grey
 //! app.
 
-use rune::{Color, Family, TextStyle, oklcha};
+use rune::{Color, Easing, Family, TextStyle, oklcha};
 use wackchatter_story::color::{Rgb, to_oklch};
 
 /// Names and titles.
@@ -67,6 +67,8 @@ pub struct Theme {
     /// The island, and what opens out of it.
     pub island: Color,
     pub island_edge: Color,
+    /// What floats over the page and isn't the island.
+    pub solid: Color,
     pub raised: Color,
     pub hover: Color,
     pub line: Color,
@@ -79,13 +81,17 @@ pub struct Theme {
     pub accent: Color,
     pub accent_soft: Color,
     pub accent_line: Color,
+    /// What is written on the accent.
+    pub accent_ink: Color,
     /// Speech of a character who has no colour of their own.
     pub speech: Color,
     pub me: Color,
     pub me_soft: Color,
     pub me_line: Color,
+    pub me_ink: Color,
     pub danger: Color,
     pub danger_soft: Color,
+    pub danger_line: Color,
     pub selection: Color,
     /// Over the picture, before the dim is applied.
     pub scrim: Color,
@@ -110,6 +116,7 @@ impl Theme {
             background: character.at(0.15, 0.02, 1.0),
             island: character.at(0.095, 0.012, 1.0),
             island_edge: white(0.07),
+            solid: character.at(0.19, 0.03, 0.96),
             raised: character.at(0.26, 0.035, 0.62),
             hover: character.at(0.32, 0.045, 0.6),
             line: character.at(0.6, 0.06, 0.16),
@@ -121,12 +128,15 @@ impl Theme {
             accent: character.at(0.77, 0.15, 1.0),
             accent_soft: character.at(0.77, 0.15, 0.16),
             accent_line: character.at(0.77, 0.15, 0.42),
+            accent_ink: character.at(0.2, 0.06, 1.0),
             speech: character.at(0.83, 0.13, 1.0),
             me: you.at(0.85, 0.11, 1.0),
             me_soft: you.at(0.85, 0.11, 0.16),
             me_line: you.at(0.85, 0.11, 0.45),
+            me_ink: you.at(0.22, 0.05, 1.0),
             danger: oklcha(0.74, 0.15, 30.0, 1.0),
             danger_soft: oklcha(0.74, 0.15, 30.0, 0.1),
+            danger_line: oklcha(0.74, 0.15, 30.0, 0.38),
             selection: character.at(0.77, 0.15, 0.3),
             scrim: character.at(0.08, 0.012, 1.0),
             code: Color::srgb(0x51_a0_de),
@@ -149,6 +159,11 @@ impl Theme {
         (if yours { self.you } else { self.character }).at(0.2, 0.06, 1.0)
     }
 }
+
+/// 3.x's curve for nearly everything that moves.
+pub const GLIDE: Easing = Easing::cubic(0.32, 0.72, 0.0, 1.0);
+/// The one that is quicker to start with.
+pub const SETTLE: Easing = Easing::cubic(0.22, 1.0, 0.36, 1.0);
 
 /// Everyday text.
 pub const fn body(size: f32, weight: f32) -> TextStyle {

@@ -7,7 +7,7 @@ use wackchatter_engine::{Row, Transcript};
 use wackchatter_story::markdown::Block;
 
 use super::blocks::MESSAGE;
-use super::plan::Place;
+use super::plan::{self, Place};
 
 /// A text as copying takes it. They come in the order they are drawn.
 #[derive(Debug, PartialEq)]
@@ -83,7 +83,7 @@ pub fn copy(chat: &Transcript, places: &[Place], range: &VirtualDocumentCopyRang
     };
     let rows = |row: usize| {
         let place = places.get(row)?;
-        Some((chat.rows.get(place.message)?.as_ref(), place.piece))
+        Some((plan::row(chat, place.message)?.as_ref(), place.piece))
     };
     gather(rows, end(range.start())?, end(range.end())?)
 }

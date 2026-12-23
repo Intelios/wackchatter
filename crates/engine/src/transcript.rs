@@ -69,6 +69,13 @@ pub struct Live {
     pub lore: Arc<[Arc<str>]>,
 }
 
+impl Live {
+    /// Whether there is nothing of it to read yet, or nobody wants to.
+    pub fn is_silent(&self) -> bool {
+        self.whole || self.row.as_ref().is_some_and(|row| row.text.is_empty() && row.reasoning.is_none())
+    }
+}
+
 /// How far a reply has got.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Stage {
@@ -117,7 +124,9 @@ pub struct Row {
     pub speaker: Arc<Speaker>,
     /// What is on screen: macros filled in, scripts run.
     pub text: Arc<str>,
-    /// The same, as blocks to draw.
+    /// What is stored, which is what somebody edits.
+    pub source: Arc<str>,
+    /// What is on screen, as blocks to draw.
     pub pieces: Pieces,
     pub reasoning: Option<Reasoning>,
     /// Which take is showing, and how many there are.
@@ -136,15 +145,26 @@ pub struct Row {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reasoning {
     pub text: Arc<str>,
+    /// As it is stored.
+    pub source: Arc<str>,
     pub pieces: Pieces,
     pub words: usize,
 }
 
 impl Reasoning {
     /// With the reading still to be done.
-    pub(crate) fn new(text: String) -> Self {
-        Self { words: js::words(&text), text: text.into(), pieces: Pieces::default() }
+    pub(crate) fn new(text: String, source: &str) -> Self {
+        let words = js::words(&text);
+        let (text, source) = both(text, source);
+        Self { words, text, source, pieces: Pieces::default() }
     }
+}
+
+/// What is shown and what is stored, which are the same nearly always.
+fn both(shown: String, source: &str) -> (Arc<str>, Arc<str>) {
+    let shown: Arc<str> = shown.into();
+    let source = if *shown == *source { Arc::clone(&shown) } else { source.into() };
+    (shown, source)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,15 +219,17 @@ pub(crate) fn numbered(row: Row) -> Row {
 
 pub(crate) fn row(message: &Message, shown: Shown, speaker: Arc<Speaker>) -> Row {
     let swipe = message.current();
+    let (text, source) = both(shown.text, message.text());
     Row {
         id: message.id.as_str().into(),
         revision: 0,
         yours: message.yours,
         name: message.name.clone(),
         speaker,
-        text: shown.text.into(),
+        text,
+        source,
         pieces: Pieces::default(),
-        reasoning: shown.reasoning.map(Reasoning::new),
+        reasoning: shown.reasoning.map(|shown| Reasoning::new(shown, swipe.reasoning().unwrap_or_default())),
         swipe: message.selected(),
         swipes: message.swipes().len(),
         hidden: match message.hidden_by.as_deref() {
