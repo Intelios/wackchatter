@@ -1,17 +1,16 @@
 //! Other chats that something goes on in: a portrait each, with a ring that goes out from it while a
 //! reply is written, and a dot once there is one to read.
 
-use rune::{Beat, Cursor, Easing, El, LoopSpec, Sequence, Tx, el, oklcha, row, text};
+use rune::{Beat, Cursor, Easing, El, LoopSpec, Sequence, Tx, el, row, text};
 use wackchatter_engine::{ChatLine, State};
 
-use super::over;
+use super::{apart, over};
 use crate::app::App;
 use crate::controls::QUICK;
 use crate::faces::{Size, face};
-use crate::popup::Popup;
 use crate::theme::{SETTLE, Theme, body, tint};
 
-const FACE: Size = Size { across: 26.0, letter: 12.5 };
+pub const FACE: Size = Size { across: 26.0, letter: 12.5 };
 /// More than these are only counted.
 const SHOWN: usize = 6;
 
@@ -42,10 +41,10 @@ pub fn view(app: &App) -> Option<El> {
     let more = (more > 0).then(|| {
         let count = text(format!("+{more}")).font(body(12.0, 600.0)).color(theme.muted);
         let count = button().key("more").px(8.0).label(format!("{more} more chats")).child(count);
-        count.on_press(|app: &mut App, _: &mut Tx| app.popup = Some(Popup::Chats))
+        // They are wherever they are: the search has every chat there is.
+        count.on_press(|app: &mut App, tx: &mut Tx| app.search(tx))
     });
-    let apart = el().w(1.0).h(22.0).mx(2.0).fill(oklcha(1.0, 0.0, 0.0, 0.1));
-    Some(row().items_center().gap(4.0).child(apart).children(faces).children(more))
+    Some(row().items_center().gap(4.0).child(apart()).children(faces).children(more))
 }
 
 fn button() -> El {

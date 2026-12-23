@@ -93,6 +93,10 @@ impl Settings {
         self.get(key).and_then(Value::as_str).filter(|text| !text.is_empty())
     }
 
+    fn texts(&self, key: &str) -> impl Iterator<Item = &str> {
+        self.get(key).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str)
+    }
+
     fn number(&self, key: &str, otherwise: f64) -> f64 {
         self.get(key).and_then(Value::as_f64).unwrap_or(otherwise)
     }
@@ -115,6 +119,11 @@ impl Settings {
     /// The persona everything new starts with.
     pub fn persona(&self) -> Option<&str> {
         self.text("personaId")
+    }
+
+    /// The personas used last, the last one first. Some may be gone.
+    pub fn recent_personas(&self) -> Vec<String> {
+        self.texts("recentPersonaIds").map(str::to_owned).collect()
     }
 
     pub fn preset(&self) -> Option<&str> {
@@ -149,7 +158,7 @@ impl Settings {
 
     /// The lorebooks that are on in every chat, by their ids.
     pub fn lorebooks(&self) -> impl Iterator<Item = &str> {
-        self.get("globalLorebooks").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str)
+        self.texts("globalLorebooks")
     }
 
     pub fn guidance(&self) -> Guidance {

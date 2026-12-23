@@ -82,6 +82,11 @@ impl Portraits {
         Self { read: Mutex::default(), kept: folder.map(|folder| Kept { folder }) }
     }
 
+    /// The portrait in this file, if it has been read already. It doesn't look at the disk.
+    pub(crate) fn known(&self, path: &Path) -> Option<Arc<Portrait>> {
+        self.read.lock().unwrap_or_else(PoisonError::into_inner).get(path)?.1.clone()
+    }
+
     /// The portraits in these files, in the same order. A missing or broken one is `None`: a chat
     /// can be read without its pictures.
     pub(crate) fn get(&self, paths: &[PathBuf]) -> Vec<Option<Arc<Portrait>>> {

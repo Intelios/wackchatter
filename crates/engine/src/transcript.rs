@@ -31,6 +31,8 @@ pub struct Transcript {
     pub intro: Arc<str>,
     /// Who you are here, when you are somebody.
     pub persona: Option<Arc<Speaker>>,
+    /// The persona's id.
+    pub you: Option<Arc<str>>,
     /// Every message, the oldest first. One that is being written again isn't among them.
     pub rows: Arc<[Arc<Row>]>,
     pub live: Option<Arc<Live>>,

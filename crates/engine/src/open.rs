@@ -320,6 +320,12 @@ impl Open {
             character: Arc::clone(&self.speakers.character),
             intro: Arc::clone(&self.intro),
             persona: self.speakers.you.as_ref().and_then(|id| self.speakers.personas.get(id)).cloned(),
+            you: self
+                .speakers
+                .you
+                .as_ref()
+                .filter(|id| self.speakers.personas.contains_key(*id))
+                .map(|id| (**id).into()),
             rows: Arc::clone(&self.shown),
             live: self.live.clone(),
             guides: Snippet::list(self.chat.metadata.get("guides")).into(),

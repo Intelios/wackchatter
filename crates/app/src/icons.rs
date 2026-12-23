@@ -43,6 +43,8 @@ icons! {
     BOLT: r#"<path d="M13 3 5 14h6l-1 7 8-11h-6z"/>"#;
     BOOK: r#"<path d="M5 4.5h9.5a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h9.5"/>"#;
     INSPECT: r#"<path d="M4 6h16M4 12h10M4 18h7"/><circle cx="17.5" cy="16.5" r="2.5"/><path d="m19.4 18.4 1.6 1.6"/>"#;
+    SEARCH: r#"<circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/>"#;
+    CHAT: r#"<path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8.5a1.5 1.5 0 0 1-1.5 1.5h-8l-4.5 3.5V17H5a1.5 1.5 0 0 1-1.5-1.5V7A1.5 1.5 0 0 1 5 5.5z"/>"#;
     CHECK: r#"<path d="m5 12.5 4.5 4.5L19 7.5"/>"#;
     TICK: r#"<path stroke-width="3.8" stroke-linecap="butt" d="m5.5 12.5 4.2 4.6L18 6.5"/>"#;
 }

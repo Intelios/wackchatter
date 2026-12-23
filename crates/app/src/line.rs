@@ -345,8 +345,8 @@ impl App {
         }
         let personas = &self.view.desk.personas;
         let names: Vec<_> =
-            personas.iter().map(|one| (one.name.as_str(), one.label.as_deref().unwrap_or_default())).collect();
-        whom(who, &names).map(|at| Some(personas[at].id.clone())).map_err(|several| {
+            personas.iter().map(|one| (one.who.name.as_str(), one.label.as_deref().unwrap_or_default())).collect();
+        whom(who, &names).map(|at| Some(personas[at].id.to_string())).map_err(|several| {
             if personas.is_empty() {
                 return "There are no personas yet. Create one from Personas.".into();
             }
@@ -431,8 +431,9 @@ pub fn view(app: &App, chat: &Transcript, cx: &Cx<App>) -> El {
     let theme = &app.look.theme;
     let line = &app.line;
     let tall = cx.window_height();
-    let (left, width) = column(app.margin.leaves(cx.window_width()), WIDEST);
-    let caret = cx.caret(&field(&chat.chat)).map(|[x, ..]| x - left);
+    let (begins, room) = app.margin.room(cx.window_width());
+    let (left, width) = column(room, WIDEST);
+    let caret = cx.caret(&field(&chat.chat)).map(|[x, ..]| x - begins - left);
     if line.width.replace(width) != width || line.caret.replace(caret) != caret {
         // The bright spot goes there, and only this knows where.
         app.wake();

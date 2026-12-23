@@ -15,8 +15,8 @@ use crate::theme::{GLIDE, Theme, body};
 /// Which one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Popup {
-    /// The list of chats, under the island.
-    Chats,
+    /// The island itself, opened on something.
+    Island(Pane),
     /// What else can be done with a message.
     More(Arc<str>),
     /// The buttons beside what is written, where there is no room for them.
@@ -26,6 +26,17 @@ pub enum Popup {
     EditCommands,
     /// What goes with every reply of the chat.
     Guides,
+}
+
+/// What the island opens on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pane {
+    /// Who the chat is with, and their other chats.
+    Cast,
+    /// Who you are.
+    Persona,
+    /// Anything, by its name.
+    Search,
 }
 
 /// How it comes in. It is simply gone when it closes.

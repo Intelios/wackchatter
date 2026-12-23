@@ -16,7 +16,7 @@ use wackchatter_story::snippets::Snippet;
 use crate::app::App;
 use crate::chat::Part;
 use crate::margin::Tool;
-use crate::popup::Popup;
+use crate::popup::{Pane, Popup};
 
 pub type Scene = (&'static str, fn(&mut App));
 
@@ -29,15 +29,24 @@ pub const SCENES: &[Scene] = &[
     }),
     ("chats", |app| {
         app.show(read(sample::LAMP_ROOM, false));
-        app.popup = Some(Popup::Chats);
+        app.popup = Some(Popup::Island(Pane::Cast));
     }),
+    ("personas", |app| {
+        app.show(read(sample::LAMP_ROOM, false));
+        app.popup = Some(Popup::Island(Pane::Persona));
+    }),
+    ("search", |app| {
+        app.show(read(sample::LAMP_ROOM, false));
+        app.search(&mut Tx::default());
+    }),
+    ("no chat", |app| app.show(View { chat: None, ..read(sample::LAMP_ROOM, false) })),
     ("waiting", |app| app.show(arriving(Stage::Waiting))),
     ("thinking", |app| app.show(arriving(Stage::Thinking))),
     ("writing", |app| app.show(arriving(Stage::Writing))),
     ("others", |app| app.show(elsewhere(read(sample::LAMP_ROOM, false)))),
     ("others in the list", |app| {
         app.show(elsewhere(read(sample::LAMP_ROOM, false)));
-        app.popup = Some(Popup::Chats);
+        app.popup = Some(Popup::Island(Pane::Cast));
     }),
     ("lore", |app| {
         let mut view = elsewhere(arriving(Stage::Thinking));

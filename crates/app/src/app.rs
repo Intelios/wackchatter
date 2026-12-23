@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Zoned;
-use rune::{Cx, Tx, Waker};
+use rune::{Cx, Key, KeyEvent, Tx, Waker};
 use wackchatter_engine::{Act, Command, Engine, Folders, Row, Speaker, Transcript, View};
 use wackchatter_story::color::Rgb;
 use wackchatter_story::prompt::Kind;
@@ -246,7 +246,7 @@ impl App {
         if is.as_ref().map(|chat| &chat.chat) != was.as_ref().map(|chat| &chat.chat) {
             self.unfolded.clear();
             (self.turning, self.turned, self.armed, self.saying, self.lit) = (None, None, None, false, None);
-            self.popup = self.popup.take().filter(|popup| *popup == Popup::Chats);
+            self.popup = self.popup.take().filter(|popup| matches!(popup, Popup::Island(_)));
         } else if let (Some(is), Some(was)) = (&is, &was) {
             self.arrive(is, was);
         }
@@ -264,7 +264,12 @@ impl App {
         self.plan.show(self.view.chat.as_ref());
         let light = |speaker: &Arc<Speaker>| -> Vec<Rgb> { speaker.colors.aura.clone() };
         let character = is.as_ref().map(|chat| light(&chat.character)).unwrap_or_default();
-        let you = is.as_ref().and_then(|chat| chat.persona.as_ref()).map(light).unwrap_or_default();
+        let you = match &is {
+            Some(chat) => chat.persona.as_ref().map(light),
+            // Without a chat you are whoever the next one begins with.
+            None => self.somebody().map(|you| light(&you.who)),
+        };
+        let you = you.unwrap_or_default();
         let theme = Theme::new(&character, &you);
         if theme != self.look.theme {
             self.look = Look { theme, revision: self.look.revision + 1 };
@@ -332,6 +337,15 @@ impl App {
         self.window.set(cx.window_width());
         self.still.set(cx.is_reduced_motion());
         self.behind.set(!cx.window_focused());
+    }
+
+    /// A key that nothing with the keyboard's attention wanted. True if it did something here.
+    pub fn key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        match event.key {
+            Key::Command('k') => self.turn_search(tx),
+            _ => return false,
+        }
+        true
     }
 
     /// Whether something is still being made for the window on another thread.

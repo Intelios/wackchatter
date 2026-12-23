@@ -1,12 +1,12 @@
 //! The wings: the tools, folded out of the island's sides for as long as somebody is there.
 
-use rune::{Cursor, Curve, Easing, El, Live as Bound, Tx, el, row};
+use rune::{Cursor, Curve, Easing, El, Live as Bound, Tx, col, el, row};
 
-use super::{HEIGHT, over, surface};
+use super::{HEIGHT, Stand, apart, over, surface};
 use crate::app::{App, timers};
 use crate::controls::QUICK;
 use crate::icons::{self, icon};
-use crate::margin::Tool;
+use crate::margin::{Side, Tool};
 use crate::theme::GLIDE;
 
 /// How long they stay once nobody is there, in seconds. Enough to cross from the island to one.
@@ -15,6 +15,11 @@ const STAY: f64 = 0.45;
 const APART: f32 = 8.0;
 /// How far in they are folded.
 const FOLDED: f32 = 46.0;
+const BUTTON: f32 = 38.0;
+/// Between two buttons.
+const GAP: f32 = 2.0;
+/// Before the first and after the last, a pixel of which is the line around it.
+const ENDS: f32 = 7.0;
 
 pub struct Wings {
     /// Whether the pointer is on the island and on a wing, and whether the keyboard is.
@@ -24,7 +29,10 @@ pub struct Wings {
     folds: Option<f64>,
     seen: Bound<f32>,
     size: Bound<f32>,
-    from: Bound<[f32; 2]>,
+    /// Where the left one, the right one, and one that hangs below come from.
+    from: [Bound<[f32; 2]>; 3],
+    /// How much room one that hangs below takes.
+    tall: Bound<f32>,
 }
 
 /// Where somebody can be to keep them out.
@@ -35,6 +43,9 @@ pub enum Place {
     Keyboard,
 }
 
+/// Where the three come from: from under the island, whichever side they are on.
+const FROM: [[f32; 2]; 3] = [[FOLDED, 0.0], [-FOLDED, 0.0], [0.0, -FOLDED]];
+
 impl Default for Wings {
     fn default() -> Self {
         Self {
@@ -43,7 +54,8 @@ impl Default for Wings {
             folds: None,
             seen: Bound::new(0.0),
             size: Bound::new(0.4),
-            from: Bound::new([-FOLDED, 0.0]),
+            from: FROM.map(Bound::new),
+            tall: Bound::new(0.0),
         }
     }
 }
@@ -75,51 +87,97 @@ impl App {
         let out = wings.out || pinned;
         wings.seen.set(f32::from(u8::from(out)));
         wings.size.set(if out { 1.0 } else { 0.4 });
-        wings.from.set([if out { 0.0 } else { -FOLDED }, 0.0]);
+        wings.tall.set(if out { APART + HEIGHT } else { 0.0 });
+        for (at, from) in wings.from.iter().zip(FROM) {
+            at.set(if out { [0.0; 2] } else { from });
+        }
     }
 }
 
-/// The one on the right. It hangs on whatever shape the island has.
-pub fn right(app: &App) -> El {
-    let theme = &app.look.theme;
+fn tools(app: &App, side: Side) -> impl Iterator<Item = Tool> + '_ {
+    Tool::all().filter(move |tool| tool.side() == side && app.has(*tool))
+}
+
+/// How far each of them reaches out, with what is between it and the island.
+pub fn reach(app: &App) -> [f32; 2] {
+    [Side::Left, Side::Right].map(|side| match tools(app, side).count() {
+        0 => 0.0,
+        many => APART + 2.0 * ENDS + many as f32 * (BUTTON + GAP) - GAP,
+    })
+}
+
+/// The two that have room beside the island. They hang on whatever shape it has.
+pub fn beside(app: &App, stand: Stand) -> Vec<El> {
+    if !stand.seats(app.island.size.wide.get()) {
+        return Vec::new();
+    }
+    let one = |side: Side| {
+        let buttons: Vec<El> = tools(app, side).map(|tool| button(app, tool)).collect();
+        let wing = |origin: f32| wing(app, side as usize).origin(origin, 0.5);
+        (!buttons.is_empty()).then(|| match side {
+            Side::Left => {
+                let wing = wing(1.0).children(buttons);
+                row().pin_frac(None, Some(0.0), Some(1.0), None).pr(APART).child(wing)
+            }
+            Side::Right => {
+                let wing = wing(0.0).children(buttons);
+                row().pin_frac(Some(1.0), Some(0.0), None, None).pl(APART).child(wing)
+            }
+        })
+    };
+    [one(Side::Left), one(Side::Right)].into_iter().flatten().collect()
+}
+
+/// All of it in one, under an island with no room beside it.
+pub fn below(app: &App, stand: Stand) -> Option<El> {
+    if stand.seats(app.island.size.wide.get()) {
+        return None;
+    }
+    let of = |side: Side| tools(app, side).map(|tool| button(app, tool));
+    let (left, right): (Vec<El>, Vec<El>) = (of(Side::Left).collect(), of(Side::Right).collect());
+    let between = (!left.is_empty() && !right.is_empty()).then(apart);
+    let wing = wing(app, 2).origin(0.5, 0.0).children(left).children(between).children(right);
+    let tall = app.island.wings.tall.smooth_with(Curve::tween(0.5, GLIDE));
+    Some(col().key("wing below").items_center().live_height(tall).child(wing.mt(APART)))
+}
+
+fn wing(app: &App, which: usize) -> El {
     let glide = || Curve::tween(0.5, GLIDE);
     let wings = &app.island.wings;
-    let button = |tool: Tool| {
-        let open = app.margin.tool == Some(tool);
-        let color = if open { theme.accent } else { theme.muted };
-        let button = el()
-            .key(tool.name())
-            .w(38.0)
-            .h(38.0)
-            .center()
-            .radius(19.0)
-            .hover_group()
-            .cursor(Cursor::Pointer)
-            .preserve_focus_on_press(true)
-            .label_static(tool.name())
-            .checked(open)
-            .help(tool.name())
-            .on_focus_change(|app: &mut App, on, tx| app.visit(Place::Keyboard, on, tx))
-            .on_press(move |app: &mut App, tx: &mut Tx| {
-                // Folded, it lies under the island, where nobody points at it on purpose.
-                if app.island.wings.seen.get() > 0.0 || tx.press_point().is_none() {
-                    app.turn_tool(tool);
-                }
-            })
-            .child(icon(tool.sign(), icons::MEDIUM, color).group_color(if open { color } else { theme.text }));
-        if open { button.fill(theme.accent_soft) } else { button.hover_fill(over()).hover_motion(QUICK, QUICK) }
-    };
-    let wing = surface(theme, HEIGHT / 2.0)
+    surface(&app.look.theme, HEIGHT / 2.0)
         .h(HEIGHT)
         .items_center()
-        .gap(2.0)
-        // A pixel of this is the line around it.
-        .px(7.0)
-        .origin(0.0, 0.5)
+        .gap(GAP)
+        .px(ENDS)
         .live_opacity(wings.seen.smooth_with(Curve::tween(0.22, Easing::EASE)))
         .live_scale(wings.size.smooth_with(glide()))
-        .live_offset(wings.from.smooth_with(glide()))
+        .live_offset(wings.from[which].smooth_with(glide()))
         .on_hover_change(|app: &mut App, on, tx| app.visit(Place::Wing, on, tx))
-        .child(button(Tool::Inspect));
-    row().pin_frac(Some(1.0), Some(0.0), None, None).pl(APART).child(wing)
+}
+
+fn button(app: &App, tool: Tool) -> El {
+    let theme = &app.look.theme;
+    let open = app.margin.tool == Some(tool);
+    let color = if open { theme.accent } else { theme.muted };
+    let button = el()
+        .key(tool.name())
+        .w(BUTTON)
+        .h(BUTTON)
+        .center()
+        .radius(BUTTON / 2.0)
+        .hover_group()
+        .cursor(Cursor::Pointer)
+        .preserve_focus_on_press(true)
+        .label_static(tool.name())
+        .checked(open)
+        .help(tool.name())
+        .on_focus_change(|app: &mut App, on, tx| app.visit(Place::Keyboard, on, tx))
+        .on_press(move |app: &mut App, tx: &mut Tx| {
+            // Folded, it lies under the island, where nobody points at it on purpose.
+            if app.island.wings.seen.get() > 0.0 || tx.press_point().is_none() {
+                app.turn_tool(tool);
+            }
+        })
+        .child(icon(tool.sign(), icons::MEDIUM, color).group_color(if open { color } else { theme.text }));
+    if open { button.fill(theme.accent_soft) } else { button.hover_fill(over()).hover_motion(QUICK, QUICK) }
 }

@@ -54,7 +54,7 @@ const BEYOND: [f32; 2] = [0.25, 0.1];
 
 pub fn view(app: &App, chat: &Arc<Transcript>, cx: &Cx<App>) -> El {
     let theme = &app.look.theme;
-    let (_, width) = column(app.margin.leaves(cx.window_width()), COLUMN);
+    let (_, width) = column(app.margin.room(cx.window_width()).1, COLUMN);
     let scale = cx.env().scale;
     app.width.set(width);
     let plan = &app.plan;

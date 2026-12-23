@@ -34,7 +34,7 @@ pub fn view(app: &App) -> El {
         ),
         Library::Failed(why) => page.child(title("The library didn't open", theme)).child(words(why, theme)),
         Library::Open(_) if chats.is_empty() => page,
-        Library::Open(_) => page.child(words("Pick a chat from the island.", theme)),
+        Library::Open(_) => page.child(words("⌘K finds any character or chat.", theme)),
     };
     match problem {
         Some(problem) => page.child(words(problem, theme).color(theme.danger)),

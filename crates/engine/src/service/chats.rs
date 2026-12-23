@@ -1,11 +1,12 @@
 //! What becomes of the chats: opening them, changing them, and having replies written in them.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use wackchatter_library::{self as library, CharacterFile, Chats, Connection, Key, Persona, Pick};
+use wackchatter_library::{self as library, Chats, Connection, Key, Persona, Pick};
+use wackchatter_story::card::named;
 use wackchatter_story::chat::{Chat, Place, Sender};
 use wackchatter_story::js;
 use wackchatter_story::macros::{Variables, write_variables};
@@ -21,9 +22,9 @@ use crate::cast::{Cast, Shelf, Wanted};
 use crate::ledger::Whose;
 use crate::model::Model;
 use crate::open::{Open, character};
-use crate::portrait::Portrait;
+use crate::people::{Person, you};
 use crate::reply::{Asked, End, Writing, listen};
-use crate::transcript::{Drafted, Speaker, unique};
+use crate::transcript::{Drafted, unique};
 
 /// An open library, and the chats in it.
 pub(super) struct Stocked {
@@ -31,9 +32,10 @@ pub(super) struct Stocked {
     pub shelf: Shelf,
     /// What the usage log calls it.
     pub identity: String,
-    /// Everybody there is a card of, by its file's name.
-    people: HashMap<String, Arc<Speaker>>,
-    cards: Vec<CharacterFile>,
+    /// Everybody there is a card of, by name.
+    pub people: Arc<[Arc<Person>]>,
+    /// What the picked model is called, with what that was worked out from.
+    pub named: Option<((Pick, String), Arc<str>)>,
     /// The settings on the disk are the ones here.
     pub settled: bool,
 }
@@ -52,45 +54,10 @@ impl Stocked {
             chats: library.chats()?,
             identity: library.identity(),
             shelf: Shelf::new(library)?,
-            people: HashMap::new(),
-            cards: Vec::new(),
+            people: Arc::default(),
+            named: None,
             settled: true,
         })
-    }
-
-    /// Reads everybody's name off their card.
-    pub fn meet_everybody(&mut self) -> library::Result<()> {
-        self.cards = self.shelf.library.character_files()?;
-        let workers = std::thread::available_parallelism().map_or(4, usize::from);
-        let settings = &self.shelf.settings;
-        let read = std::thread::scope(|threads| {
-            let read = |files: &[CharacterFile]| -> Vec<(String, Arc<Speaker>)> {
-                let read = files.iter().filter_map(|file| file.clone().read().ok());
-                read.map(|card| {
-                    let avatar = card.file.avatar.clone();
-                    let speaker = character(&avatar, card.name(), None, settings);
-                    (avatar, speaker)
-                })
-                .collect()
-            };
-            let reading: Vec<_> = self
-                .cards
-                .chunks(self.cards.len().div_ceil(workers).max(1))
-                .map(|files| threads.spawn(move || read(files)))
-                .collect();
-            reading.into_iter().flat_map(|thread| thread.join().unwrap_or_default()).collect()
-        });
-        self.people = read;
-        Ok(())
-    }
-
-    /// The character with this card. One whose card is gone is known by the file's name.
-    fn person(&self, avatar: &str) -> Arc<Speaker> {
-        let unknown = || {
-            let name = avatar.rsplit_once('.').map_or(avatar, |(stem, _)| stem);
-            character(avatar, name, None, &self.shelf.settings)
-        };
-        self.people.get(avatar).cloned().unwrap_or_else(unknown)
     }
 
     fn persona(&self, id: &str) -> Option<&Persona> {
@@ -119,50 +86,29 @@ impl Service {
 
     /// Shows the list of chats as it is now.
     pub(super) fn list(&self) {
-        let Some(stock) = &self.stock else { return };
-        let chats = match stock.chats.list() {
-            Ok(chats) => chats,
-            Err(error) => return self.refuse(&error.to_string()),
-        };
-        let line = |chat: library::ChatSummary| {
-            let state = self.open.iter().find(|open| open.chat.id == chat.id).map_or(State::Quiet, Open::state);
-            ChatLine { character: stock.person(&chat.character), state, chat }
-        };
-        let lines = chats.into_iter().map(line).collect();
-        self.shared.show(|view| view.chats = lines);
-    }
-
-    /// Reads the portraits for the list, on a thread of its own: the names can be read without them.
-    pub(super) fn fetch_faces(&self) {
-        let Some(stock) = &self.stock else { return };
-        let (steps, portraits, root) =
-            (self.steps.clone(), Arc::clone(&self.portraits), stock.shelf.library.root().to_owned());
-        let cards = stock.cards.clone();
-        let fetch = move || {
-            let workers = std::thread::available_parallelism().map_or(4, usize::from);
-            // A few at a time: a card can be several megabytes, and its picture ten times that.
-            for cards in cards.chunks(workers * 2) {
-                let paths: Vec<PathBuf> = cards.iter().map(|card| card.path.clone()).collect();
-                let read = cards.iter().zip(portraits.get(&paths));
-                let faces = read.filter_map(|(card, portrait)| Some((card.avatar.clone(), portrait?))).collect();
-                if steps.send(Step::Faces(root.clone(), faces)).is_err() {
-                    return;
-                }
-            }
-        };
-        let _ = std::thread::Builder::new().name("faces".into()).spawn(fetch);
-    }
-
-    /// Puts faces to the names in the list.
-    pub(super) fn meet(&mut self, root: &Path, faces: Vec<(String, Arc<Portrait>)>) {
-        // Another library may have been opened meanwhile.
-        let Some(stock) = self.stock.as_mut().filter(|stock| stock.shelf.library.root() == root) else { return };
-        for (avatar, portrait) in faces {
-            if let Some(person) = stock.people.get_mut(&avatar) {
-                *person = character(&avatar, &person.name, Some(portrait), &stock.shelf.settings);
-            }
+        match self.lines() {
+            Ok(lines) => self.shared.show(|view| view.chats = lines),
+            Err(error) => self.refuse(&error.to_string()),
         }
-        self.list();
+    }
+
+    /// Every chat, with who it is with and what goes on in it.
+    pub(super) fn lines(&self) -> library::Result<Arc<[ChatLine]>> {
+        let Some(stock) = &self.stock else { return Ok(Arc::default()) };
+        let (settings, people) = (&stock.shelf.settings, &stock.people);
+        let you = you(&stock.shelf.personas, settings);
+        let people: HashMap<&str, &Arc<Person>> = people.iter().map(|person| (&*person.card, person)).collect();
+        let line = |mut chat: library::ChatSummary| {
+            let state = self.open.iter().find(|open| open.chat.id == chat.id).map_or(State::Quiet, Open::state);
+            let character = people.get(&*chat.character).map(|person| Arc::clone(&person.who)).unwrap_or_else(|| {
+                // One whose card is gone is known by the file's name.
+                let name = chat.character.rsplit_once('.').map_or(&*chat.character, |(stem, _)| stem);
+                character(&chat.character, name, None, settings)
+            });
+            chat.last = named(&chat.last, &character.name, &you);
+            ChatLine { character, state, chat }
+        };
+        Ok(stock.chats.list()?.into_iter().map(line).collect())
     }
 
     pub(super) fn open_chat(&mut self, id: &str) -> library::Result<()> {
@@ -200,7 +146,7 @@ impl Service {
             }
         };
         if let Some(you) = you {
-            self.set("personaId", |_| you.into());
+            self.become_somebody(you, false);
         }
         let current = self.current.clone();
         // Whatever nothing more will come of can be read again.
@@ -228,6 +174,24 @@ impl Service {
         self.look_at(self.open.len() - 1);
         self.list();
         Ok(())
+    }
+
+    /// Opens the chat last used with a character. The first time there is none, and one is started.
+    pub(super) fn go_to(&mut self, card: &str) -> library::Result<()> {
+        let Some(stock) = &self.stock else { return Ok(()) };
+        let last = stock.chats.list()?.into_iter().find(|chat| chat.character == card);
+        match last {
+            Some(last) => self.open_chat(&last.id),
+            None => self.new_chat(card),
+        }
+    }
+
+    /// Takes the chat off the screen.
+    pub(super) fn look_away(&mut self) {
+        self.current = None;
+        self.open.retain(|open| !open.is_done());
+        self.show();
+        self.warn();
     }
 
     pub(super) fn new_chat(&mut self, card: &str) -> library::Result<()> {
@@ -354,7 +318,7 @@ impl Service {
 
     fn play_as(&mut self, at: usize, persona: Option<String>) {
         self.open[at].chat.play_as(&persona.clone().map_or(Sender::NoPersona, Sender::Persona));
-        self.set("personaId", |_| persona.into());
+        self.become_somebody(persona, true);
         self.read_again(at);
         self.touched(at);
         self.warn();
@@ -387,7 +351,11 @@ impl Service {
             self.current = None;
             self.show();
         }
-        self.list();
+        if let Some(stock) = &mut self.stock {
+            stock.meet_everybody(&self.portraits)?;
+        }
+        self.fetch_faces();
+        self.show_people();
         Ok(())
     }
 }

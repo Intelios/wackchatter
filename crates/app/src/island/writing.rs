@@ -16,6 +16,7 @@ use crate::app::App;
 use crate::controls::QUICK;
 use crate::faces::{Size, face};
 use crate::icons::{self, icon};
+use crate::popup::Pane;
 use crate::theme::{GLIDE, Theme, body};
 
 /// How long the lore is there by name, in seconds, and how many names there is room for.
@@ -148,7 +149,8 @@ pub fn view(app: &App, on: bool) -> El {
     };
     let chip = (lore && !named).then(|| chip(told.lore.len(), theme));
     // Other chats can be opened while this one is written.
-    let about = opener().gap(12.0).pl(4.0).pr(6.0).child(who).child(bars).child(words);
+    let about = opener("chat being written", Pane::Cast).label_static("Chats").gap(12.0).pl(4.0).pr(6.0);
+    let about = about.child(who).child(bars).child(words);
     let ends = row().items_center().gap(6.0).children(chip).child(stop(theme));
     row().h(HEIGHT).items_center().gap(6.0).px(6.0).child(about).child(ends).children(others::view(app))
 }

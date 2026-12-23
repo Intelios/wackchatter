@@ -59,6 +59,58 @@ fn rows_are_ready_to_draw() {
 }
 
 #[test]
+fn everybody_is_listed_with_a_line_about_them() {
+    let folder = library();
+    let mut window = Window::new();
+    window.engine.send(Command::OpenLibrary(folder.path().join("library")));
+    // Names come first and faces when they have been read.
+    let view = window.until(|view| view.people.len() == 3 && view.people.iter().all(|one| one.who.portrait.is_some()));
+    let names: Vec<_> = view.people.iter().map(|one| (&*one.card, one.who.name.as_str())).collect();
+    let [mira, orsolya, archivist] = [0, 1, 2].map(|at| &view.people[at]);
+    assert_eq!(names[..2], [("Mira Vale.png", "Mira Vale"), ("Orsolya Reed.png", "Orsolya Reed")]);
+    assert_eq!(&*orsolya.intro, "Orsolya Reed captains the night ferry and has never once been early.");
+    assert_eq!((&*mira.facts.creator, &*mira.facts.version, mira.facts.tags.len()), ("WackChatter", "1.2", 3));
+    assert_eq!((&*archivist.facts.folder, archivist.facts.book), ("Small hours", false));
+    assert!(mira.facts.modified.is_some_and(|at| at > 1_700_000_000_000));
+
+    let line = view.chats.iter().find(|line| line.chat.id == "the-form").unwrap();
+    assert_eq!(line.chat.last, "The form is already on the desk. It has your name on it, Sam.");
+    assert!(std::sync::Arc::ptr_eq(&line.character, &archivist.who));
+
+    // Whoever you are is by the chat that opened.
+    let desk = window.until(|view| view.desk.personas.iter().filter(|one| one.who.portrait.is_some()).count() == 2);
+    let desk = &desk.desk;
+    assert_eq!(desk.persona.as_deref(), Some("sam"));
+    let sam = desk.personas.iter().find(|one| &*one.id == "sam").unwrap();
+    assert_eq!((&*sam.title(), &*sam.intro), ("Sam", "Sam rows out with the post twice a week."));
+    assert_eq!(desk.model, None);
+}
+
+#[test]
+fn a_character_is_gone_to_where_they_were_left() {
+    let folder = library();
+    let mut window = Window::new();
+    window.engine.send(Command::OpenLibrary(folder.path().join("library")));
+    window.chat(sample::LAMP_ROOM);
+    window.engine.send(Command::GoTo("Orsolya Reed.png".into()));
+    let last = window.until(|view| view.people.len() == 3 && !view.chats.is_empty()).chats.clone();
+    let last = last.iter().find(|line| &*line.chat.character == "Orsolya Reed.png").unwrap().chat.id.clone();
+    window.until_chat(|chat| *chat.chat == *last);
+
+    // Somebody new starts with their greeting, as whoever you are now.
+    window.engine.send(Command::CloseChat);
+    window.until(|view| view.chat.is_none());
+    window.engine.send(Command::PlayAs(Some("sam".into())));
+    window.until(|view| view.desk.persona.as_deref() == Some("sam") && *view.desk.recent == ["sam"]);
+    window.engine.send(Command::DeleteChat("the-form".into()));
+    window.engine.send(Command::GoTo("The Archivist.png".into()));
+    let chat = window.until_chat(|chat| &*chat.card == "The Archivist.png");
+    assert_eq!((chat.you.as_deref(), chat.persona.as_ref().unwrap().name.as_str()), (Some("sam"), "Sam"));
+    window.engine.send(Command::GoTo("Nobody at all.png".into()));
+    window.until(|view| view.problem.is_some());
+}
+
+#[test]
 fn only_a_row_that_changed_gets_a_new_number() {
     let folder = library();
     let mut window = Window::new();

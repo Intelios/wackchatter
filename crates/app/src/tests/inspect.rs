@@ -8,7 +8,7 @@ use wackchatter_library::sample::{LAMP_ROOM, LONG, LONG_EVENINGS};
 use super::replies::Real;
 use super::{copied, place, select};
 use crate::margin::Tool;
-use crate::popup::Popup;
+use crate::popup::{Pane, Popup};
 
 /// The reply before last of the long chat, and one from long ago.
 const NEWEST: &str = "m598:0";
@@ -117,7 +117,7 @@ fn the_keyboard_gets_to_every_button() {
     let field = real.field();
     real.window.click(&field);
     // On from the composer, and around to the island, which brings its wings out.
-    for name in ["Send", "Chats", "Inspect"] {
+    for name in ["Send", "Chats", "Switch persona", "Search everything", "Inspect"] {
         real.key(Key::Tab, false);
         real.draw(40);
         assert_eq!(focused(&real), name);
@@ -200,8 +200,8 @@ fn the_chat_is_the_same_one_beside_a_tool() {
 fn the_island_stays_clear_of_the_buttons_that_close_the_window() {
     let mut real = Real::inspecting_in((1280.0, 860.0));
     let left = |real: &Real, key: &str| real.place(key).expect("it is there")[0];
-    let rest = real.place("island at rest").unwrap();
-    assert!((rest[0] + rest[2] / 2.0 - 200.0).abs() < 1.0, "there is room for it in the middle: {rest:?}");
+    // There is no room for it in the middle of what is left of the chat.
+    assert!((left(&real, "island at rest") - 93.0).abs() < 1.5, "{}", left(&real, "island at rest"));
     real.window.click("chats");
     real.draw(60);
     assert!((left(&real, "island of chats") - 93.0).abs() < 1.5, "{}", left(&real, "island of chats"));
@@ -226,7 +226,7 @@ fn escape_closes_the_nearest_thing_first() {
     assert!(real.window.state.edits.is_empty() && real.tool().is_some());
     real.window.click("chats");
     real.draw(2);
-    assert_eq!(real.window.state.popup, Some(Popup::Chats));
+    assert_eq!(real.window.state.popup, Some(Popup::Island(Pane::Cast)));
     real.key(Key::Escape, false);
     assert!(real.window.state.popup.is_none() && real.tool().is_some());
     real.write("/");

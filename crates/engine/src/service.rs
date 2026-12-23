@@ -5,6 +5,7 @@
 
 mod chats;
 mod inspect;
+mod people;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -15,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tokio::runtime::Runtime;
-use wackchatter_library::{self as library, ChatSummary};
+use wackchatter_library::{self as library, ChatSummary, Pick};
 use wackchatter_story::dice::Formula;
 use wackchatter_story::prompt::{Guidance, Kind};
 use wackchatter_story::regex::Patterns;
@@ -30,7 +31,8 @@ use crate::cast::Shelf;
 use crate::inspect::{Inspection, Look};
 use crate::ledger::Ledger;
 use crate::open::Open;
-use crate::portrait::{Portrait, Portraits};
+use crate::people::{Person, Somebody};
+use crate::portrait::Portraits;
 use crate::reply::End;
 use crate::transcript::{Speaker, Transcript};
 
@@ -48,9 +50,15 @@ pub enum Command {
         to: PathBuf,
     },
     OpenChat(String),
-    /// Start over with a character, by the name of their card's file.
+    /// Open the chat last used with a character, by the name of their card's file, or a first one.
+    GoTo(String),
+    /// Start over with a character.
     NewChat(String),
     DeleteChat(String),
+    /// Nobody looks at a chat any more. Whatever is written in it goes on.
+    CloseChat,
+    /// Be this persona in whatever is started next, or nobody.
+    PlayAs(Option<String>),
     /// Something to do with a chat that is open.
     Chat {
         chat: Arc<str>,
@@ -120,6 +128,8 @@ pub struct View {
     pub library: Library,
     /// Every chat, the last one used first.
     pub chats: Arc<[ChatLine]>,
+    /// Every character, by name.
+    pub people: Arc<[Arc<Person>]>,
     pub chat: Option<Arc<Transcript>>,
     /// The replies of the chat on screen, while somebody inspects them.
     pub inspection: Option<Arc<Inspection>>,
@@ -168,16 +178,23 @@ pub enum State {
 pub struct Desk {
     pub commands: Vec<Snippet>,
     pub guidance: Guidance,
+    /// Every persona, by name.
     pub personas: Vec<Somebody>,
+    /// The ones used last, the last one first. Some may be gone by now.
+    pub recent: Vec<String>,
+    /// Who you are in whatever is started next. They may be gone too.
+    pub persona: Option<Arc<str>>,
+    /// The model chats are answered by.
+    pub model: Option<Picked>,
 }
 
-/// A persona in a list.
+/// A model somebody picked, as they would call it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Somebody {
-    pub id: String,
-    pub name: String,
-    /// What sets this version of them apart.
-    pub label: Option<String>,
+pub struct Picked {
+    pub pick: Pick,
+    pub name: Arc<str>,
+    /// What its connection is called, unless it was deleted.
+    pub connection: Option<String>,
 }
 
 /// The folders beside the library that the engine writes to.
@@ -202,8 +219,8 @@ enum Step {
     /// There is more of the reply with this number.
     More(u64),
     Ended(u64, End),
-    /// Portraits for the list of chats, by the names of the cards' files.
-    Faces(PathBuf, Vec<(String, Arc<Portrait>)>),
+    /// More portraits have been read, of people in this library.
+    Faces(PathBuf),
     Quit,
 }
 
@@ -285,9 +302,13 @@ struct Service {
 impl Service {
     fn new(shared: Arc<Shared>, steps: Sender<Step>, folders: Folders) -> Self {
         let counters = [Encoding::Cl100k, Encoding::O200k].map(|encoding| Arc::new(Counter::new(encoding)));
-        // Reading a word list takes longer than a prompt does, so it is done before anybody asks.
+        // Reading a word list or what is known about models takes longer than a prompt does, so it is
+        // done before anybody asks.
         let warm = Arc::clone(&counters[0]);
-        let _ = std::thread::Builder::new().name("words".into()).spawn(move || warm.text("a"));
+        let _ = std::thread::Builder::new().name("words".into()).spawn(move || {
+            wackcore::catalog::bundled_all();
+            warm.text("a");
+        });
         Self {
             shared,
             steps,
@@ -334,8 +355,8 @@ impl Service {
                         self.ended(number, end);
                         Ok(())
                     }
-                    Step::Faces(root, faces) => {
-                        self.meet(&root, faces);
+                    Step::Faces(root) => {
+                        self.meet(&root);
                         Ok(())
                     }
                     Step::Quit => break 'open,
@@ -365,8 +386,11 @@ impl Service {
             Command::OpenLibrary(root) => self.open_library(root)?,
             Command::CopyLibrary { from, to } => self.copy_library(from, to)?,
             Command::OpenChat(id) => self.open_chat(&id)?,
+            Command::GoTo(card) => self.go_to(&card)?,
             Command::NewChat(card) => self.new_chat(&card)?,
             Command::DeleteChat(id) => self.delete_chat(&id)?,
+            Command::CloseChat => self.look_away(),
+            Command::PlayAs(persona) => self.become_somebody(persona, true),
             Command::Chat { chat, act } => self.act(&chat, act)?,
             Command::Commands(edit) => {
                 self.set("quickCommands", |commands| snippets::edit(commands, Of::Commands, edit));
@@ -400,7 +424,7 @@ impl Service {
 
     fn open_library(&mut self, root: PathBuf) -> library::Result<()> {
         self.close();
-        let stock = match Stocked::new(root.clone()) {
+        let mut stock = match Stocked::new(root.clone()) {
             Ok(stock) => stock,
             Err(library::Error::NoLibrary(_)) => {
                 let from_3x = library::Library::from_3x();
@@ -412,9 +436,9 @@ impl Service {
                 return Ok(());
             }
         };
+        let background = Background::new(&stock.shelf.settings);
+        let desk = Arc::new(stock.desk(&self.portraits));
         self.shared.show(|view| {
-            let background = Background::new(&stock.shelf.settings);
-            let desk = Arc::new(desk(&stock.shelf));
             *view = View { library: Library::Open(root), background, desk, ..View::default() };
         });
         self.fetch_background(&stock.shelf);
@@ -425,10 +449,10 @@ impl Service {
             self.open_chat(&last)?;
         }
         if let Some(stock) = &mut self.stock {
-            stock.meet_everybody()?;
+            stock.meet_everybody(&self.portraits)?;
             self.fetch_faces();
         }
-        self.list();
+        self.show_people();
         Ok(())
     }
 
@@ -456,9 +480,8 @@ impl Service {
         let value = change(settings.get(key));
         if settings.set(key, value) {
             stock.settled = false;
-            let desk = Arc::new(desk(&stock.shelf));
             self.later();
-            self.shared.show(|view| view.desk = desk);
+            self.show_desk();
         }
     }
 
@@ -512,26 +535,13 @@ fn worth_doing(steps: Vec<Step>) -> Vec<Step> {
         .into_iter()
         .rev()
         .filter(|step| match step {
-            Step::Do(Command::OpenChat(_)) => later.insert(None),
+            Step::Do(Command::OpenChat(_) | Command::GoTo(_)) => later.insert(None),
             Step::More(number) => later.insert(Some(*number)),
             _ => true,
         })
         .collect();
     steps.reverse();
     steps
-}
-
-fn desk(shelf: &Shelf) -> Desk {
-    let personas = shelf.personas.iter().map(|persona| Somebody {
-        id: persona.id.clone(),
-        name: persona.name.clone(),
-        label: persona.variant_label.clone(),
-    });
-    Desk {
-        commands: Snippet::list(shelf.settings.get("quickCommands")),
-        guidance: shelf.settings.guidance(),
-        personas: personas.collect(),
-    }
 }
 
 /// Milliseconds since 1970.

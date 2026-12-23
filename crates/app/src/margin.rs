@@ -16,7 +16,26 @@ pub enum Tool {
     Inspect,
 }
 
+/// Which side of the chat a tool stands on: whoever and whatever a chat is made of on the left, and
+/// how it is written on the right.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
 impl Tool {
+    /// In the order the wings have them.
+    pub fn all() -> impl Iterator<Item = Self> {
+        [Self::Inspect].into_iter()
+    }
+
+    pub const fn side(self) -> Side {
+        match self {
+            Self::Inspect => Side::Right,
+        }
+    }
+
     pub const fn name(self) -> &'static str {
         match self {
             Self::Inspect => "Inspect",
@@ -73,13 +92,22 @@ impl Margin {
         }
     }
 
-    /// How much of it is left for the chat.
-    pub fn leaves(&self, window: f32) -> f32 {
-        window - self.width(window)
+    /// Where the rest begins, which is the chat's, and how wide that is.
+    pub fn room(&self, window: f32) -> (f32, f32) {
+        let width = self.width(window);
+        let left = if self.tool.is_some_and(|tool| tool.side() == Side::Left) { width } else { 0.0 };
+        (left, window - width)
     }
 }
 
 impl App {
+    /// Whether there is anything for a tool to show.
+    pub fn has(&self, tool: Tool) -> bool {
+        match tool {
+            Tool::Inspect => self.view.chat.is_some(),
+        }
+    }
+
     /// Opens a tool, or closes it if it is the one that is open.
     pub fn turn_tool(&mut self, tool: Tool) {
         self.open_tool((self.margin.tool != Some(tool)).then_some(tool));
@@ -87,16 +115,16 @@ impl App {
 
     pub fn open_tool(&mut self, tool: Option<Tool>) {
         let window = self.window.get();
-        let before = self.margin.leaves(window);
+        let (before, stood) = (self.margin.room(window), self.island.middle(self.stand()));
         self.margin.tool = tool;
-        let after = self.margin.leaves(window);
+        let (after, stands) = (self.margin.room(window), self.island.middle(self.stand()));
         // Everything is laid out for its new place at once, and only moves there: a chat whose lines broke anew in
         // every frame would be a lot to look at, and a lot to work out.
-        let from = |widest| [column(before, widest).0 - column(after, widest).0, 0.0];
+        let begins = |(left, room), widest| left + column(room, widest).0;
+        let from = |widest| [begins(before, widest) - begins(after, widest), 0.0];
         self.margin.messages.snap(from(COLUMN));
         self.margin.line.snap(from(crate::line::WIDEST));
-        let island = |room: f32| room / 2.0 + self.island.aside(room);
-        self.margin.island.snap([island(before) - island(after), 0.0]);
+        self.margin.island.snap([stood - stands, 0.0]);
         self.margin.line_down.snap(0.0);
         self.margin.apart = Apart::Set;
         self.wake();
@@ -123,9 +151,9 @@ impl App {
         }
     }
 
-    /// Without a chat there is nothing to stand beside.
+    /// Puts away what has nothing left to show.
     pub fn tend_margin(&mut self) {
-        if self.view.chat.is_none() && self.margin.tool.is_some() {
+        if self.margin.tool.is_some_and(|tool| !self.has(tool)) {
             self.open_tool(None);
         }
     }
@@ -172,29 +200,35 @@ pub fn view(app: &App, cx: &Cx<App>) -> Option<El> {
         .label(format!("Close {}", tool.name()))
         .on_press(|app: &mut App, _: &mut Tx| app.open_tool(None))
         .child(icon(&icons::CLOSE, icons::SMALL, theme.muted).group_color(theme.text));
-    let head = row().w_full().items_start().gap(12.0).pt(84.0).pr(22.0).pb(10.0).pl(48.0).child(title).child(close);
-    let insertion = Effect { offset: Vec2::new(24.0, 0.0), ..Effect::opacity(0.0) };
+    // What is on the chat's side of it, and what is on the window's.
+    let right = tool.side() == Side::Right;
+    let [before, after] = if right { [48.0, 22.0] } else { [22.0, 48.0] };
+    let head = row().w_full().items_start().gap(12.0).pt(84.0).pr(after).pb(10.0).pl(before);
+    let insertion = Effect { offset: Vec2::new(if right { 24.0 } else { -24.0 }, 0.0), ..Effect::opacity(0.0) };
+    let toward = if right { FRAC_PI_2 } else { -FRAC_PI_2 };
+    let edge = |here: bool| here.then_some(0.0);
     let whole = col()
         .key("margin")
-        .pin(None, Some(0.0), Some(0.0), Some(0.0))
+        .pin(edge(!right), Some(0.0), edge(right), Some(0.0))
         .w(app.margin.width(cx.window_width()))
-        .linear_gradient(FRAC_PI_2, [(0.0, shade.alpha(0.0)), (0.26, shade), (1.0, shade)])
+        .linear_gradient(toward, [(0.0, shade.alpha(0.0)), (0.26, shade), (1.0, shade)])
         .role("complementary")
         .label_static(tool.name())
         .on_escape(|app: &mut App, _: &mut Tx| app.open_tool(None))
         .transition(Transition { insertion, ..Transition::none() })
         .transition_motion(Curve::tween(0.55, GLIDE), Anim::INSTANT)
-        .child(hairline(app))
-        .child(head)
+        .child(hairline(app, right))
+        .child(head.child(title).child(close))
         .child(content.w_full().grow(1.0).min_h(0.0));
     Some(whole)
 }
 
 /// The line in the character's colour between the tool and the chat. It comes down from the top.
-fn hairline(app: &App) -> El {
+fn hairline(app: &App, right: bool) -> El {
     let color = app.look.theme.accent_line;
     let none = color.alpha(0.0);
-    el().pin(Some(26.0), Some(92.0), None, Some(40.0))
+    let from = |here: bool| here.then_some(26.0);
+    el().pin(from(right), Some(92.0), from(!right), Some(40.0))
         .w(1.0)
         .origin(0.5, 0.0)
         .live_h_frac(app.margin.line_down.smooth_with(Curve::tween(0.8, SETTLE)))

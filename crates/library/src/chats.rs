@@ -44,6 +44,8 @@ pub struct ChatSummary {
     pub created: i64,
     pub modified: i64,
     pub messages: usize,
+    /// How its last message starts.
+    pub last: String,
 }
 
 impl Chats {
@@ -71,7 +73,9 @@ impl Chats {
     pub fn list(&self) -> Result<Vec<ChatSummary>> {
         let mut query = self.database.prepare_cached(
             "SELECT id, character_id, title, created, modified,
-                    (SELECT count(*) FROM messages WHERE chat_id = chats.id)
+                    (SELECT count(*) FROM messages WHERE chat_id = chats.id),
+                    (SELECT substr(json_extract(swipes, '$[' || swipe_id || ']'), 1, 200)
+                       FROM messages WHERE chat_id = chats.id ORDER BY position DESC LIMIT 1)
                FROM chats WHERE kind = 'direct' ORDER BY modified DESC, id",
         )?;
         let rows = query.query_map([], |row| {
@@ -82,6 +86,7 @@ impl Chats {
                 created: whole(row, 3)?,
                 modified: whole(row, 4)?,
                 messages: usize::try_from(row.get::<_, i64>(5)?).unwrap_or(0),
+                last: row.get::<_, Option<String>>(6)?.unwrap_or_default(),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)

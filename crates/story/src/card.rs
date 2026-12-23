@@ -211,6 +211,32 @@ pub fn intro(description: &str) -> String {
     }
 }
 
+/// Fills the names into a text that stands on its own in a list, and nothing else: a dice roll in it
+/// would come out differently every time somebody looks.
+pub fn named(text: &str, character: &str, you: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find("{{") {
+        let inside = rest[open + 2..].split_once("}}");
+        let name = inside.and_then(|(word, _)| match js::trim(word).to_ascii_lowercase().as_str() {
+            "char" | "bot" => Some(character),
+            "user" => Some(you),
+            _ => None,
+        });
+        let (Some(name), Some((_, after))) = (name, inside) else {
+            // `{{{char}}}` is a macro one brace further along.
+            out.push_str(&rest[..=open]);
+            rest = &rest[open + 1..];
+            continue;
+        };
+        out.push_str(&rest[..open]);
+        out.push_str(name);
+        rest = after;
+    }
+    out.push_str(rest);
+    out
+}
+
 /// One changelog entry: it has to say something, and a label has to be text.
 fn update(entry: &Value) -> Option<Value> {
     let mut entry = entry.as_object()?.clone();
@@ -309,6 +335,14 @@ mod tests {
             ),
             Some(json!([{ "text": "Renamed", "by": "me" }, { "label": "1.1", "text": "x" }]))
         );
+    }
+
+    #[test]
+    fn only_names_are_filled_into_a_list() {
+        let named = |text| named(text, "Mira", "Wren");
+        assert_eq!(named("{{char}} keeps {{ User }}'s lamp. {{Bot}}!"), "Mira keeps Wren's lamp. Mira!");
+        assert_eq!(named("{{random::a::b}} {{{char}}} {{user"), "{{random::a::b}} {Mira} {{user");
+        assert_eq!(named("nothing to fill"), "nothing to fill");
     }
 
     #[test]

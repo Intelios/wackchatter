@@ -5,7 +5,7 @@ mod common;
 
 use std::sync::Arc;
 
-use common::{Desk, KEY};
+use common::{Desk, KEY, change};
 use serde_json::{Value, json};
 use wackchatter_engine::{Act, Command, Ending, Stage, State};
 use wackchatter_library::sample::{FERRY_LOG, LAMP_ROOM, LONG_EVENINGS};
@@ -401,6 +401,25 @@ fn what_people_do_is_written_down() {
         (&json!("sam"), &json!("Be brief."))
     );
     assert_eq!(desk.settings()["personaId"], "sam");
+}
+
+#[test]
+fn the_model_is_called_by_its_name() {
+    let mut desk = Desk::new(LAMP_ROOM, &json!({}));
+    let model = desk.window.view.desk.model.clone().unwrap();
+    assert_eq!((&*model.name, model.connection.as_deref()), ("up", Some("Here")), "one nobody knows goes by its id");
+    // Who you are came with the chat, and is written down a moment later.
+    while desk.settings()["personaId"] != "wren" {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    change(
+        &desk.root().join("settings.json"),
+        &json!({ "models": { "chat": { "connectionId": "gone", "modelId": "anthropic/claude-opus-5.6" } } }),
+    );
+    desk.window.act(Act::Reload);
+    let model = desk.window.until(|view| view.desk.model.as_ref().is_some_and(|model| &*model.name != "up"));
+    let model = model.desk.model.as_ref().unwrap();
+    assert_eq!((&*model.name, &model.connection), ("Claude Opus 5.6", &None));
 }
 
 #[test]

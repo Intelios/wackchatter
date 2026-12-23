@@ -85,6 +85,7 @@ fn spec() -> AppSpec<App> {
     spec.families = fonts::FAMILIES;
     spec.scenes = scenes::SCENES;
     spec.poll = Some(|app, _, tx| app.poll(tx));
+    spec.on_key = Some(App::key);
     spec
 }
 
@@ -97,21 +98,22 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
     cx.web_focus();
     cx.keyboard_focus_only();
     cx.help_look(popup::help(&app.look.theme));
+    let (left, room) = app.margin.room(cx.window_width());
+    let page = col().w(room).ml(left).h_full();
     let page = match &app.view.chat {
         Some(chat) => {
             let messages = glides(chat::view(app, chat, cx), &app.margin.messages);
-            let line = glides(line::view(app, chat, cx), &app.margin.line);
-            let room = app.margin.leaves(cx.window_width());
-            col().w(room).h_full().child(messages).child(line)
+            page.child(messages).child(glides(line::view(app, chat, cx), &app.margin.line))
         }
-        None => col().w_full().h_full().child(welcome::view(app)),
+        None => page.child(welcome::view(app)),
     };
     // Whatever comes and goes before it, it stays the same page, and isn't laid out and faded in anew.
     let page = page.key("page");
     // The island and the margin come before the chat and are painted over it. A screen reader then reads the window
     // from the top, and macOS, which takes the first thing it finds under the pointer, finds the island and not the
     // chat behind it. A menu can't do the same: it is laid out with what it hangs from, so it has to come later.
-    let under_list = (app.popup == Some(popup::Popup::Chats)).then(|| popup::beneath(app)).flatten();
+    let open = matches!(app.popup, Some(popup::Popup::Island(_)));
+    let under_island = open.then(|| popup::beneath(app)).flatten();
     let menus = [chat::more(app)].into_iter().flatten().chain(line::over(app, cx));
     el().w_full()
         .h_full()
@@ -120,6 +122,6 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
         .children(margin::view(app, cx).map(|margin| margin.paint_order(1)))
         .child(page)
         .child(backdrop::wash().key("wash"))
-        .children(under_list.map(|el| el.key("under the list").paint_order(2)))
+        .children(under_island.map(|el| el.key("under the island").paint_order(2)))
         .children(menus.map(|menu| menu.paint_order(4)))
 }
