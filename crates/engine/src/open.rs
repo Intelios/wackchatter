@@ -41,6 +41,8 @@ pub(crate) struct Open {
     pub drafted: Option<Drafted>,
     /// Why nothing can be sent.
     blocked: Option<Arc<str>>,
+    /// What it goes on without, because it couldn't be read.
+    pub problem: Option<Arc<str>>,
     /// Something came of a reply while nobody was looking.
     pub unseen: bool,
 }
@@ -87,6 +89,7 @@ impl Open {
             trouble: None,
             drafted: None,
             blocked: None,
+            problem: None,
             unseen: false,
         };
         open.meet(&cast, shelf, portraits);
@@ -98,6 +101,8 @@ impl Open {
     pub fn meet(&mut self, cast: &Cast, shelf: &Shelf, portraits: &Portraits) {
         self.scene = cast.scene(&self.chat, &shelf.settings);
         self.blocked = blocked(cast, shelf).map(Into::into);
+        let problems = cast.problems.iter().map(ToString::to_string);
+        self.problem = problems.reduce(|all, one| format!("{all} {one}")).map(Into::into);
         self.speakers = speakers(&self.chat, cast, shelf, portraits);
         self.intro = intro(&self.scene.fill(&self.scene.environment.description, "description")).into();
     }

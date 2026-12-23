@@ -1,10 +1,13 @@
 //! The island: what it says, and what joins it.
 
 use rune::Key;
+use serde_json::json;
 use wackchatter_engine::{Command, State};
 use wackchatter_library::sample::{FERRY_LOG, LAMP_ROOM};
 
 use super::replies::Real;
+use crate::island::Notice;
+use crate::margin::Tool;
 use crate::popup::Popup;
 
 impl Real {
@@ -89,6 +92,27 @@ fn what_just_happened_is_told_for_a_moment() {
     real.home.provider.asked().refuse("404 Not Found", "No such model.");
     real.until_chat(|chat| chat.trouble.is_some());
     assert!(real.told());
+}
+
+#[test]
+fn a_long_notice_stays_inside_its_pill() {
+    let mut real = Real::sized(LAMP_ROOM, &json!({}), (1280.0, 860.0));
+    // A path has nowhere to break, and beside a tool there is even less room for it.
+    let why = format!("/Users/somebody/{}/Rumours.json is damaged: {}", "folder/".repeat(12), "and so on ".repeat(12));
+    for tool in [None, Some(Tool::Inspect)] {
+        real.window.update(|app, tx| {
+            app.open_tool(tool);
+            app.tell(Notice::problem(&why.as_str().into()), tx.clock());
+        });
+        real.draw(90);
+        let pill = real.place("notice").expect("a notice");
+        let elements = real.window.elements();
+        let words = elements.iter().find(|one| one.text.as_ref().is_some_and(|text| text.contains("Rumours")));
+        let words = words.expect("what it says").rect;
+        assert!(pill[2] <= 560.0 && words[3] > 30.0, "{pill:?} {words:?}");
+        assert!(words[0] > pill[0] && words[0] + words[2] < pill[0] + pill[2] - 30.0, "{pill:?} {words:?}");
+        assert!(words[1] > pill[1] && words[1] + words[3] < pill[1] + pill[3], "{pill:?} {words:?}");
+    }
 }
 
 #[test]

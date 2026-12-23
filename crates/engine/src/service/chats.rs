@@ -205,11 +205,19 @@ impl Service {
         let current = self.current.clone();
         // Whatever nothing more will come of can be read again.
         self.open.retain(|open| Some(&open.chat.id) == current.as_ref() || !open.is_done());
-        self.shared.show(|view| view.problem = None);
         self.show();
+        self.warn();
         if seen {
             self.list();
         }
+    }
+
+    /// Says what couldn't be read for the chat on screen, now that it is there. Whatever went wrong
+    /// before it is over.
+    fn warn(&self) {
+        let open = self.open.iter().find(|open| Some(&open.chat.id) == self.current.as_ref());
+        let problem = open.and_then(|open| open.problem.clone());
+        self.shared.show(|view| view.problem = problem);
     }
 
     /// Puts a chat into the library that isn't in it yet, and opens it.
@@ -349,6 +357,7 @@ impl Service {
         self.set("personaId", |_| persona.into());
         self.read_again(at);
         self.touched(at);
+        self.warn();
     }
 
     /// Reads everybody in a chat from their files, and draws it with them.
@@ -599,11 +608,5 @@ fn picked(shelf: &Shelf) -> Result<(Pick, Connection), String> {
 
 /// Why there can be no reply in a chat, in words for whoever would like one.
 pub(crate) fn blocked(cast: &Cast, shelf: &Shelf) -> Option<String> {
-    if cast.character.is_none() {
-        return Some("This character's card isn't in your library any more.".into());
-    }
-    if cast.preset.is_none() {
-        return Some("Choose a preset to start writing.".into());
-    }
-    picked(shelf).err()
+    cast.lacks.map(Into::into).or_else(|| picked(shelf).err())
 }

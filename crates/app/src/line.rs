@@ -661,7 +661,8 @@ fn guides(guides: &[Snippet], open: bool, theme: &Theme) -> Option<El> {
 /// Why what was typed went nowhere.
 fn trouble(line: &Line, theme: &Theme) -> Option<El> {
     let why = line.trouble.as_deref()?;
-    let why = text(why.to_owned()).font(body(13.5, 400.0)).color(theme.soft).wrap().min_w(0.0);
+    let why = text(why.to_owned()).font(body(13.5, 400.0)).color(theme.soft);
+    let why = why.wrap().wrap_anywhere().shrink().min_w(0.0);
     let trouble = row().key("trouble").role("alert").w_full().items_center().gap(8.0).mb(10.0);
     Some(trouble.child(icon(&icons::ALERT, icons::SMALL, theme.danger)).child(why))
 }

@@ -97,6 +97,18 @@ fn the_field_is_as_high_as_what_is_in_it() {
 }
 
 #[test]
+fn why_something_did_not_work_takes_as_many_lines_as_it_needs() {
+    let mut real = Real::new(LAMP_ROOM);
+    real.send(&format!("/{}", "nope".repeat(60)));
+    real.draw(30);
+    let row = real.place("trouble").expect("why it didn't work");
+    let elements = real.window.elements();
+    let words = elements.iter().find(|one| one.text.as_ref().is_some_and(|text| text.contains("nopenope")));
+    let words = words.expect("the words").rect;
+    assert!(words[3] > 30.0 && words[0] + words[2] <= row[0] + row[2] + 0.5, "{row:?} {words:?}");
+}
+
+#[test]
 fn a_reply_is_stopped_and_what_there_is_stays() {
     let mut real = Real::new(LAMP_ROOM);
     real.send("Go on.");

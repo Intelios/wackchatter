@@ -48,13 +48,23 @@ pub struct Cast {
     books: Vec<(Owner, String, Book)>,
     /// What couldn't be read. A chat goes on without it, and nobody should have to guess why.
     pub problems: Vec<Error>,
+    /// What there can be no reply without, in words for whoever would like one.
+    pub lacks: Option<&'static str>,
 }
 
 impl Cast {
     pub fn read(chat: &Chat, shelf: &Shelf) -> Self {
         let mut cast = Self::default();
-        cast.character = cast.found(shelf.library.character(&chat.character));
-        cast.preset = shelf.settings.preset().and_then(|id| cast.found(shelf.library.preset(id)));
+        let character = shelf.library.character(&chat.character);
+        let preset = shelf.settings.preset().map_or(Ok(None), |id| shelf.library.preset(id));
+        cast.lacks = match (&character, &preset) {
+            (Err(_), _) => Some("This character's card can't be read."),
+            (Ok(None), _) => Some("This character's card isn't in your library any more."),
+            (_, Err(_)) => Some("Your preset can't be read. Choose another one."),
+            (_, Ok(None)) => Some("Choose a preset to start writing."),
+            _ => None,
+        };
+        (cast.character, cast.preset) = (cast.found(character), cast.found(preset));
         if let Sender::Persona(id) = chat.persona() {
             cast.persona = shelf.personas.iter().find(|persona| persona.id == id).cloned();
         }

@@ -96,3 +96,42 @@ fn problems_are_told_in_words() {
     let view = window.until(|view| view.library == Library::Open(to.clone()));
     assert!(view.problem.is_none());
 }
+
+#[test]
+fn what_a_chat_goes_on_without_is_told_when_it_opens() {
+    let folder = library();
+    let root = folder.path().join("library");
+    let damage = |file: &str| {
+        std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+        std::fs::write(root.join(file), "{ not json").unwrap();
+    };
+    let settings: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("settings.json")).unwrap()).unwrap();
+    let mut settings = settings.as_object().unwrap().clone();
+    settings.insert("globalLorebooks".into(), serde_json::json!(["Rumours"]));
+    std::fs::write(root.join("settings.json"), serde_json::Value::Object(settings.clone()).to_string()).unwrap();
+    damage("lorebooks/Rumours.json");
+
+    // A book is missed, and nothing stops because of it.
+    let mut window = Window::new();
+    window.engine.send(Command::OpenLibrary(root.clone()));
+    let chat = window.chat(sample::LAMP_ROOM);
+    let view = window.until(|view| view.problem.is_some());
+    assert!(view.problem.as_ref().unwrap().contains("Rumours.json is damaged"), "{:?}", view.problem);
+    assert_eq!(chat.blocked.as_deref(), Some("Choose a chat model to start writing."));
+
+    // Without its preset or its card there is nothing to send, and it says which of them it is.
+    let preset = settings["presetId"].as_str().unwrap();
+    damage(&format!("presets/{preset}.json"));
+    window.act(Act::Reload);
+    let chat = window.until_chat(|chat| chat.blocked.as_deref() != Some("Choose a chat model to start writing."));
+    assert_eq!(chat.blocked.as_deref(), Some("Your preset can't be read. Choose another one."));
+    window.until(|view| view.problem.as_ref().is_some_and(|told| told.contains(preset) && told.contains("Rumours")));
+    damage(&format!("characters/{}", chat.card));
+    window.act(Act::Reload);
+    window.until_chat(|chat| chat.blocked.as_deref() == Some("This character's card can't be read."));
+
+    // Another chat has nothing to do with the card, and what is told follows the chat.
+    window.chat(sample::FERRY_LOG);
+    window.until(|view| view.problem.as_ref().is_some_and(|told| !told.contains(&*chat.card)));
+}

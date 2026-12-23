@@ -192,7 +192,7 @@ impl Notice {
         Self { sign: &icons::ALERT, title: "Reply failed", text, bad: true, stays: false }
     }
 
-    fn problem(why: &Arc<str>) -> Self {
+    pub fn problem(why: &Arc<str>) -> Self {
         Self { sign: &icons::ALERT, title: "", text: Arc::clone(why), bad: true, stays: true }
     }
 }
@@ -383,7 +383,8 @@ fn notice(app: &App, room: f32) -> Option<El> {
     let bold = TextStyle { weight: 600.0, ..words };
     let title = (!title.is_empty()).then(|| text(*title).font(bold).color(theme.text).nowrap());
     let dot = (title.is_some() && !more.is_empty()).then(|| text(" · ").font(words).color(theme.soft).nowrap());
-    let more = (!more.is_empty()).then(|| text(&**more).font(words).color(theme.soft).wrap().min_w(0.0));
+    let said = |more: &str| text(more).font(words).color(theme.soft).wrap().wrap_anywhere().shrink().min_w(0.0);
+    let more = (!more.is_empty()).then(|| said(more));
     let close = stays.then(|| {
         el().w(24.0)
             .h(24.0)
