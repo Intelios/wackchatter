@@ -246,6 +246,7 @@ impl Open {
             kind: reply.kind,
             marks,
             row: row.map(|row| Arc::new(numbered(row))),
+            draft: reply.place.is_none().then(|| reply.text(&arrived.text).into()),
             stage,
             words: js::words(if stage == Stage::Thinking { &arrived.thoughts } else { &arrived.text }),
             whole: reply.whole,

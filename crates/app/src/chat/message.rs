@@ -5,8 +5,8 @@ use std::f32::consts::PI;
 use std::sync::Arc;
 
 use rune::{
-    Align, Anim, Color, Cursor, Curve, Cycle, Effect, El, Icon, ScrollSpec, Spring, TextEdit, TextStyle, Transition,
-    Tx, Vec2, col, el, oklcha, row, text,
+    Align, Anim, Color, Cursor, Curve, Cycle, Easing, Effect, El, Icon, ScrollSpec, Spring, TextEdit, TextStyle,
+    Transition, Tx, Vec2, col, el, oklcha, row, text,
 };
 use wackchatter_engine::{Act, Ending, HiddenBy, Reasoning, Row};
 use wackchatter_story::prompt::Kind;
@@ -51,6 +51,8 @@ pub struct Stance {
     pub unfolded: bool,
     /// It has something to come in with.
     pub turned: Option<Turn>,
+    /// Somebody jumped to it, and it is lit, or was and fades.
+    pub lit: Option<bool>,
     /// Another press deletes it.
     pub armed: bool,
 }
@@ -188,16 +190,34 @@ pub fn piece(said: &Arc<Row>, n: usize, stance: &Stance, edits: Edits<'_>, sight
         let above = if said.yours { TOOLS_ABOVE } else { TOOLS_ABOVE.max(after) };
         inside = inside.child(tools(said, stance, theme).mt(above));
     }
-    let whole = placed(said, first, last, inside, theme);
+    let whole = placed(said, first, last, stance.lit, inside, theme);
     match stance.turned.filter(|turn| turn.way == Way::Said) {
         Some(turn) => col().w_full().child(turn.arrive(whole)),
         None => whole,
     }
 }
 
+/// How long a message takes to go dark again.
+pub const FADES: f32 = 1.2;
+
+/// The light behind a message somebody jumped to.
+fn flash(lit: bool, first: bool, last: bool, theme: &Theme) -> El {
+    const CORNER: f32 = 14.0;
+    let (top, bottom) = (if first { CORNER } else { 0.0 }, if last { CORNER } else { 0.0 });
+    let motion = if lit { Anim::INSTANT } else { Anim::new(Curve::tween(FADES, Easing::EASE)) };
+    el().key("flash")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .corners([top, top, bottom, bottom])
+        .fill(theme.accent_soft)
+        .opacity(if lit { 1.0 } else { 0.0 })
+        .opacity_motion(motion)
+        .inert()
+}
+
 /// Puts a piece of a message where it goes: beside its face, or further down where there is none.
-pub fn placed(said: &Row, first: bool, last: bool, inside: El, theme: &Theme) -> El {
-    let mut whole = row().w_full().items_start().hover_group_shared(&*said.id);
+pub fn placed(said: &Row, first: bool, last: bool, lit: Option<bool>, inside: El, theme: &Theme) -> El {
+    let flash = lit.map(|lit| flash(lit, first, last, theme));
+    let mut whole = row().w_full().items_start().hover_group_shared(&*said.id).children(flash);
     if first {
         let faded = if said.hidden.is_some() { HIDDEN } else { 1.0 };
         let portrait = face(theme, said.speaker.portrait.as_deref(), &said.name, said.yours, Size::MEDIUM);

@@ -10,13 +10,13 @@ use wackchatter_engine::{Command, Live, Row, Stage, Transcript, View};
 use wackchatter_library::sample::LAMP_ROOM;
 use wackchatter_story::prompt::Kind;
 
+use super::FRAME;
 use super::common::Home;
 use crate::app::App;
 use crate::chat::Way;
 use crate::scenes::SCENES;
 
 const SIZE: (f32, f32) = (1680.0, 1050.0);
-const FRAME: f64 = 1.0 / 60.0;
 
 /// A chat whose last message is a long reply, in several pieces: once with all of it there and still
 /// being written, and once finished.
@@ -41,6 +41,7 @@ fn writing(finished: &View, last: &Arc<Row>) -> View {
         number: 1,
         kind: Kind::Send,
         row: Some(Arc::clone(last)),
+        draft: None,
         marks: (0..last.pieces.len() as u64).collect(),
         stage: Stage::Writing,
         words: 1,
@@ -58,11 +59,10 @@ fn window(view: View) -> Runtime<App> {
 }
 
 /// Draws this many frames, and says where every text of the last reply was in each.
-fn frames(window: &mut Runtime<App>, clock: &mut f64, count: usize, reply: &str) -> Vec<Vec<(String, f32)>> {
+fn frames(window: &mut Runtime<App>, count: usize, reply: &str) -> Vec<Vec<(String, f32)>> {
     let mut drawn = Vec::new();
     for _ in 0..count {
-        *clock += FRAME;
-        window.frame(*clock);
+        window.frame(FRAME);
         let elements = window.elements();
         let texts = elements.iter().filter_map(|element| {
             // The first piece is called what the message is, and the others have their number added.
@@ -76,8 +76,8 @@ fn frames(window: &mut Runtime<App>, clock: &mut f64, count: usize, reply: &str)
 }
 
 /// Where everything of the reply is in one more frame.
-fn next(window: &mut Runtime<App>, clock: &mut f64, reply: &str) -> Vec<(String, f32)> {
-    frames(window, clock, 1, reply).pop().expect("a frame")
+fn next(window: &mut Runtime<App>, reply: &str) -> Vec<(String, f32)> {
+    frames(window, 1, reply).pop().expect("a frame")
 }
 
 #[test]
@@ -86,12 +86,12 @@ fn a_finished_reply_stays_where_it_was() {
     let reply = finished.chat.as_ref().unwrap().rows[2].id.to_string();
     // Read at its end, and further up.
     for up in [0.0, 300.0] {
-        let (mut window, mut clock) = (window(writing.clone()), 0.0);
-        frames(&mut window, &mut clock, 60, &reply);
+        let mut window = window(writing.clone());
+        frames(&mut window, 60, &reply);
         window.wheel_xy(800.0, 500.0, 0.0, up);
-        frames(&mut window, &mut clock, 60, &reply);
+        frames(&mut window, 60, &reply);
         assert_eq!(window.scroll_at_bottom(&reply), Some(up == 0.0));
-        let before = next(&mut window, &mut clock, &reply);
+        let before = next(&mut window, &reply);
 
         window.update_if(|app, tx| {
             app.show(finished.clone());
@@ -99,7 +99,7 @@ fn a_finished_reply_stays_where_it_was() {
             true
         });
         // At its end, it makes room for the buttons under it.
-        let settled = next(&mut window, &mut clock, &reply);
+        let settled = next(&mut window, &reply);
         let moved: Vec<_> = before
             .iter()
             .zip(&settled)
@@ -111,7 +111,7 @@ fn a_finished_reply_stays_where_it_was() {
         assert!(before.len() == settled.len() && moved.iter().all(|by| (by - moved[0]).abs() < 0.01), "{moved:?}");
         assert!(if up == 0.0 { (30.0..50.0).contains(&moved[0]) } else { moved[0] == 0.0 }, "{moved:?}");
         // The threads that measure it find nothing else.
-        for later in frames(&mut window, &mut clock, 60, &reply) {
+        for later in frames(&mut window, 60, &reply) {
             assert_eq!(later, settled);
         }
     }
@@ -132,18 +132,18 @@ fn the_end_of_a_growing_reply_stays_in_view_unless_somebody_scrolled_up() {
     };
     let reply = writing.chat.as_ref().unwrap().live.as_ref().unwrap().row.as_ref().unwrap().id.to_string();
     for up in [0.0, 200.0] {
-        let (mut window, mut clock) = (window(live(1)), 0.0);
-        frames(&mut window, &mut clock, 60, &reply);
+        let mut window = window(live(1));
+        frames(&mut window, 60, &reply);
         window.wheel_xy(800.0, 500.0, 0.0, up);
-        frames(&mut window, &mut clock, 60, &reply);
-        let before = next(&mut window, &mut clock, &reply);
+        frames(&mut window, 60, &reply);
+        let before = next(&mut window, &reply);
         window.update_if(|app, tx| {
             app.show(live(2));
             tx.instant();
             true
         });
         for _ in 0..10 {
-            let now = next(&mut window, &mut clock, &reply);
+            let now = next(&mut window, &reply);
             assert_eq!(window.scroll_at_bottom(&reply), Some(up == 0.0));
             if up > 0.0 {
                 assert_eq!(now[..before.len()], before);
@@ -153,40 +153,38 @@ fn the_end_of_a_growing_reply_stays_in_view_unless_somebody_scrolled_up() {
 }
 
 /// The window with a real engine behind it, on a made-up library with a provider of its own.
-struct Real {
-    window: Runtime<App>,
-    clock: f64,
-    home: Home,
+pub struct Real {
+    pub window: Runtime<App>,
+    pub home: Home,
     woken: Receiver<()>,
 }
 
 impl Real {
-    fn new(chat: &str) -> Self {
+    pub fn new(chat: &str) -> Self {
         Self::with(chat, &json!({ "revealReplies": "live" }))
     }
 
-    fn with(chat: &str, settings: &Value) -> Self {
+    pub fn with(chat: &str, settings: &Value) -> Self {
         let home = Home::new(settings);
         let (wake, woken) = channel();
         let mut app = App::new();
         app.start(Some(home.root()), home.folders(), Arc::new(move || _ = wake.send(())));
         app.send(Command::OpenChat(chat.into()));
         let window = crate::spec().with_init(move || app).headless_runtime(SIZE, Env::new(true, 2.0));
-        let mut real = Self { window, clock: 0.0, home, woken };
+        let mut real = Self { window, home, woken };
         real.until(|app| app.view.chat.as_ref().is_some_and(|open| *open.chat == *chat));
         real.draw(30);
         real
     }
 
-    fn draw(&mut self, frames: usize) {
+    pub fn draw(&mut self, frames: usize) {
         for _ in 0..frames {
-            self.clock += FRAME;
-            self.window.frame(self.clock);
+            self.window.frame(FRAME);
         }
     }
 
     /// Goes on until this is so.
-    fn until(&mut self, ready: impl Fn(&App) -> bool) {
+    pub fn until(&mut self, ready: impl Fn(&App) -> bool) {
         let start = Instant::now();
         loop {
             self.draw(1);
@@ -198,11 +196,11 @@ impl Real {
         }
     }
 
-    fn until_chat(&mut self, ready: impl Fn(&Transcript) -> bool) {
+    pub fn until_chat(&mut self, ready: impl Fn(&Transcript) -> bool) {
         self.until(|app| app.view.chat.as_ref().is_some_and(|chat| ready(chat)));
     }
 
-    fn chat(&self) -> &Transcript {
+    pub fn chat(&self) -> &Transcript {
         self.window.state.view.chat.as_ref().expect("a chat")
     }
 
@@ -211,12 +209,12 @@ impl Real {
     }
 
     /// Presses a button of a message.
-    fn press(&mut self, message: &str, button: &str) {
+    pub fn press(&mut self, message: &str, button: &str) {
         self.window.click_by_role_in(message, "button", button);
         self.draw(2);
     }
 
-    fn key(&mut self, key: Key, cmd: bool) {
+    pub fn key(&mut self, key: Key, cmd: bool) {
         self.window.key(KeyEvent { key, mods: Mods { cmd, ..Mods::default() } });
         self.draw(1);
     }

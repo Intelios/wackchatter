@@ -55,11 +55,8 @@ pub enum Command {
     },
     /// Change the quick commands.
     Commands(Edit),
-    /// Change how replies are guided. Nothing puts a setting back to what it was at first.
-    Guidance {
-        key: &'static str,
-        value: Option<Value>,
-    },
+    /// Change how replies are guided.
+    Guidance(Guidance),
 }
 
 /// What can be done in a chat.
@@ -364,14 +361,7 @@ impl Service {
             Command::Commands(edit) => {
                 self.set("quickCommands", |commands| snippets::edit(commands, Of::Commands, edit));
             }
-            Command::Guidance { key, value } => self.set("guidance", |guidance| {
-                let mut guidance = guidance.and_then(Value::as_object).cloned().unwrap_or_default();
-                match value {
-                    Some(value) => _ = guidance.insert(key.into(), value),
-                    None => _ = guidance.shift_remove(key),
-                }
-                guidance.into()
-            }),
+            Command::Guidance(new) => self.set("guidance", |guidance| new.write(guidance)),
         }
         Ok(())
     }

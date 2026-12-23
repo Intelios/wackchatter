@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use rune::{
-    Align, Anim, Cursor, Curve, Effect, El, Icon, Shadow, Side, Transition, Tx, Vec2, col, el, oklcha, row, text,
+    Align, Anim, Cursor, Curve, Effect, El, HelpLook, Icon, Shadow, Side, Transition, Tx, Vec2, col, el, oklcha, row,
+    text,
 };
 
 use crate::app::App;
@@ -17,6 +18,11 @@ pub enum Popup {
     Chats,
     /// What else can be done with a message.
     More(Arc<str>),
+    /// Quick commands, to pick one and to change them.
+    Commands,
+    EditCommands,
+    /// What goes with every reply of the chat.
+    Guides,
 }
 
 /// How it comes in. It is simply gone when it closes.
@@ -45,11 +51,35 @@ pub fn shadow() -> Shadow {
     Shadow { y: 18.0, blur: 50.0, spread: -12.0, color: oklcha(0.0, 0.0, 0.0, 0.6), ..Shadow::default() }
 }
 
+/// The shadow under what opens as the island does.
+fn deep() -> Shadow {
+    Shadow { y: 24.0, blur: 60.0, spread: -10.0, color: oklcha(0.0, 0.0, 0.0, 0.8), ..Shadow::default() }
+}
+
+/// What says more about something under the pointer.
+pub fn help(theme: &Theme) -> HelpLook {
+    HelpLook::system(true)
+        .fill(theme.island)
+        .ink(theme.soft)
+        .ring(1.0, theme.line)
+        .radius(8.0)
+        .padding(9.0, 4.0)
+        .font(body(12.0, 400.0))
+        .max_width(Some(320.0))
+        .gap(10.0)
+        .delay(0.3)
+}
+
+/// Something with a page of its own, made as the island is.
+pub fn sheet(theme: &Theme, width: f32, room: f32) -> El {
+    col().w(width).padding(room).radius(20.0).fill(theme.island).border(1.0, theme.line_strong).box_shadow(deep())
+}
+
 /// Things to do, one under another.
 pub fn menu(theme: &Theme, choices: impl IntoIterator<Item = El>) -> El {
     col()
         .w(220.0)
-        .padding(4.0)
+        .padding(5.0)
         .radius(16.0)
         .fill(theme.solid)
         .border(1.0, theme.line_strong)

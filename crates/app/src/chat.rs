@@ -6,6 +6,7 @@
 mod blocks;
 mod copying;
 mod editor;
+mod ink;
 mod live;
 mod message;
 mod plan;
@@ -21,11 +22,13 @@ use wackchatter_engine::{Act, Row, Transcript};
 use wackchatter_story::prompt::Kind;
 
 pub use self::editor::{Edit, name as field_of};
+pub use self::ink::inked;
 pub use self::live::dots_width;
 use self::message::{Edits, Sight, Stance, Wait, piece};
-pub use self::message::{Part, Turn, Way, more_of};
+pub use self::message::{FADES, Part, Turn, Way, more_of};
 use self::plan::Place;
 pub use self::plan::Plan;
+pub use self::words::Voice;
 #[cfg(test)]
 pub use self::words::balanced;
 use crate::app::App;
@@ -116,7 +119,8 @@ fn column(cx: &Cx<App>) -> f32 {
     (cx.window_width() - 2.0 * BESIDE).min(COLUMN)
 }
 
-fn name(chat: &Transcript) -> String {
+/// What its page is called.
+pub fn name(chat: &Transcript) -> String {
     format!("chat-{}", chat.chat)
 }
 
@@ -172,6 +176,7 @@ fn build(app: &App, place: usize) -> El {
         growing: false,
         unfolded: app.unfolded.contains(&said.id),
         turned: app.turned(&said.id),
+        lit: app.is_lit(&said.id),
         armed: app.armed.as_ref() == Some(&said.id),
     };
     let edit = |part| app.edits.iter().find(|edit| edit.is_of(&said.id, part)).map(|edit| &edit.text);

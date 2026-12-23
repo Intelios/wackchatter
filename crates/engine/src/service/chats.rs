@@ -23,7 +23,7 @@ use crate::model::Model;
 use crate::open::{Open, character};
 use crate::portrait::Portrait;
 use crate::reply::{Asked, End, Writing, listen};
-use crate::transcript::{Drafted, Speaker};
+use crate::transcript::{Drafted, Speaker, unique};
 
 /// An open library, and the chats in it.
 pub(super) struct Stocked {
@@ -382,8 +382,13 @@ impl Service {
     /// Says something and gets a reply. Its macros are filled in now, once: a dice roll is then a
     /// fact, and not another number in every take.
     fn say(&mut self, at: usize, text: &str) {
-        if self.open[at].reply.is_some() || js::trim(text).is_empty() {
+        if js::trim(text).is_empty() {
             return;
+        }
+        if self.open[at].reply.is_some() {
+            // It was sent before the window knew of the reply. The field is empty by now.
+            self.open[at].drafted = Some(Drafted { number: unique(), text: text.into() });
+            return self.show();
         }
         let said = self.fill_in(at, text);
         // It may only have been there to set a variable.
@@ -561,7 +566,7 @@ impl Service {
             None => {
                 let text = js::trim(&settled.reply.text);
                 if !text.is_empty() {
-                    open.drafted = Some(Drafted { number: writing.number, text: text.into() });
+                    open.drafted = Some(Drafted { number: unique(), text: text.into() });
                 }
                 None
             }

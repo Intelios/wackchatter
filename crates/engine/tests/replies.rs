@@ -228,12 +228,27 @@ fn your_own_next_message_goes_into_the_composer() {
     assert!(asked.body["messages"].to_string().contains("In a hurry, Wren."));
     let chat = desk.window.until_chat(|chat| chat.live.is_some());
     assert!(chat.live.as_ref().unwrap().row.is_none() && chat.rows.len() == count);
-    asked.say(" I'm off.\n");
+    asked.say(" I'm");
+    // It can be read while it is written, as a reply can.
+    desk.window.until_chat(|chat| chat.live.as_ref().is_some_and(|live| live.draft.as_deref() == Some(" I'm")));
+    asked.say(" off.\n");
     asked.end("stop");
     let chat = desk.window.until_chat(|chat| chat.drafted.is_some());
     assert_eq!(&*chat.drafted.as_ref().unwrap().text, "I'm off.");
     assert_eq!((chat.rows.len(), desk.stored(LAMP_ROOM).messages.len()), (count, count));
     assert_eq!(desk.usage()[0]["feature"], "impersonate");
+}
+
+#[test]
+fn what_cannot_be_said_yet_is_given_back() {
+    let mut desk = Desk::new(LAMP_ROOM, &json!({}));
+    desk.window.act(say("Come in."));
+    let _asked = desk.provider.asked();
+    let count = desk.window.until_chat(|chat| chat.live.is_some()).rows.len();
+    desk.window.act(say("And wipe your feet, {{char}}."));
+    let chat = desk.window.until_chat(|chat| chat.drafted.is_some());
+    assert_eq!(&*chat.drafted.as_ref().unwrap().text, "And wipe your feet, {{char}}.", "as it was typed");
+    assert_eq!(chat.rows.len(), count);
 }
 
 #[test]

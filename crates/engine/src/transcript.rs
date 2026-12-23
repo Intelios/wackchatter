@@ -55,6 +55,8 @@ pub struct Live {
     /// What there is of it, which goes behind the other rows. Your own next message is written for
     /// the composer, and has none.
     pub row: Option<Arc<Row>>,
+    /// Your own next message, as far as it is written.
+    pub draft: Option<Arc<str>>,
     /// A number for each piece of the row. It stays while the piece does, so that only what is new
     /// has to be laid out.
     pub marks: Arc<[u64]>,
@@ -70,6 +72,11 @@ pub struct Live {
 }
 
 impl Live {
+    /// What has been written so far.
+    pub fn text(&self) -> &str {
+        self.row.as_ref().map(|row| &row.text).or(self.draft.as_ref()).map_or("", |text| text)
+    }
+
     /// Whether there is nothing of it to read yet, or nobody wants to.
     pub fn is_silent(&self) -> bool {
         self.whole || self.row.as_ref().is_some_and(|row| row.text.is_empty() && row.reasoning.is_none())
@@ -85,7 +92,8 @@ pub enum Stage {
     Writing,
 }
 
-/// Your next message, as a model would write it.
+/// Something for the composer: your next message as a model would write it, or what you said when
+/// nothing could be said.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Drafted {
     /// Tells one from the next.

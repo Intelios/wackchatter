@@ -17,6 +17,7 @@ use crate::backdrop::Backdrop;
 use crate::chat::{self, Edit, Part, Plan, Turn, Way};
 use crate::dates::Dates;
 use crate::dots::Dots;
+use crate::line::Line;
 use crate::popup::Popup;
 use crate::theme::Theme;
 
@@ -29,6 +30,8 @@ pub struct Look {
 }
 
 pub struct App {
+    /// Has the window look at what other threads have finished.
+    waker: Option<Waker>,
     engine: Option<Engine>,
     /// The number of the view below.
     seen: u64,
@@ -42,6 +45,8 @@ pub struct App {
     pub dates: RefCell<Dates>,
     /// Somebody asked their Mac to keep things still.
     pub still: Cell<bool>,
+    /// The window is behind another app's.
+    pub behind: Cell<bool>,
     /// Messages whose reasoning is unfolded.
     pub unfolded: HashSet<Arc<str>>,
     /// Messages being edited, whichever chat they are in.
@@ -51,7 +56,7 @@ pub struct App {
     /// The message another take was asked for, and the one it showed.
     turning: Option<(Arc<str>, usize)>,
     /// Something was said that isn't in the chat yet.
-    saying: bool,
+    pub saying: bool,
     /// The last message that came in some way of its own, and how many did.
     turned: Option<(Arc<str>, Turn)>,
     turns: u32,
@@ -59,6 +64,11 @@ pub struct App {
     pub armed: Option<Arc<str>>,
     /// What plays where the reply with this number will be.
     pub dots: Option<(u64, Dots)>,
+    /// The message somebody jumped to, and since when it is lit.
+    lit: Option<(Arc<str>, f64)>,
+    /// It is on its way out.
+    fades: bool,
+    pub line: Line,
     /// What is open over the page.
     pub popup: Option<Popup>,
 }
@@ -66,6 +76,7 @@ pub struct App {
 impl App {
     pub fn new() -> Self {
         Self {
+            waker: None,
             engine: None,
             seen: 0,
             view: View::default(),
@@ -75,6 +86,7 @@ impl App {
             width: Cell::new(0.0),
             dates: RefCell::new(Dates::new(&Zoned::now(), None, true)),
             still: Cell::new(false),
+            behind: Cell::new(false),
             unfolded: HashSet::new(),
             edits: Vec::new(),
             shape: 0,
@@ -84,6 +96,9 @@ impl App {
             turns: 0,
             armed: None,
             dots: None,
+            lit: None,
+            fades: false,
+            line: Line::default(),
             popup: None,
         }
     }
@@ -92,11 +107,19 @@ impl App {
     pub fn start(&mut self, library: Option<PathBuf>, folders: Folders, wake: Waker) {
         self.backdrop.start(Arc::clone(&wake));
         self.plan.start(Arc::clone(&wake));
+        self.waker = Some(Arc::clone(&wake));
         let engine = Engine::start(folders, move || wake());
         if let Some(root) = library {
             engine.send(Command::OpenLibrary(root));
         }
         self.engine = Some(engine);
+    }
+
+    /// Has the next poll come now.
+    pub fn wake(&self) {
+        if let Some(wake) = &self.waker {
+            wake();
+        }
     }
 
     pub fn send(&self, command: Command) {
@@ -128,7 +151,37 @@ impl App {
             changed = true;
         }
         self.wait(tx);
+        self.light_line(tx);
+        changed |= self.fade(tx);
         self.backdrop.poll() || changed
+    }
+
+    /// Lights a message up, for as long as it takes to see which one it is.
+    pub fn light(&mut self, message: &Arc<str>, tx: &Tx) {
+        (self.lit, self.fades) = (Some((Arc::clone(message), tx.clock())), false);
+    }
+
+    /// Whether this message is lit, and hasn't begun to fade.
+    pub fn is_lit(&self, message: &str) -> Option<bool> {
+        self.lit.as_ref().filter(|(lit, _)| **lit == *message).map(|_| !self.fades)
+    }
+
+    fn fade(&mut self, tx: &mut Tx) -> bool {
+        const LIT: f64 = 2.0;
+        let Some((_, since)) = self.lit else { return false };
+        let ends = if self.fades { LIT + f64::from(chat::FADES) } else { LIT };
+        let left = since + ends - tx.clock();
+        if left > 0.0 {
+            tx.wake_after(Duration::from_secs_f64(left));
+            return false;
+        }
+        if self.fades {
+            self.lit = None;
+        } else {
+            self.fades = true;
+            tx.wake_after(Duration::ZERO);
+        }
+        true
     }
 
     /// Keeps the dots going for as long as there is nothing else to see of a reply.
@@ -144,7 +197,7 @@ impl App {
         };
         let still = self.still.get();
         dots.step(tx.clock(), chat::dots_width(self.width.get()), &self.look.theme, still);
-        if !still {
+        if !still && tx.window_visible() {
             tx.wake_after(Duration::ZERO);
         }
     }
@@ -154,7 +207,7 @@ impl App {
         let now = view.chat.clone();
         if now.as_ref().map(|chat| &chat.chat) != before.as_ref().map(|chat| &chat.chat) {
             self.unfolded.clear();
-            (self.turning, self.turned, self.armed, self.saying) = (None, None, None, false);
+            (self.turning, self.turned, self.armed, self.saying, self.lit) = (None, None, None, false, None);
             self.popup = self.popup.take().filter(|popup| *popup == Popup::Chats);
         } else if let (Some(now), Some(before)) = (&now, &before) {
             self.arrive(now, before);
@@ -165,6 +218,8 @@ impl App {
             self.backdrop.switches += 1;
         }
         self.view = view;
+        self.tend_line();
+        self.tend_sheet();
         self.close_edits();
         self.plan.show(self.view.chat.as_ref());
         let chat = self.view.chat.as_ref();
@@ -231,6 +286,7 @@ impl App {
             cx.wake_at_unix(midnight.timestamp().as_millisecond());
         }
         self.still.set(cx.is_reduced_motion());
+        self.behind.set(!cx.window_focused());
     }
 
     /// Whether something is still being made for the window on another thread.

@@ -211,6 +211,17 @@ impl Guidance {
             guide_role: role(settings, "guideRole"),
         }
     }
+
+    /// Writes it into what is stored already. Whatever else is written there stays.
+    pub fn write(self, settings: Option<&Value>) -> Value {
+        let mut all = settings.and_then(Value::as_object).cloned().unwrap_or_default();
+        all.insert("template".into(), self.template.into());
+        all.insert("depth".into(), self.depth.into());
+        all.insert("role".into(), self.role.name().into());
+        all.insert("guideDepth".into(), self.guide_depth.into());
+        all.insert("guideRole".into(), self.guide_role.name().into());
+        all.into()
+    }
 }
 
 /// An instruction that goes with every reply of a chat.
@@ -242,4 +253,27 @@ fn depth(value: &Value, key: &str, otherwise: i64) -> i64 {
 
 fn role(value: &Value, key: &str) -> Role {
     text(value, key).and_then(Role::read).unwrap_or(Role::System)
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{Guidance, Role};
+
+    #[test]
+    fn guidance_is_read_back_as_it_was_written() {
+        let stored = json!({ "depth": 3, "somebody else's": true });
+        let guidance = Guidance {
+            template: "Do this: {{input}}".into(),
+            guide_depth: 4,
+            guide_role: Role::User,
+            ..Guidance::read(&stored)
+        };
+        let written = guidance.clone().write(Some(&stored));
+        assert_eq!(Guidance::read(&written), guidance);
+        assert_eq!((&written["depth"], &written["guideRole"]), (&json!(3), &json!("user")));
+        assert_eq!(written["somebody else's"], true);
+        assert_eq!(Guidance::read(&Guidance::default().write(None)), Guidance::default());
+    }
 }

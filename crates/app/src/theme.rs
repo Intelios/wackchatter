@@ -103,13 +103,15 @@ pub struct Theme {
     pub link: Color,
     /// The backdrop's three lights.
     pub lights: [Tint; 3],
+    /// Behind what you write, if you have more than one colour.
+    pub your_lights: Option<[Color; 3]>,
 }
 
 impl Theme {
     /// From the character's colours, and those of who you are, the main one first in each.
-    pub fn new(character: &[Rgb], you: &[Rgb]) -> Self {
+    pub fn new(character: &[Rgb], persona: &[Rgb]) -> Self {
         let lights = Tint::lights(character);
-        let (character, you) = (lights[0], Tint::of(you.first()));
+        let (character, you) = (lights[0], Tint::of(persona.first()));
         let white = |alpha| oklcha(1.0, 0.0, 0.0, alpha);
         let black = |alpha| oklcha(0.0, 0.0, 0.0, alpha);
         Self {
@@ -143,6 +145,10 @@ impl Theme {
             code_back: black(0.45),
             code_block: black(0.3),
             link: Color::srgb(0x9e_9e_ff),
+            your_lights: (persona.len() > 1).then(|| {
+                let [first, second, third] = Tint::lights(persona);
+                [first.at(0.62, 0.19, 0.22), second.at(0.56, 0.17, 0.22), third.at(0.52, 0.16, 0.22)]
+            }),
             lights,
             character,
             you,
@@ -173,6 +179,11 @@ pub const fn body(size: f32, weight: f32) -> TextStyle {
 /// Names and titles.
 pub const fn display(size: f32, weight: f32) -> TextStyle {
     TextStyle { family: DISPLAY, line_height: size * LEADING, ..TextStyle::new(size, weight) }
+}
+
+/// What is typed as it stands: commands, macros, numbers of tokens.
+pub const fn mono(size: f32) -> TextStyle {
+    TextStyle { family: Family::Mono, line_height: size * LEADING, ..TextStyle::new(size, 400.0) }
 }
 
 /// A colour that somebody picked, or that a portrait gave.

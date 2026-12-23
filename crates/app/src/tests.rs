@@ -3,6 +3,7 @@
 #[path = "../../engine/tests/common/mod.rs"]
 mod common;
 mod cost;
+mod line;
 mod replies;
 
 use std::sync::Arc;
@@ -16,14 +17,17 @@ use crate::chat::{Way, balanced};
 use crate::scenes::SCENES;
 use crate::theme::{body, display};
 
+/// How long a frame takes, which is what a window without a screen has to be told.
+const FRAME: f64 = 1.0 / 60.0;
+
 /// The window showing a scene, settled.
 fn window(scene: &str, size: (f32, f32)) -> Runtime<App> {
     let (_, make) = SCENES.iter().find(|(name, _)| *name == scene).expect("a scene");
     let mut app = App::new();
     make(&mut app);
     let mut window = crate::spec().with_init(move || app).headless_runtime(size, Env::new(true, 2.0));
-    for frame in 0..90 {
-        window.frame(f64::from(frame) / 60.0);
+    for _ in 0..90 {
+        window.frame(FRAME);
     }
     window
 }
@@ -154,18 +158,18 @@ fn place(window: &Runtime<App>, row: &str, text: &str) -> [f32; 4] {
 /// Selects from the start of the first line of one text to the end of another's.
 fn select(window: &mut Runtime<App>, from: [f32; 4], to: [f32; 4]) {
     window.pointer_down(from[0] + 1.0, from[1] + 12.0);
-    window.frame(2.0);
+    window.frame(FRAME);
     window.pointer_move(to[0] + to[2] - 1.0, to[1] + 12.0);
-    window.frame(2.1);
+    window.frame(FRAME);
     window.pointer_up(to[0] + to[2] - 1.0, to[1] + 12.0);
-    window.frame(2.2);
+    window.frame(FRAME);
 }
 
 fn copied(window: &mut Runtime<App>) -> String {
     let clipboard = rune::clipboard::memory();
     window.use_clipboard(&clipboard);
     window.key(KeyEvent { key: Key::Text("c".into()), mods: Mods { cmd: true, ..Mods::default() } });
-    window.frame(2.3);
+    window.frame(FRAME);
     clipboard.text().map(|text| text.to_string()).unwrap_or_default()
 }
 
@@ -181,7 +185,7 @@ fn copying_across_messages_says_who_spoke() {
     // What is selected stays so while the chat changes elsewhere, as it does while a reply is written.
     let view = with_take(&window.state.view, "lamp-2", 0);
     window.update(|app, _| app.show(view));
-    window.frame(2.4);
+    window.frame(FRAME);
     assert_eq!(copied(&mut window), BOTH);
 
     // Out of one message, only the words.
@@ -193,16 +197,16 @@ fn copying_across_messages_says_who_spoke() {
 fn the_list_of_chats_closes_on_escape_and_on_a_press_beside_it() {
     let mut window = window("chat", (1680.0, 1050.0));
     window.click("chats");
-    window.frame(2.0);
+    window.frame(FRAME);
     assert!(window.state.popup.is_some());
     window.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
-    window.frame(2.1);
+    window.frame(FRAME);
     assert!(window.state.popup.is_none());
     window.click("chats");
-    window.frame(2.2);
+    window.frame(FRAME);
     window.pointer_down(200.0, 800.0);
     window.pointer_up(200.0, 800.0);
-    window.frame(2.3);
+    window.frame(FRAME);
     assert!(window.state.popup.is_none());
 }
 

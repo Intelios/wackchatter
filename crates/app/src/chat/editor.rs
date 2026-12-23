@@ -2,13 +2,13 @@
 
 use std::sync::Arc;
 
-use rune::{Color, El, Key, KeyEvent, Span, TextEdit, TextStyle, Tx, col, row, text, text_input};
+use rune::{El, Key, KeyEvent, TextEdit, TextStyle, Tx, col, row, text, text_input};
 use wackchatter_engine::{Row, Transcript};
-use wackchatter_story::ink::{Ink, ink};
 
 use super::blocks::PROSE;
+use super::ink::inked;
 use super::message::Part;
-use super::words::{Voice, along_letters};
+use super::words::Voice;
 use crate::app::App;
 use crate::controls::{ghost, solid};
 use crate::theme::{Theme, body};
@@ -74,13 +74,17 @@ pub fn view(said: &Row, part: Part, edit: &TextEdit, theme: &Theme) -> El {
         move |app: &mut App, tx: &mut Tx| app.finish_edit(&id, part, save, tx)
     };
     let cancel = done(false);
-    let (id, voice) = (Arc::clone(&said.id), Voice::new(&said.speaker.colors.speech, said.yours, theme));
+    let id = Arc::clone(&said.id);
+    let voice = match Voice::new(&said.speaker.colors.speech, said.yours, theme) {
+        Voice::Plain => Voice::One(accent),
+        colored => colored,
+    };
     let field = text_input(edit, style)
         .key(name(&said.id, part))
         .w_full()
         .color(theme.text)
         .caret(accent, line)
-        .spans(inked(&edit.text, voice, accent, theme))
+        .spans(inked(&edit.text, &voice, None, theme))
         .spellcheck(true)
         .return_inserts_newline(true)
         .reveal_caret_on_focus(true)
@@ -120,29 +124,4 @@ pub fn view(said: &Row, part: Part, edit: &TextEdit, theme: &Theme) -> El {
         return editor;
     }
     editor.px(17.0).pt(13.0).pb(11.0).radius(16.0).fill(theme.raised).border(1.0, line)
-}
-
-/// The colours of text while somebody writes it.
-fn inked(words: &str, voice: Voice, accent: Color, theme: &Theme) -> Vec<Span> {
-    let mut spans = Vec::new();
-    for (range, ink) in ink(words) {
-        let color = match ink {
-            Ink::Act => theme.muted,
-            Ink::Code => theme.code,
-            Ink::Macro => theme.accent,
-            Ink::Command => continue,
-            Ink::Say => match &voice {
-                Voice::Plain => accent,
-                Voice::One(color) => *color,
-                Voice::Many(colors) => {
-                    along_letters(&words[range.clone()], colors, |at, color| {
-                        spans.push(Span::new(range.start + at.start, range.start + at.end).color(color));
-                    });
-                    continue;
-                }
-            },
-        };
-        spans.push(Span::new(range.start, range.end).color(color));
-    }
-    spans
 }

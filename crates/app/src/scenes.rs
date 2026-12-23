@@ -10,6 +10,7 @@ use wackchatter_engine::{Command, Engine, Folders, Live, Reasoning, Row, Stage, 
 use wackchatter_library::sample;
 use wackchatter_story::markdown::read_arriving;
 use wackchatter_story::prompt::Kind;
+use wackchatter_story::snippets::Snippet;
 
 use crate::app::App;
 use crate::chat::Part;
@@ -51,10 +52,79 @@ pub const SCENES: &[Scene] = &[
         chat.unsaved = Some("database or disk is full".into());
         app.show(view);
     }),
+    ("line", |app| {
+        compose(app, "*He sets the {{random::mug::lamp}} down.* \"Who else has a key? `4`, you said.\"", |_| ())
+    }),
+    ("commands", |app| compose(app, "/r", |chat| chat.guides = Arc::default())),
+    ("macros", |app| compose(app, "Good {{ti", |chat| chat.guides = Arc::default())),
+    ("refused", |app| {
+        compose(app, "/persona Bram", |_| ());
+        app.line.refuse("No persona matches \"Bram\".");
+    }),
+    ("impersonating", |app| {
+        compose(app, "He goes up.", |chat| {
+            chat.live = Some(Arc::new(Live {
+                number: 1,
+                kind: Kind::Impersonate,
+                row: None,
+                draft: Some("*He takes the stairs two at a time.* \"Mira?".into()),
+                marks: Arc::default(),
+                stage: Stage::Writing,
+                words: 9,
+                whole: false,
+                since: Instant::now(),
+                lore: Arc::default(),
+            }));
+        });
+    }),
+    ("quick commands", |app| {
+        compose(app, "", |_| ());
+        app.open_sheet(Popup::Commands, &mut Tx::default());
+    }),
+    ("quick command editor", |app| {
+        compose(app, "", |_| ());
+        app.open_sheet(Popup::EditCommands, &mut Tx::default());
+    }),
+    ("guides", |app| {
+        compose(app, "", |_| ());
+        app.open_sheet(Popup::Guides, &mut Tx::default());
+    }),
+    ("guidance", |app| {
+        compose(app, "", |chat| chat.guides = [chat.guides[0].clone()].into());
+        app.open_sheet(Popup::Guides, &mut Tx::default());
+        app.line.unfold_guidance(&app.view.desk);
+    }),
     ("ferry", |app| app.show(read(sample::FERRY_LOG, false))),
     ("long", |app| app.show(read(sample::LONG, false))),
     ("endless", |app| app.show(read(sample::ENDLESS, true))),
 ];
+
+/// A chat somebody writes in, with this much written.
+fn compose(app: &mut App, text: &str, change: fn(&mut Transcript)) {
+    let snippet = |id: &str, name: &str, text: &str, on: bool| Snippet {
+        id: id.into(),
+        name: name.into(),
+        text: text.into(),
+        on,
+    };
+    let mut view = read(sample::LAMP_ROOM, false);
+    let desk = Arc::make_mut(&mut view.desk);
+    desk.commands = vec![
+        snippet("1", "An ending", "Write an ending for this evening. Leave the lamp lit.", true),
+        snippet("2", "", "[The weather turns. Say how it sounds from inside.]", true),
+    ];
+    let chat = open(&mut view);
+    chat.blocked = None;
+    chat.guides = [
+        snippet("1", "Short replies", "Two paragraphs at most.", true),
+        snippet("2", "Mira is tired", "{{char}} hasn't slept, and it shows in how she talks.", true),
+        snippet("3", "Rain", "It is raining.", false),
+    ]
+    .into();
+    change(chat);
+    app.show(view);
+    app.line.begin(text);
+}
 
 fn open(view: &mut View) -> &mut Transcript {
     Arc::make_mut(view.chat.as_mut().expect("a chat"))
@@ -90,6 +160,7 @@ fn arriving(stage: Stage) -> View {
         number: 1,
         kind: Kind::Send,
         row: Some(Arc::new(row)),
+        draft: None,
         marks: [1].into(),
         stage,
         words: 0,

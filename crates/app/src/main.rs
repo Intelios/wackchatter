@@ -12,6 +12,7 @@ mod faces;
 mod fonts;
 mod icons;
 mod island;
+mod line;
 mod popup;
 mod scenes;
 #[cfg(test)]
@@ -21,7 +22,7 @@ mod welcome;
 
 use std::time::Duration;
 
-use rune::{AppSpec, Chrome, Cursor, Cx, El, FontSmoothing, el};
+use rune::{AppSpec, Chrome, Cursor, Cx, El, FontSmoothing, col, el};
 use wackchatter_engine::Folders;
 use wackchatter_library::Library;
 
@@ -80,16 +81,19 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
     app.note(cx);
     cx.foreground(app.look.theme.text);
     cx.press_cursor(Cursor::Pointer);
+    cx.focus_ring(2.0, 2.0, app.look.theme.accent);
+    cx.help_look(popup::help(&app.look.theme));
     let page = match &app.view.chat {
-        Some(chat) => chat::view(app, chat, cx),
-        None => welcome::view(app),
+        Some(chat) => col().w_full().h_full().child(chat::view(app, chat, cx)).child(line::view(app, chat, cx)),
+        None => col().w_full().h_full().child(welcome::view(app)),
     };
     el().w_full()
         .h_full()
         .child(backdrop::view(app, cx))
-        .child(rune::col().w_full().h_full().child(page))
+        .child(page)
         .child(backdrop::wash())
         .children((app.popup == Some(popup::Popup::Chats)).then(|| popup::beneath(app)).flatten())
         .child(island::view(app))
         .children(chat::more(app))
+        .children(line::over(app, cx))
 }

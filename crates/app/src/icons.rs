@@ -32,6 +32,15 @@ icons! {
     EYE: r#"<path d="M3 12c.5-2.5 4-7 9-7s8.5 4.5 9 7c-.5 2.5-4 7-9 7s-8.5-4.5-9-7z"/><circle cx="12" cy="12" r="3"/>"#;
     BRANCH: r#"<circle cx="7" cy="5.5" r="1.8"/><circle cx="7" cy="18.5" r="1.8"/><circle cx="17" cy="8" r="1.8"/><path d="M7 7.3v9.4M17 9.8c0 4-6 3-9.2 6.8"/>"#;
     ALERT: r#"<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5.5M12 16.2v.3"/>"#;
+    CLOSE: r#"<path d="M6 6l12 12M18 6 6 18"/>"#;
+    PLUS: r#"<path d="M12 5v14M5 12h14"/>"#;
+    SEND: r#"<path d="M12 19V5M6 11l6-6 6 6"/>"#;
+    STOP: r#"<rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" stroke="none"/>"#;
+    MASK: r#"<path d="M4 6c5 1.5 11 1.5 16 0v5c0 5-3.6 8-8 8s-8-3-8-8z"/><path d="M8.5 11.5c.8-.6 1.7-.6 2.5 0M13 11.5c.8-.6 1.7-.6 2.5 0M9.5 15c1.6 1 3.4 1 5 0"/>"#;
+    COMPASS: r#"<circle cx="12" cy="12" r="8.5"/><path d="m15.5 8.5-2 5-5 2 2-5z"/>"#;
+    GUIDED_SWIPE: r#"<path d="M4 12h10M10 7l5 5-5 5"/><path d="M19 5v14"/>"#;
+    PIN: r#"<path d="M9 4h6l-1 5 3 3H7l3-3z"/><path d="M12 12v8"/>"#;
+    BOLT: r#"<path d="M13 3 5 14h6l-1 7 8-11h-6z"/>"#;
     TICK: r#"<path stroke-width="3.8" stroke-linecap="butt" d="m5.5 12.5 4.2 4.6L18 6.5"/>"#;
 }
 

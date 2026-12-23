@@ -35,7 +35,7 @@ pub fn view(app: &App, live: &Live, said: &Arc<Row>, n: usize, name: String, sig
         };
         let line = col().w_full().mt(UNDER_HEAD).child(line);
         let inside = col().grow(1.0).min_w(0.0).child(head(said, sight)).child(line);
-        return placed(said, true, true, inside, sight.theme).key(name);
+        return placed(said, true, true, None, inside, sight.theme).key(name);
     }
     // Its marks say which pieces have something new.
     let same = (live.number, live.marks[n], said.pieces.len(), app.look.revision, &stance, sight.width.to_bits());
