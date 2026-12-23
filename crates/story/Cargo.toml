@@ -11,7 +11,9 @@ publish.workspace = true
 
 [dependencies]
 comrak.workspace = true
+finl_unicode.workspace = true
 regress.workspace = true
+rustc-hash.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

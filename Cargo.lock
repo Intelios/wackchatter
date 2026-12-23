@@ -2461,7 +2461,9 @@ name = "wackchatter-story"
 version = "4.0.0-dev"
 dependencies = [
  "comrak",
+ "finl_unicode",
  "regress",
+ "rustc-hash",
  "serde",
  "serde_json",
 ]

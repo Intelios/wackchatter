@@ -41,6 +41,17 @@ impl Message {
     }
 }
 
+/// Something that goes in among the messages of a chat.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Injection {
+    /// How many messages come after it.
+    pub depth: i64,
+    /// Among those at one depth, the highest goes last.
+    pub order: f64,
+    pub role: Role,
+    pub text: String,
+}
+
 /// The messages to mark the cache after, first to last:
 ///
 /// 1. the last one before the chat (the main prompt, the card, the examples), which stays put even

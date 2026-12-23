@@ -5,6 +5,12 @@
  *
  * Every question here is made up. The answers go into the tests of the crate that has the port of
  * what is asked, which are given the same questions.
+ *
+ * Those are enough to notice a change. For the thousands that find the rare case, ask other
+ * questions, more of them, and keep the answers out of the repository:
+ *
+ *     SEED=2 TIMES=20 ANSWERS=/tmp/answers bun tools/answers/run.ts ../WackChatter-3
+ *     ANSWERS=/tmp/answers cargo test -p wackchatter-story --test answers
  */
 
 import { join, resolve } from 'node:path';
@@ -13,6 +19,7 @@ const [old] = process.argv.slice(2);
 if (!old) throw new Error('Say where 3.3 is checked out.');
 const from = (path: string) => import(join(resolve(old), path));
 const crates = join(import.meta.dir, '../../crates');
+const { SEED = '', TIMES = '1', ANSWERS } = process.env;
 
 /** The same numbers every time, for each file on its own: adding a question to one leaves the rest. */
 let state = 0;
@@ -21,12 +28,22 @@ const random = () => {
   return state / 2 ** 32;
 };
 const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)]!;
+/** Not by sorting with `random`: how often a sort compares is up to the engine's version. */
+const shuffled = <T>(list: readonly T[]): T[] =>
+  list.map((item) => ({ item, at: random() })).sort((a, b) => a.at - b.at).map(({ item }) => item);
+/** How many questions to ask: more than usual when somebody wants more. */
+const cases = (count: number) => count * Number(TIMES);
 const many = <T>(count: number, make: (i: number) => T): T[] => Array.from({ length: count }, (_, i) => make(i));
 
+/** Some of these fields, each with this chance. */
+const some = (chance: number, fields: Record<string, () => unknown>) =>
+  Object.fromEntries(Object.entries(fields).filter(() => random() < chance).map(([key, value]) => [key, value()]));
+
 async function save(name: string, ask: () => unknown[], crate = 'story') {
-  state = [...name].reduce((seed, letter) => Math.imul(seed, 31) + letter.charCodeAt(0), 0x2f6e2b1) >>> 0;
+  state = [...(name + SEED)].reduce((seed, letter) => Math.imul(seed, 31) + letter.charCodeAt(0), 0x2f6e2b1) >>> 0;
   const answers = ask();
-  await Bun.write(join(crates, crate, `tests/answers/${name}.json`), `[\n${answers.map((a) => JSON.stringify(a)).join(',\n')}\n]\n`);
+  const folder = ANSWERS ?? join(crates, crate, 'tests/answers');
+  await Bun.write(join(folder, `${name}.json`), `[\n${answers.map((a) => JSON.stringify(a)).join(',\n')}\n]\n`);
   console.log(`${name}: ${answers.length}`);
 }
 
@@ -36,7 +53,7 @@ const { dialogueRanges } = await from('src/features/chat/dialogue.ts');
 const SCRAPS = ['"', '“', '”', '"', ' said ', 'no', '\n', '…', "don't", '😶‍🌫️', ' ', '\r\n', 'ü', '—', "'"];
 await save(
   'speech',
-  () => many(300, () => {
+  () => many(cases(300), () => {
     const text = many(2 + Math.floor(random() * 14), () => pick(SCRAPS)).join('');
     const speech = dialogueRanges(text).map((r: { start: number; end: number }) => text.slice(r.start, r.end));
     return { text, speech };
@@ -49,7 +66,7 @@ const color = await from('shared/colors/color.ts');
 const hex = () => `#${many(6, () => Math.floor(random() * 16).toString(16)).join('')}`;
 await save(
   'colors',
-  () => many(120, (i) => {
+  () => many(cases(120), (i) => {
     const colors = many(1 + (i % 3), hex);
     const { l, c, h } = color.hexToOklch(colors[0]);
     return {
@@ -68,7 +85,7 @@ await save(
 const { selectAvatarPalette } = await from('src/features/chat/portraitPalette.ts');
 await save(
   'palettes',
-  () => many(12, (i) => {
+  () => many(cases(12), (i) => {
     const [width, height] = [24 + (i % 4) * 5, 36 - (i % 3) * 7];
     const blobs = many(5, () => ({
       x: random(),
@@ -127,7 +144,7 @@ const MACROS = [
 const FILLER = [' ', '\n\n', ' and ', '"', ', ', '  \n', 'ünïcode — ', '1', ''];
 await save(
   'macros',
-  () => many(400, (i) => {
+  () => many(cases(400), (i) => {
     const text = many(1 + Math.floor(random() * 9), () => pick(MACROS) + pick(FILLER)).join('');
     const runtime = createMacroRuntime({ b: 3, seed: '12' }, {});
     const seed = `chat-${i % 7}`;
@@ -154,7 +171,7 @@ const SAID = [
 ];
 await save(
   'intros',
-  () => many(300, () => {
+  () => many(cases(300), () => {
     const description = many(Math.floor(random() * 12), () => pick(SAID)).join(pick(['', ' ']));
     return { description, intro: introLine(description) };
   }),
@@ -302,7 +319,7 @@ const WHOLE = [
 ];
 await save(
   'markdown',
-  () => many(600, () => {
+  () => many(cases(600), () => {
     const line = () => pick(STARTS) + many(1 + Math.floor(random() * 3), () => pick(PIECES)).join(pick([' ', ' ', '', '  ']));
     const message = () =>
       many(1 + Math.floor(random() * 7), () => (random() < 0.15 ? pick(WHOLE) : line()) + pick(['\n', '\n', '\n\n', '\n\n', '  \n', '\r\n']))
@@ -340,7 +357,7 @@ const TEXTS = [
 ];
 await save(
   'regex',
-  () => many(600, (i) => {
+  () => many(cases(600), (i) => {
     const script = {
       id: 's', scriptName: 's', findRegex: pick(FINDS), replaceString: pick(REPLACES),
       trimStrings: i % 4 ? [] : [pick(['a', '{{user}}', '"', ' '])], placement: [2], disabled: false,
@@ -360,19 +377,151 @@ await save(
   }),
 );
 
+// --- Tokens ---
+
+const { encodingForModel, loadCounter } = await from('src/lib/tokenizer.ts');
+const TOKEN_SCRAPS = [
+  'The', ' lamp', ' is', ' lit', '.', ',', ' ', '  ', '   ', '\n', '\n\n', ' \n ', '\r\n', '\t', '\t\t', ' \t', '"', '“',
+  '”', '…', '—', '*', '**', '***', '---', '...', '!?', "'s", "'S", "'ll", "'LL", "'lL", "'re", "'RE", "'ve", "'Ve", "'d", "'m", "'t",
+  "'x", "'l", "n't", "'ſ", '’s', 'HTTPServer', 'iPhone', 'McDonald', 'ABC', 'aBc', 'XMLHttp', 'Über', 'naïve', 'ŁÓDŹ',
+  'łódź', 'Привет', 'МИР', ' мир', '你好', '世界', '，', '。', '「', '」', 'こんにちは', 'カタカナ', '안녕', ' 하세요', 'مرحبا', ' بك',
+  'שלום', 'नमस्ते', 'สวัสดี', 'e\u0301', 'E\u0301', '\u0301', ' \u0301', '!\u0301', '!!\u0301', 'ǅ', 'ʰ', 'ª', '1', '12', '123', '1234', '12345678', '٣',
+  '½', '²', 'Ⅳ', '3.14', '$5', '€', '😀', '👩‍👩‍👧‍👦', '🇬🇧', '👍🏽', '\u200b', '\u00a0', '\u3000', '\u2028', '\u0085', '\ufeff', '/', '//', '/\n', '\n/',
+  '<START>', '{{char}}', '{"a":1}', '\\', '`', '```', '#', '# ', '- ', 'https://example.com/a?b=c', 'aaaaaaaaaaaaaaaaaaaa',
+  'zzzzzzzz', 'supercalifragilisticexpialidocious', 'x', 'Q', '~', '|', '=====', '_____', '\u0000', '\u007f', '𝒳', '𝓪𝓫𝓬', 'ﬁ',
+];
+const encodings = { cl100k_base: await loadCounter('cl100k_base'), o200k_base: await loadCounter('o200k_base') };
+const counts = (ask: (counter: typeof encodings.cl100k_base) => number) => [ask(encodings.cl100k_base), ask(encodings.o200k_base)];
+await save('tokens', () => [
+  ...many(cases(3000), (i) => {
+    const text = many(1 + Math.floor(random() * (i % 10 === 0 ? 120 : 9)), () => pick(TOKEN_SCRAPS)).join('');
+    return { text, counts: counts((counter) => counter.countText(text)) };
+  }),
+  // Letters from everywhere, one after another, so no two kinds never meet. Not the three that
+  // became letters in Unicode 17, after OpenAI drew up its list.
+  ...many(cases(600), () => {
+    const BLOCKS = [0x20, 0x20, 0x20, 0xa0, 0x100, 0x180, 0x250, 0x300, 0x370, 0x400, 0x530, 0x5d0, 0x620, 0x900, 0xe00, 0x10a0, 0x1e00, 0x2000, 0x2070, 0x2150, 0x2600, 0x3040, 0x30a0, 0x4e00, 0xac00, 0xff01, 0x1f600];
+    const letters = many(3 + Math.floor(random() * 30), () => pick(BLOCKS) + Math.floor(random() * 90)).filter((c) => c < 0x209d || c > 0x209f);
+    const text = String.fromCodePoint(...letters);
+    return { text, counts: counts((counter) => counter.countText(text)) };
+  }),
+  ...many(cases(60), () => {
+    const messages = many(Math.floor(random() * 5), () => ({
+      role: pick(['system', 'user', 'assistant']),
+      content: many(Math.floor(random() * 6), () => pick(TOKEN_SCRAPS)).join(''),
+      ...(random() < 0.3 ? { name: pick(['Mira', 'example_user', 'Sam_Vale']) } : {}),
+    }));
+    return { messages, counts: counts((counter) => counter.countChat(messages)) };
+  }),
+  ...['gpt-4o', 'openai/gpt-4o-mini', 'gpt-4', 'gpt-4.1-nano', 'gpt-4.5', 'openai/GPT-5.2', 'gpt-5/x', 'o1', 'o3-mini', 'o4.1', 'o1x', 'o0', 'o10', 'olmo', 'x/o9', 'claude', '', '/', 'a/b/o2-']
+    .flatMap((model) => ['auto', 'o200k_base', 'cl100k_base', 'nonsense'].map((chosen) => ({ model, chosen, encoding: encodingForModel(model, chosen) }))),
+]);
+
+// --- Lorebooks ---
+
+const { activateWorldInfo, worldInfoBudget } = await from('shared/worldinfo/activate.ts');
+const books = await from('shared/worldinfo/convert.ts');
+const HEARD = [
+  'the lamp', 'Lamp', 'red dragon', 'bored dragonfly', 'a tide', 'TIDE', 'маяк', 'Маяки', 'café', 'caf', 'x_y', 'oil', 'the rope.',
+  "keeper's", 'Ω', 'ΟΔΟΣ', 'STORM', 'storm-lantern', '42', '420', 'and/or', '\n', '\n\n', '*nods*', '"no"', 'İstanbul', 'a-a-a', 'o/l', '\u00a0',
+];
+const KEYS = [
+  'lamp', 'LAMP', ' lamp ', 'red dragon', 'dragon', 'tide', 'маяк', 'café', 'caf', 'x', 'x_y', 'oil', 'rope', 'keeper', "keeper's", 'Ω', 'ω', 'οδος',
+  'storm', 'storm-lantern', '42', 'and/or', 'a-a', 'İ', 'i̇stanbul', '', ' ', '.', 'Mira', 'Sam:', '/l[ai]mp/', '/LAMP/i', '/storm.lantern/', '/^\\x01the/', '/dragon$/m',
+  '/dragon.*tide/s', '/a/b/', '/(/', '/tide/gi', '/o\\/l/', '/\\u{3a9}/u', '/oil/ii', '/oil/gg', '/x/q', '//', '/', '/\\bcaf\\b/', '/(?<=red )dragon/', '/[^\\x01]nods/',
+];
+const speak = (most: number) => many(1 + Math.floor(random() * most), () => pick(HEARD)).join(pick([' ', ' ', ', ']));
+const bookEntry = (uid: number) => ({
+  ...some(0.95, { uid: () => uid }),
+  key: many(Math.floor(random() * 4), () => pick(KEYS)),
+  content: random() < 0.05 ? pick(['', '  ']) : `${speak(4)} [${uid}]`,
+  ...some(0.5, { comment: () => pick(['', 'About the lamp', ' ']), order: () => pick([100, 100, 90, 5, 250]), position: () => pick([0, 1, 1, 4, 4, 2, 3, 5, 6, 7, 9]), depth: () => pick([0, 1, 4]) }),
+  ...some(0.25, {
+    keysecondary: () => many(Math.floor(random() * 3), () => pick(KEYS)), selectiveLogic: () => pick([0, 1, 2, 3, 7]), selective: () => pick([true, false]),
+    group: () => pick(['a', 'a, b', 'b', ' b ,c', 'a,a', '']), groupWeight: () => pick([100, 1, 0, -5, 30]), probability: () => pick([0, 50, 100, 30, 99.5]),
+    role: () => pick([0, 1, 2]), scanDepth: () => pick([null, 0, 1, 5, 2.5]), caseSensitive: () => pick([null, true, false]), matchWholeWords: () => pick([null, true, false]),
+  }),
+  ...some(0.12, {
+    constant: () => true, disable: () => true, vectorized: () => true, ignoreBudget: () => true, excludeRecursion: () => true, preventRecursion: () => true,
+    delayUntilRecursion: () => pick([true, 1, 2, 0, false]), useProbability: () => false, groupOverride: () => true,
+  }),
+});
+await save('lore', () => many(cases(500), (i) => {
+  const raw = many(1 + Math.floor(random() * 3), () => ({ entries: Object.fromEntries(many(Math.floor(random() * 9), (uid) => [uid * (i % 5 === 0 ? 3 : 1), bookEntry(uid)])) }));
+  const messages = many(Math.floor(random() * 7), (at) => ({
+    id: `m${at}`, name: pick(['Mira', 'Sam']), is_user: random() < 0.5, is_system: random() < 0.1, mes: random() < 0.06 ? pick(['', ' \n']) : speak(6),
+  }));
+  const settings = {
+    depth: pick([2, 2, 1, 4, 0, 50]), budget: pick([25, 25, 1, 100]), budgetCap: pick([0, 0, 0, 12, 40]), recursive: random() < 0.8, maxRecursionSteps: pick([3, 3, 1, 0, 10]),
+    caseSensitive: random() < 0.2, matchWholeWords: random() < 0.8, minActivations: 0,
+  };
+  const context = pick([1000, 100, 60]);
+  const names = random() < 0.2;
+  const seed = `chat-${i}:m${i % 3}`;
+  const sources = raw.map((book, at) => ({ kind: 'global', name: `book ${at}`, book: books.normalizeBook(book, `book ${at}`) }));
+  const budget = worldInfoBudget(settings, context);
+  const found = activateWorldInfo({ sources, messages, settings, budget, countTokens: encodings.cl100k_base.countText, includeNames: names, seed });
+  const which = (entry: { sourceName: string; uid: number; label: string }) => [entry.sourceName, entry.uid, entry.label];
+  return {
+    raw, messages, settings, context, names, seed, budget,
+    before: found.before, after: found.after, depth: found.depth, tokens: found.tokens, full: found.budgetExhausted,
+    activated: found.activated
+      .toSorted((a: any, b: any) => b.order - a.order || a.sourceIndex - b.sourceIndex || a.uid - b.uid)
+      .map((e: any) => [...which(e), e.reason, e.matchedKey ?? null, e.matchedIn ? [e.matchedIn.back, e.matchedIn.name, e.matchedIn.isUser] : null, e.pass, e.tokens, e.foldedFrom ?? null]),
+    skipped: found.skipped.map((e: any) => [...which(e), e.reason, e.tokens ?? null]),
+  };
+}));
+
+/** The names a card has for things, filled in as carelessly as cards are. */
+const cardEntry = (id: number) => {
+  const odd = (make: () => unknown) => (random() < 0.1 ? pick([null, 'text', 5, true, [], {}]) : make());
+  const field = (chance: number, fields: Record<string, () => unknown>) => some(chance, Object.fromEntries(Object.entries(fields).map(([key, make]) => [key, () => odd(make)])));
+  return {
+    ...some(0.8, { id: () => (random() < 0.2 ? 1 : id) }),
+    ...field(0.9, { keys: () => many(Math.floor(random() * 3), () => pick(KEYS)), content: () => speak(4) }),
+    ...field(0.5, {
+      secondary_keys: () => [pick(KEYS), 7, null], comment: () => pick(['', 'About']), constant: () => true, selective: () => pick([true, false]), insertion_order: () => pick([1, 50.5, 100]),
+      enabled: () => pick([true, false]), position: () => pick(['before_char', 'after_char', '']),
+    }),
+    ...some(0.3, { name: () => 'theirs', priority: () => 10, use_regex: () => false, vendor: () => ({ deep: [1] }) }),
+    ...some(0.8, { extensions: () => field(0.35, {
+      position: () => pick([0, 1, 4, 7, 8, 1.5]), exclude_recursion: () => true, prevent_recursion: () => true, delay_until_recursion: () => pick([true, 2, 'x']), display_index: () => pick([0, 3, 9]),
+      probability: () => 40, useProbability: () => false, depth: () => 2, selectiveLogic: () => pick([1, 3, 9]), outlet_name: () => 'o', group: () => 'g', group_override: () => true, group_weight: () => 7,
+      scan_depth: () => 3, case_sensitive: () => true, match_whole_words: () => false, use_group_scoring: () => true, automation_id: () => 'a', role: () => pick([1, 2, 3]), vectorized: () => true,
+      sticky: () => 1, cooldown: () => 2, delay: () => 3, triggers: () => ['normal', 4], ignore_budget: () => true, character_filter: () => ({ names: ['x'] }),
+    }) }),
+  };
+};
+const theirBook = (entries: unknown) => ({
+  ...some(0.5, { description: () => 'd', scan_depth: () => pick([2, null]), token_budget: () => 500, recursive_scanning: () => true, vendor: () => ({ a: 1 }), extensions: () => ({ theirs: 1 }) }),
+  ...some(0.9, { name: () => pick(['Harbour', '']) }),
+  entries,
+});
+await save('books', () => many(cases(300), (i) => {
+  const count = Math.floor(random() * 5);
+  if (i % 2) {
+    const card = theirBook(many(count, cardEntry));
+    const read = books.toWorldInfoBook(structuredClone(card));
+    const { originalData: _, ...file } = books.normalizeBook(structuredClone(card), 'A file');
+    return { card, next: books.nextUid(read), written: JSON.stringify(books.toCharacterBook(read, 'Mira')), file: JSON.stringify({ ...file, name: 'A file' }) };
+  }
+  const entries = Object.fromEntries(shuffled(many(count, (uid) => [pick([uid, uid * 2, `${uid}x`, 'none']), { ...bookEntry(uid), ...some(0.2, { theirs: () => ({ a: 1 }), extensions: () => ({ b: 2 }), addMemo: () => 'yes', sticky: () => 'no', triggers: () => ['a', 1], displayIndex: () => pick([0, 5]) }) }])));
+  const raw = theirBook(entries);
+  const read = books.normalizeBook(structuredClone(raw), 'Fallback');
+  return { raw, next: books.nextUid(read), name: read.name, written: JSON.stringify(books.toCharacterBook(read, 'Mira')), file: JSON.stringify({ ...read, name: 'A file' }) };
+}));
+
 // --- Presets ---
 
 const { normalizePreset } = await from('shared/prompt/preset-io.ts');
 const { DEFAULT_PROMPTS } = await from('shared/prompt/defaults.ts');
-const some = (chance: number, fields: Record<string, () => unknown>) =>
-  Object.fromEntries(Object.entries(fields).filter(() => random() < chance).map(([key, value]) => [key, value()]));
 
 await save(
   'presets',
-  () => many(300, () => {
+  () => many(cases(300), () => {
     const own = many(Math.floor(random() * 4), (i) => ({ identifier: pick([`custom-${i}`, `c${i}`]), name: pick(['Style', '🖋️ Style', '']), role: 'system', content: 'Be brief.', odd: i }));
     const built = DEFAULT_PROMPTS.filter(() => random() < 0.8).map((prompt: object) => ({ ...prompt, ...some(0.2, { enabled: () => false, content: () => 'x' }) }));
-    const prompts = [...built, ...own].sort(() => random() - 0.5);
+    const prompts = shuffled([...built, ...own]);
     const entry = (identifier: string) => ({ identifier, enabled: pick([true, false]), ...some(0.1, { note: () => 'kept' }) });
     const order = prompts.filter(() => random() < 0.8).map((prompt) => entry(prompt.identifier));
     if (random() < 0.2) order.push(entry('gone'));
@@ -430,7 +579,7 @@ const COUNT = (text: string) => (text.trim() ? text.trim().split(/\s+/).length :
 
 await save(
   'requests',
-  () => many(ASKED.length * 14, (i) => {
+  () => many(cases(ASKED.length * 14), (i) => {
     const { baseUrl, model } = ASKED[i % ASKED.length]!;
     const mode = pick(['send', 'send', 'send', 'swipe', 'regenerate', 'continue', 'impersonate']);
     const connection = {

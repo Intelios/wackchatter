@@ -42,6 +42,9 @@ tokio-util = "0.7"
 comrak = { version = "0.59", default-features = false }
 # JavaScript's own regular expressions: people's scripts and lore keys were written for them.
 regress = "0.12"
+# What counting tokens needs: which characters are letters, and a quick table of 200,000 words.
+finl_unicode = { version = "1.5", default-features = false, features = ["categories"] }
+rustc-hash = "2"
 tempfile = "3"
 
 [workspace.lints.rust]
