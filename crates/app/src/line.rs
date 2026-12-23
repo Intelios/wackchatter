@@ -474,7 +474,9 @@ pub fn view(app: &App, chat: &Transcript, cx: &Cx<App>) -> El {
         .children(guides(&chat.guides, app.popup == Some(Popup::Guides), theme))
         .children(trouble(line, theme))
         .child(whole);
-    col().w_full().items_center().px(BESIDE).pt(ABOVE).pb(BELOW).child(atmosphere(whole, theme))
+    let line = col().w_full().items_center().px(BESIDE).pt(ABOVE).pb(BELOW).child(atmosphere(whole, theme));
+    // It is as high as what is in it, at once. Sliding there, an emptied one would show its hint on many lines first.
+    line.instant_changes()
 }
 
 /// What is written, and the caret in it.
@@ -491,6 +493,7 @@ fn writing(app: &App, chat: &Transcript, tallest: f32) -> El {
         .key(field(&chat.chat))
         .w_full()
         .py(6.0)
+        .wrap_anywhere()
         .color(theme.text)
         .placeholder(placeholder, theme.faint)
         .caret(theme.me, theme.selection)
@@ -586,15 +589,15 @@ fn round(round: &Round, busy: bool, blocked: Option<&str>, theme: &Theme) -> El 
         return button.disabled(true).opacity(0.35).cursor(Cursor::Default);
     }
     let moves = Anim::new(Curve::tween(0.3, GLIDE));
-    button.hover_scale(1.06).press_scale(0.94).hover_motion(moves, moves).cursor(Cursor::Pointer).on_press(
-        |app: &mut App, tx: &mut Tx| {
-            if app.view.chat.as_ref().is_some_and(|chat| chat.live.is_some()) {
-                app.act(Act::Stop);
-            } else {
-                app.submit(tx);
-            }
-        },
-    )
+    // The rest of the composer changes at once, and it still swells.
+    let button = button.hover_scale(1.06).press_scale(0.94).hover_motion(moves, moves).animated_changes();
+    button.cursor(Cursor::Pointer).on_press(|app: &mut App, tx: &mut Tx| {
+        if app.view.chat.as_ref().is_some_and(|chat| chat.live.is_some()) {
+            app.act(Act::Stop);
+        } else {
+            app.submit(tx);
+        }
+    })
 }
 
 /// What goes with every reply, as long as there is anything, even if none of it is switched on.

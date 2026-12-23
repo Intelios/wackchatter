@@ -106,6 +106,8 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
         }
         None => col().w_full().h_full().child(welcome::view(app)),
     };
+    // Whatever comes and goes before it, it stays the same page, and isn't laid out and faded in anew.
+    let page = page.key("page");
     // The island and the margin come before the chat and are painted over it. A screen reader then reads the window
     // from the top, and macOS, which takes the first thing it finds under the pointer, finds the island and not the
     // chat behind it. A menu can't do the same: it is laid out with what it hangs from, so it has to come later.
@@ -114,10 +116,10 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
     el().w_full()
         .h_full()
         .child(backdrop::view(app, cx))
-        .child(island::view(app, cx).paint_order(3))
+        .child(island::view(app, cx).key("island").paint_order(3))
         .children(margin::view(app, cx).map(|margin| margin.paint_order(1)))
         .child(page)
-        .child(backdrop::wash())
-        .children(under_list.map(|el| el.paint_order(2)))
+        .child(backdrop::wash().key("wash"))
+        .children(under_list.map(|el| el.key("under the list").paint_order(2)))
         .children(menus.map(|menu| menu.paint_order(4)))
 }

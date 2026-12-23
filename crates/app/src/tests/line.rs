@@ -79,6 +79,24 @@ fn what_is_typed_is_sent_and_the_caret_comes_back_after_the_reply() {
 }
 
 #[test]
+fn the_field_is_as_high_as_what_is_in_it() {
+    let mut real = Real::new(LAMP_ROOM);
+    let field = real.field();
+    let height = |real: &Real| real.place(&field).expect("somewhere to write")[3];
+    let line = height(&real);
+    // A word without an end is broken where the line ends, and not cut off there.
+    real.write(&format!("https://example.com/{}", "stairs".repeat(40)));
+    real.draw(1);
+    assert!(height(&real) > 2.0 * line - 20.0, "{} {line}", height(&real));
+    // Sent, it is one line high at once, and the hint in it never takes more.
+    real.key(Key::Enter, false);
+    for _ in 0..4 {
+        assert_eq!((real.written(), height(&real)), ("", line));
+        real.draw(1);
+    }
+}
+
+#[test]
 fn a_reply_is_stopped_and_what_there_is_stays() {
     let mut real = Real::new(LAMP_ROOM);
     real.send("Go on.");

@@ -168,6 +168,7 @@ pub fn view(app: &App, cx: &Cx<App>) -> Option<El> {
         .hover_fill(theme.hover)
         .hover_motion(QUICK, QUICK)
         .cursor(Cursor::Pointer)
+        .preserve_focus_on_press(true)
         .label(format!("Close {}", tool.name()))
         .on_press(|app: &mut App, _: &mut Tx| app.open_tool(None))
         .child(icon(&icons::CLOSE, icons::SMALL, theme.muted).group_color(theme.text));

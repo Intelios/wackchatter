@@ -95,6 +95,7 @@ pub fn right(app: &App) -> El {
             .radius(19.0)
             .hover_group()
             .cursor(Cursor::Pointer)
+            .preserve_focus_on_press(true)
             .label_static(tool.name())
             .checked(open)
             .help(tool.name())

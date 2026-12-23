@@ -81,6 +81,7 @@ pub fn field(edit: &TextEdit, key: impl Into<String>, font: TextStyle, hint: &'s
         .min_w(0.0)
         .px(12.0)
         .py(8.0)
+        .wrap_anywhere()
         .radius(12.0)
         .fill(theme.raised)
         .border(1.0, theme.line)

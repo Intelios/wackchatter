@@ -82,6 +82,7 @@ pub fn view(said: &Row, part: Part, edit: &TextEdit, theme: &Theme) -> El {
     let field = text_input(edit, style)
         .key(name(&said.id, part))
         .w_full()
+        .wrap_anywhere()
         .color(theme.text)
         .caret(accent, line)
         .spans(inked(&edit.text, &voice, None, theme))

@@ -166,6 +166,36 @@ fn the_chat_makes_room_for_a_tool_and_takes_it_back() {
 }
 
 #[test]
+fn the_chat_is_the_same_one_beside_a_tool() {
+    let mut real = Real::new(LONG);
+    real.write("a");
+    real.window.wheel_xy(800.0, 500.0, 0.0, 2000.0);
+    real.draw(60);
+    // What is replaced fades away, and would be seen twice.
+    let going = |real: &Real| {
+        let elements = real.window.elements();
+        elements.iter().find(|one| one.exiting && one.path.contains("chat-long-watch")).map(|one| one.path.clone())
+    };
+    // The messages on screen, from the top.
+    let read = |real: &Real| -> Vec<String> {
+        let elements = real.window.elements();
+        let seen = elements.iter().filter(|one| one.rect[1] < 1050.0 && one.rect[1] + one.rect[3] > 60.0);
+        seen.filter_map(|one| one.path.rsplit_once("/messages/")?.1.split('/').next().map(Into::into)).collect()
+    };
+    let before = read(&real);
+    for tool in [Some(Tool::Inspect), None] {
+        real.open(tool);
+        real.draw(2);
+        assert_eq!(going(&real), None);
+        real.draw(60);
+        let now = read(&real);
+        assert!(before.iter().any(|message| now.contains(message)), "{before:?} {now:?}");
+    }
+    real.type_in("b");
+    assert_eq!(real.written(), "ab");
+}
+
+#[test]
 fn the_island_stays_clear_of_the_buttons_that_close_the_window() {
     let mut real = Real::inspecting_in((1280.0, 860.0));
     let left = |real: &Real, key: &str| real.place(key).expect("it is there")[0];
