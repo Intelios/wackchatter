@@ -103,6 +103,8 @@ pub fn view(said: &Row, part: Part, edit: &TextEdit, theme: &Theme) -> El {
             leave
         });
     let hint = text("⌘↵ saves · Esc cancels").font(body(12.0, 400.0)).color(theme.faint).nowrap();
+    // The fonts a browser takes these two from. Left to itself, ↵ comes from one that has it tiny.
+    let hint = hint.span_families([(0.."⌘".len(), "system-ui"), ("⌘".len().."⌘↵".len(), "Lucida Grande")]);
     let under = row()
         .w_full()
         .items_center()
