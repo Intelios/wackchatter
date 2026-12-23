@@ -1,14 +1,6 @@
 use super::*;
 
 #[test]
-fn the_calendar() {
-    assert_eq!(date(0), "1970-01-01T00:00:00.000Z");
-    assert_eq!(date(951_782_400_000), "2000-02-29T00:00:00.000Z");
-    assert_eq!(date(START), "2026-10-03T20:15:00.000Z");
-    assert_eq!(date(-1), "1969-12-31T23:59:59.999Z");
-}
-
-#[test]
 fn between_them_two_chats_have_everything() {
     let (chat, other) = (lamp_room(), ferry_log());
     let all: Vec<_> = chat.messages.iter().chain(&other.messages).flat_map(Message::swipes).collect();

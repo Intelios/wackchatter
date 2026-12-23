@@ -98,6 +98,11 @@ pub fn read_variables(raw: &Value) -> Variables {
     raw.iter().filter_map(|(name, value)| Some((name.clone(), serde_json::from_value(value.clone()).ok()?))).collect()
 }
 
+/// Variables, to be saved.
+pub fn write_variables(variables: &Variables) -> Value {
+    serde_json::to_value(variables).unwrap_or_default()
+}
+
 /// A macro nobody knew, and what it was in. It stays in the text, readable, and never stops a
 /// message from being sent.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

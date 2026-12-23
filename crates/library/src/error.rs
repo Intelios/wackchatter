@@ -19,6 +19,8 @@ pub enum Error {
         error: std::io::Error,
     },
     Database(rusqlite::Error),
+    /// Somebody else saved the chat, or deleted it, since it was read.
+    Changed,
     /// Readable, and not what it should be.
     Damaged {
         path: PathBuf,
@@ -50,7 +52,8 @@ impl std::fmt::Display for Error {
             Self::NotEmpty(path) => write!(f, "{} already has something in it.", path.display()),
             Self::Overlapping => f.write_str("A library can't be copied into itself. Pick a folder outside it."),
             Self::File { path, error } => write!(f, "{} couldn't be read or written: {error}", path.display()),
-            Self::Database(error) => write!(f, "The chats couldn't be read: {error}"),
+            Self::Database(error) => write!(f, "The chats couldn't be read or written: {error}"),
+            Self::Changed => f.write_str("Another WackChatter changed this chat in the meantime. Open it again to go on."),
             Self::Damaged { path, why } => write!(f, "{} is damaged: {why}", path.display()),
         }
     }

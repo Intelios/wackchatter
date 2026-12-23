@@ -4,16 +4,17 @@
 //! persona, presets, backgrounds, `settings.json`, and the keys in `secrets.json`. The layout is
 //! 3.x's.
 //!
-//! For now a library is only ever read, but for a Co-Creator session's own [`Journal`].
 //! [`copy`](fn@copy) is how a 3.x library gets here. It writes only to the copy, and leaves a
 //! `wackchatter.json` in it, without which nothing here opens a library: a 3.x one can't be opened
-//! by mistake.
+//! by mistake. [`renew`] fetches 3.x's once more and keeps what was written here since. It goes by
+//! when things were changed, so whatever writes to a library has to leave a date behind that says so.
 
 mod backup;
 mod characters;
 mod chats;
 mod connections;
 mod error;
+mod files;
 mod journal;
 mod personas;
 pub mod png;
@@ -22,11 +23,12 @@ mod settings;
 
 use std::path::{Path, PathBuf};
 
-pub use backup::{Copied, copy};
+pub use backup::{Copied, Kept, copy, renew};
 pub use characters::{Character, CharacterFile};
 pub use chats::{ChatSummary, Chats};
 pub use connections::{Connection, Key, Routing};
 pub use error::Error;
+use files::{file_in, is_junk};
 pub use journal::Journal;
 pub use personas::Persona;
 pub use settings::{Pick, Settings};
@@ -89,11 +91,15 @@ impl Library {
     }
 
     pub fn chats(&self) -> Result<Chats> {
-        Chats::open(&self.root.join("chats.db"))
+        Chats::open(&self.root)
     }
 
     pub fn settings(&self) -> Result<Settings> {
         Settings::read(&self.root.join("settings.json"))
+    }
+
+    pub fn save_settings(&self, settings: &Settings) -> Result<()> {
+        settings.write(&self.root.join("settings.json"))
     }
 
     /// The key for the connection with this id. Read when it is needed, and not kept.
@@ -138,18 +144,4 @@ impl Library {
         let files = self.character_files()?;
         files.into_iter().find(|file| file.avatar == avatar).map(CharacterFile::read).transpose()
     }
-}
-
-/// `name` inside `folder`, when it is a plain file name and the file is there. Names come out of
-/// settings and cards, which other people write.
-fn file_in(folder: &Path, name: &str) -> Option<PathBuf> {
-    let plain = Path::new(name).file_name().is_some_and(|file| file == name);
-    let path = folder.join(name);
-    (plain && path.is_file()).then_some(path)
-}
-
-/// Droppings from Finder and sync clients, which nobody means to be part of a library.
-fn is_junk(name: &std::ffi::OsStr) -> bool {
-    let name = name.to_string_lossy();
-    matches!(&*name, ".DS_Store" | "Thumbs.db" | "desktop.ini" | ".localized") || name.starts_with("._")
 }

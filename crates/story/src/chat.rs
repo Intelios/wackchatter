@@ -5,10 +5,15 @@
 //! drifting apart. Here the text is only ever read out of the takes, and each take carries its own
 //! details, so there is nothing to drift.
 
+mod branch;
+mod changes;
+mod wire;
+
 use serde_json::{Map, Value};
 
+pub use self::changes::{Place, Reply, ended};
 use crate::js;
-use crate::macros::{Variables, read_variables};
+use crate::macros::{Variables, read_variables, write_variables};
 
 /// One take on a message: its text, and everything recorded about it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -133,6 +138,16 @@ impl Message {
         self.swipes.push(swipe);
         self.selected = self.swipes.len() - 1;
     }
+
+    /// Adds takes and goes on showing the one it was: somebody is reading that.
+    pub fn push_behind(&mut self, swipes: impl IntoIterator<Item = Swipe>) {
+        self.swipes.extend(swipes);
+    }
+
+    /// The take that is showing, to change it.
+    pub fn current_mut(&mut self) -> &mut Swipe {
+        &mut self.swipes[self.selected]
+    }
 }
 
 impl Swipe {
@@ -152,13 +167,19 @@ impl Swipe {
     }
 
     pub fn set_extra(&mut self, key: &str, value: impl Into<Value>) {
+        self.extras().insert(key.to_owned(), value.into());
+    }
+
+    pub fn remove_extra(&mut self, key: &str) {
+        self.extras().shift_remove(key);
+    }
+
+    fn extras(&mut self) -> &mut Map<String, Value> {
         let extra = self.info.entry("extra").or_insert_with(|| Value::Object(Map::new()));
         if !extra.is_object() {
             *extra = Value::Object(Map::new());
         }
-        if let Value::Object(extra) = extra {
-            extra.insert(key.to_owned(), value.into());
-        }
+        extra.as_object_mut().expect("it was made one")
     }
 
     fn extra_text(&self, key: &str) -> Option<&str> {
@@ -225,6 +246,16 @@ impl Chat {
     /// The variables that belong to this chat alone.
     pub fn variables(&self) -> Variables {
         self.metadata.get("variables").map(read_variables).unwrap_or_default()
+    }
+
+    pub fn set_variables(&mut self, variables: &Variables) {
+        self.metadata.insert("variables".into(), write_variables(variables));
+    }
+
+    /// Where a message is, by its id.
+    pub fn position(&self, message: &str) -> Option<usize> {
+        // It is almost always one of the last.
+        self.messages.iter().rposition(|one| one.id == message)
     }
 }
 

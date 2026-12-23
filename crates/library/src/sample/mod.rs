@@ -9,14 +9,15 @@ mod preset;
 use std::fs;
 use std::path::Path;
 
-use rusqlite::{Connection, params};
+use rusqlite::Connection;
 use serde_json::{Value, json};
 use wackchatter_story::card::Card;
 use wackchatter_story::chat::{Chat, Message, Sender, Swipe};
+use wackchatter_story::js::date;
 use wackchatter_story::preset::Preset;
 
 pub use self::preset::{LONG_EVENINGS, preset};
-use crate::{Error, Library, Result, backup, png};
+use crate::{Error, Library, Result, backup, chats, png};
 
 /// A chat with the formatting a chat usually has.
 pub const LAMP_ROOM: &str = "lamp-room";
@@ -84,70 +85,19 @@ pub fn write(root: &Path, endless: bool) -> Result<Library> {
     save(&root.join("settings.json"), serde_json::to_string_pretty(&settings()).unwrap_or_default().as_bytes())?;
 
     let mut database = Connection::open(root.join("chats.db"))?;
-    database.execute_batch(SCHEMA)?;
-    let mut chats = vec![lamp_room(), ferry_log(), long::watch(LONG, "The long watch", ORSOLYA, 600), quiet()];
+    database.execute_batch(chats::TABLES)?;
+    let mut list = vec![lamp_room(), ferry_log(), long::watch(LONG, "The long watch", ORSOLYA, 600), quiet()];
     if endless {
-        chats.push(long::watch(ENDLESS, "The endless watch", ARCHIVIST, 10_000));
+        list.push(long::watch(ENDLESS, "The endless watch", ARCHIVIST, 10_000));
     }
     let transaction = database.transaction()?;
-    for chat in &chats {
-        insert(&transaction, chat)?;
+    for chat in &list {
+        chats::insert(&transaction, chat)?;
     }
     transaction.commit()?;
     database.close().map_err(|(_, error)| error)?;
-    backup::stamp(root, None)?;
+    backup::stamp(root, None, backup::now(), &[])?;
     Library::open(root)
-}
-
-/// The two tables a transcript is read from, as 3.3 makes them.
-const SCHEMA: &str = "
-    CREATE TABLE chats (
-        id TEXT PRIMARY KEY, character_id TEXT, kind TEXT NOT NULL DEFAULT 'direct', title TEXT NOT NULL,
-        created INTEGER NOT NULL, modified INTEGER NOT NULL, revision INTEGER NOT NULL DEFAULT 0,
-        save_token TEXT, metadata TEXT NOT NULL DEFAULT '{}');
-    CREATE TABLE messages (
-        chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE, id TEXT NOT NULL, position INTEGER NOT NULL,
-        name TEXT NOT NULL, is_user INTEGER NOT NULL, is_system INTEGER NOT NULL, hidden_by TEXT, persona_id TEXT,
-        swipe_id INTEGER NOT NULL DEFAULT 0, swipes TEXT NOT NULL, swipe_info TEXT NOT NULL,
-        PRIMARY KEY (chat_id, id)) WITHOUT ROWID;
-    CREATE UNIQUE INDEX idx_messages_order ON messages(chat_id, position);
-    CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-    INSERT INTO meta VALUES ('schema_version', '18');";
-
-fn insert(database: &Connection, chat: &Chat) -> Result<()> {
-    database.prepare_cached("INSERT INTO chats VALUES (?, ?, 'direct', ?, ?, ?, ?, NULL, ?)")?.execute(params![
-        chat.id,
-        chat.character,
-        chat.title,
-        chat.created,
-        chat.modified,
-        chat.revision,
-        Value::Object(chat.metadata.clone()).to_string()
-    ])?;
-    let mut query = database.prepare_cached("INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")?;
-    for (position, message) in chat.messages.iter().enumerate() {
-        let texts: Vec<_> = message.swipes().iter().map(|swipe| swipe.text.as_str()).collect();
-        let info: Vec<_> = message.swipes().iter().map(|swipe| &swipe.info).collect();
-        let sender = match &message.sender {
-            Sender::NotRecorded => None,
-            Sender::NoPersona => Some(""),
-            Sender::Persona(id) => Some(id.as_str()),
-        };
-        query.execute(params![
-            chat.id,
-            message.id,
-            i64::try_from(position).unwrap_or(i64::MAX),
-            message.name,
-            message.yours,
-            message.hidden,
-            message.hidden_by,
-            sender,
-            i64::try_from(message.selected()).unwrap_or(0),
-            json!(texts).to_string(),
-            json!(info).to_string(),
-        ])?;
-    }
-    Ok(())
 }
 
 fn settings() -> Value {
@@ -270,23 +220,6 @@ fn harbour(width: u32, height: u32) -> Vec<u8> {
             if y > 0.62 { [16.0, 28.0, 52.0] } else { [40.0 + 150.0 * sky, 44.0 + 66.0 * sky, 92.0 + 20.0 * sky] };
         std::array::from_fn(|i| (base[i] + water + glow * [255.0, 190.0, 110.0][i]).clamp(0.0, 255.0) as u8)
     })
-}
-
-/// A moment, as 3.x writes them.
-fn date(ms: i64) -> String {
-    // Days since 1970 into a calendar date (Howard Hinnant's algorithm).
-    let (days, rest) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000));
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let day_of_era = z.rem_euclid(146_097);
-    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let shifted = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * shifted + 2) / 5 + 1;
-    let month = if shifted < 10 { shifted + 3 } else { shifted - 9 };
-    let year = year_of_era + era * 400 + i64::from(month <= 2);
-    let (hour, minute, second) = (rest / 3_600_000, rest / 60_000 % 60, rest / 1000 % 60);
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{:03}Z", rest % 1000)
 }
 
 fn chat(id: &str, title: &str, character: &str, persona: &str, messages: Vec<Message>) -> Chat {

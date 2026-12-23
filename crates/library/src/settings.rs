@@ -2,6 +2,9 @@
 //!
 //! The file is kept whole and read out of on demand, so that a setting this build doesn't know is
 //! still there when the file is written back.
+//!
+//! It also says which settings were made here, and not in the 3.x it was copied from. Those stay
+//! when the copy is renewed.
 
 use std::fs;
 use std::path::Path;
@@ -14,7 +17,10 @@ use wackchatter_story::prompt::Guidance;
 use wackchatter_story::regex::Script;
 use wackchatter_story::{color, js, lore};
 
-use crate::{Connection, Error, Result};
+use crate::{Connection, Error, Result, files};
+
+/// The names of the settings made here.
+const OURS: &str = "setIn4";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Settings(Map<String, Value>);
@@ -49,8 +55,38 @@ impl Settings {
         }
     }
 
+    pub(crate) fn write(&self, path: &Path) -> Result<()> {
+        files::write(path, js::stringify_pretty(&self.0).as_bytes())
+    }
+
     pub fn get(&self, key: &str) -> Option<&Value> {
         self.0.get(key)
+    }
+
+    /// Changes a setting. `false` when that is what it was already.
+    pub fn set(&mut self, key: &str, value: impl Into<Value>) -> bool {
+        let value = value.into();
+        if self.get(key) == Some(&value) {
+            return false;
+        }
+        self.0.insert(key.to_owned(), value);
+        let ours = self.0.entry(OURS).or_insert_with(|| Value::Array(Vec::new()));
+        if let Value::Array(ours) = ours
+            && !ours.iter().any(|name| name == key)
+        {
+            ours.push(key.into());
+        }
+        true
+    }
+
+    /// Takes over every setting that was made here in `other`.
+    pub(crate) fn keep(&mut self, other: &Self) {
+        let ours = other.get(OURS).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        for key in ours.iter().filter_map(Value::as_str) {
+            if let Some(value) = other.get(key) {
+                self.set(key, value.clone());
+            }
+        }
     }
 
     fn text(&self, key: &str) -> Option<&str> {

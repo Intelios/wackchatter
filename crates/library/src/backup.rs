@@ -3,13 +3,15 @@
 //! This is how 4.0 gets one from 3.x, so the original matters more than the copy. Its files are read
 //! and nothing else, even while 3.x is running on them.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
+use serde_json::{Value, json};
+use wackchatter_story::{js, random::Random};
 
-use crate::{Error, Result, SCHEMA, STAMP, chats, is_junk};
+use crate::{Error, Library, Result, SCHEMA, STAMP, chats, is_junk};
 
 /// What a copy holds, counted in the copy.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -79,13 +81,16 @@ fn remove_folder(folder: &Path) -> Result<()> {
 }
 
 fn fill(from: &Path, to: &Path, progress: &mut impl FnMut(f32)) -> Result<Copied> {
+    // Taken before anything is read: whatever 3.x writes from now on is newer than this copy,
+    // whether it is just in time to be in it or not.
+    let made = now();
     // Chats first: if they can't be read, nothing else is worth copying.
     let database = to.join("chats.db");
     let (chats, messages) = copy_database(&from.join("chats.db"), &database)?;
     progress(0.3);
     let mut copied = Copied { chats, messages, ..Copied::default() };
 
-    let files = list(from)?;
+    let files = list_files(from)?;
     for (i, file) in files.iter().enumerate() {
         let (source, target) = (from.join(file), to.join(file));
         if let Some(folder) = target.parent() {
@@ -94,6 +99,9 @@ fn fill(from: &Path, to: &Path, progress: &mut impl FnMut(f32)) -> Result<Copied
         // On a Mac this shares the original's space until one of the two changes, and it keeps the
         // permissions, which is what keeps the keys private.
         copied.bytes += fs::copy(&source, &target).map_err(Error::file(&source))?;
+        // When it was changed stays what it was. That is how a change made here is told apart.
+        let date = fs::metadata(&source).and_then(|data| data.modified()).map_err(Error::file(&source))?;
+        fs::File::open(&target).and_then(|file| file.set_modified(date)).map_err(Error::file(&target))?;
         copied.files += 1;
         let ending = |ending: &str| file.extension().is_some_and(|found| found.eq_ignore_ascii_case(ending));
         copied.characters += usize::from(file.starts_with("characters") && ending("png"));
@@ -101,20 +109,123 @@ fn fill(from: &Path, to: &Path, progress: &mut impl FnMut(f32)) -> Result<Copied
         progress(0.3 + 0.7 * (i + 1) as f32 / files.len() as f32);
     }
     copied.bytes += fs::metadata(&database).map_err(Error::file(&database))?.len();
-    stamp(to, Some(from))?;
+    stamp(to, Some(from), made, &[])?;
     Ok(copied)
 }
 
-/// Marks a library as 4.x's own, noting what it was copied from.
-pub(crate) fn stamp(root: &Path, from: Option<&Path>) -> Result<()> {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |now| now.as_millis());
-    let stamp = serde_json::json!({ "version": 4, "made": u64::try_from(now).unwrap_or(0), "from": from });
+/// Milliseconds since 1970.
+pub(crate) fn now() -> i64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+}
+
+/// Marks a library as 4.x's own, noting what it was copied from and when, and which of its chats
+/// were kept from the copy before.
+pub(crate) fn stamp(root: &Path, from: Option<&Path>, made: i64, ours: &[String]) -> Result<()> {
+    let stamp = json!({ "version": 4, "made": made, "from": from, "ours": ours });
     let path = root.join(STAMP);
     fs::write(&path, format!("{stamp:#}\n")).map_err(Error::file(&path))
 }
 
+/// What a renewed copy kept of what was done here.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Kept {
+    pub chats: usize,
+    /// How many of them had gone on in 3.x as well. Each is there twice now.
+    pub twice: usize,
+    /// Where the copy is that was here before.
+    pub before: PathBuf,
+}
+
+/// Copies the library in `from` once more, over the copy of it in `to`, and keeps what was done here
+/// since. Nobody may have either open here. The copy that was there stays beside the new one.
+///
+/// Whatever is newer than the copy was changed after it was made: in `to` by this app, and in `from`
+/// by 3.x. A chat that went on in only one of the two is taken from there. One that went on in both
+/// is kept twice, because no one but its writer can say which is the right one. A chat that is gone
+/// from `to` was deleted here, and stays gone unless 3.x went on with it.
+pub fn renew(from: &Path, to: &Path, progress: impl FnMut(f32)) -> Result<(Copied, Kept)> {
+    let here = Library::open(to)?;
+    let name = to.file_name().unwrap_or_default().to_string_lossy();
+    let fresh = to.with_file_name(format!(".{name}.renewed"));
+    remove_folder(&fresh)?;
+    let copied = copy(from, &fresh, progress)?;
+    let kept = keep(&here, &Library::open(&fresh)?).and_then(|kept| {
+        let day = &js::date(now())[..10];
+        let names =
+            (1..).map(|n| if n == 1 { format!("{name} until {day}") } else { format!("{name} until {day} ({n})") });
+        let mut free = names.map(|name| to.with_file_name(name)).filter(|path| !path.exists());
+        let before = free.next().unwrap_or_default();
+        fs::rename(to, &before).map_err(Error::file(to))?;
+        fs::rename(&fresh, to).map_err(Error::file(to))?;
+        Ok(Kept { before, ..kept })
+    });
+    if kept.is_err() {
+        remove_folder(&fresh).ok();
+    }
+    Ok((copied, kept?))
+}
+
+/// Brings what was done in `here` over into `fresh`, a newer copy of the same library.
+fn keep(here: &Library, fresh: &Library) -> Result<Kept> {
+    let read = |root: &Path| -> Result<Value> {
+        let path = root.join(STAMP);
+        let text = fs::read_to_string(&path).map_err(Error::file(&path))?;
+        serde_json::from_str(&text).map_err(|error| Error::damaged(&path, error))
+    };
+    let (old, new) = (read(here.root())?, read(fresh.root())?);
+    let made = |stamp: &Value| stamp.get("made").and_then(Value::as_i64).unwrap_or(i64::MAX);
+    let since = made(&old);
+    let ours = old.get("ours").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+    let ours: HashSet<&str> = ours.collect();
+
+    let (mine, mut theirs) = (here.chats()?, fresh.chats()?);
+    let list = mine.list()?;
+    let there: HashMap<String, i64> = theirs.list()?.into_iter().map(|chat| (chat.id, chat.modified)).collect();
+    let (mut kept, mut ids) = (Kept::default(), Vec::new());
+    for chat in list.iter().filter(|chat| chat.modified > since || ours.contains(&*chat.id)) {
+        let Some(mut chat) = mine.get(&chat.id)? else { continue };
+        match there.get(&chat.id) {
+            Some(modified) if *modified <= since => {
+                chat.revision = theirs.get(&chat.id)?.map_or(0, |chat| chat.revision);
+                let (all, modified) = (chat.messages.iter().map(|one| one.id.clone()).collect(), chat.modified);
+                theirs.save(&mut chat, &all, modified)?;
+            }
+            went_on => {
+                if went_on.is_some() {
+                    chat.id = Random::new().uuid();
+                    chat.title.push_str(" (from WackChatter 4)");
+                    kept.twice += 1;
+                }
+                theirs.create(&chat)?;
+            }
+        }
+        kept.chats += 1;
+        ids.push(chat.id);
+    }
+    let still: HashSet<&str> = list.iter().map(|chat| &*chat.id).collect();
+    for (id, _) in there.iter().filter(|(id, modified)| **modified <= since && !still.contains(&***id)) {
+        theirs.remove(id)?;
+    }
+
+    let mut settings = fresh.settings()?;
+    settings.keep(&here.settings()?);
+    fresh.save_settings(&settings)?;
+
+    let bin = here.root().join("backups");
+    for file in if bin.is_dir() { list_files(&bin)? } else { Vec::new() } {
+        let (from, to) = (bin.join(&file), fresh.root().join("backups").join(&file));
+        if !to.exists() {
+            crate::files::write(&to, &fs::read(&from).map_err(Error::file(&from))?)?;
+        }
+    }
+    let from = new.get("from").and_then(Value::as_str).map(Path::new);
+    stamp(fresh.root(), from, made(&new), &ids)?;
+    Ok(kept)
+}
+
 /// Every file below `root` as a path from it, the database's own files left out.
-fn list(root: &Path) -> Result<Vec<PathBuf>> {
+fn list_files(root: &Path) -> Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     let mut folders = vec![PathBuf::new()];
     let mut visited = HashSet::new();

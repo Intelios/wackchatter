@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 
+use wackchatter_story::chat::{Chat, Sender};
+
 use super::*;
-use crate::{Library, sample};
+use crate::{Chats, sample};
 
 /// A library as 3.x would leave it: no stamp.
 fn original(folder: &Path) -> PathBuf {
@@ -62,6 +64,17 @@ fn the_keys_stay_private() {
     let to = folder.path().join("copy");
     copy(&from, &to, |_| ()).unwrap();
     assert_eq!(fs::metadata(to.join("secrets.json")).unwrap().permissions().mode() & 0o777, 0o600);
+}
+
+#[test]
+fn a_file_keeps_its_date() {
+    let folder = tempfile::tempdir().unwrap();
+    let from = original(folder.path());
+    let then = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    fs::File::open(from.join("settings.json")).unwrap().set_modified(then).unwrap();
+    let to = folder.path().join("copy");
+    copy(&from, &to, |_| ()).unwrap();
+    assert_eq!(fs::metadata(to.join("settings.json")).unwrap().modified().unwrap(), then);
 }
 
 fn rename_chat(database: &Connection, title: &str) {
@@ -127,4 +140,108 @@ fn what_it_refuses() {
     set("19");
     assert!(matches!(refused(&from, &to), Error::Newer));
     assert!(!to.exists() && !folder.path().join(".never.copying").exists());
+}
+
+/// Both of them at once: 3.x, which goes on with its own library, and this app on its copy.
+struct Both {
+    folder: tempfile::TempDir,
+    from: PathBuf,
+    to: PathBuf,
+}
+
+impl Both {
+    fn new() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let (from, to) = (original(folder.path()), folder.path().join("Library"));
+        copy(&from, &to, |_| ()).unwrap();
+        Self { folder, from, to }
+    }
+
+    fn made(&self) -> i64 {
+        let stamp = fs::read_to_string(self.to.join(STAMP)).unwrap();
+        serde_json::from_str::<Value>(&stamp).unwrap()["made"].as_i64().unwrap()
+    }
+
+    /// Goes on with a chat in 3.x.
+    fn theirs(&self, id: &str, title: &str) {
+        let database = Connection::open(self.from.join("chats.db")).unwrap();
+        let now = self.made() + 2;
+        database.execute("UPDATE chats SET title = ?, modified = ? WHERE id = ?", (title, now, id)).unwrap();
+    }
+
+    fn chats(&self) -> Chats {
+        Library::open(&self.to).unwrap().chats().unwrap()
+    }
+
+    /// Says something in a chat here.
+    fn ours(&self, id: &str, says: &str) -> Chat {
+        let (mut chats, now) = (self.chats(), self.made() + 1);
+        let mut chat = chats.get(id).unwrap().unwrap();
+        let new = chat.say(format!("{id}-{says}"), "Sam", Sender::NoPersona, says, "now");
+        chats.save(&mut chat, &HashSet::from([new]), now).unwrap();
+        chat
+    }
+
+    fn titles(&self) -> Vec<String> {
+        let mut titles: Vec<_> = self.chats().list().unwrap().into_iter().map(|chat| chat.title).collect();
+        titles.sort();
+        titles
+    }
+}
+
+#[test]
+fn a_renewed_copy_keeps_what_was_done_here() {
+    let both = Both::new();
+    both.theirs(sample::LONG, "Went on there");
+    both.ours(sample::LAMP_ROOM, "Went on here");
+    both.theirs("the-form", "Went on in both");
+    both.ours("the-form", "Went on in both");
+    let mut chats = both.chats();
+    chats.delete(sample::FERRY_LOG, 5).unwrap();
+    let long = chats.get(sample::LONG).unwrap().unwrap();
+    let mut new = long.branch(&long.messages[9].id, both.made() + 1).unwrap();
+    new.title = "Began here".into();
+    chats.create(&new).unwrap();
+    drop(chats);
+    let here = Library::open(&both.to).unwrap();
+    let mut settings = here.settings().unwrap();
+    assert!(settings.set("personaId", "wren") && !settings.set("personaId", "wren"));
+    here.save_settings(&settings).unwrap();
+    let theirs = both.from.join("settings.json");
+    let changed = fs::read_to_string(&theirs).unwrap().replace("\"sam\"", "\"nobody\"").replace("0.55", "0.3");
+    fs::write(&theirs, changed).unwrap();
+
+    let before = contents(&both.from);
+    // Twice, because what was kept the first time is older than the second copy.
+    for round in 0..2 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let (copied, kept) = renew(&both.from, &both.to, |_| ()).unwrap();
+        assert_eq!((copied.chats, kept.chats, kept.twice), (4, 3, 1 - round), "round {round}");
+        assert!(Library::open(&kept.before).is_ok(), "the one before is still a library");
+        assert_eq!(
+            both.titles(),
+            ["Began here", "The form (from WackChatter 4)", "The lamp room", "Went on in both", "Went on there"],
+            "round {round}"
+        );
+        let chats = both.chats();
+        let last = |id: &str| chats.get(id).unwrap().unwrap().messages.last().unwrap().text().to_owned();
+        assert_eq!(last(sample::LAMP_ROOM), "Went on here");
+        assert_ne!(last("the-form"), "Went on in both");
+        assert!(chats.get(&new.id).unwrap().unwrap() == new);
+        let settings = Library::open(&both.to).unwrap().settings().unwrap();
+        assert_eq!((settings.persona(), settings.background_dim()), (Some("wren"), 0.3));
+        assert_eq!(fs::read_dir(both.to.join("backups")).unwrap().count(), 1, "the bin came along");
+    }
+    assert!(before == contents(&both.from), "3.x's own library is as it was");
+    assert_eq!(fs::read_dir(both.folder.path()).unwrap().count(), 4, "theirs, ours and the two before it");
+}
+
+#[test]
+fn a_renewal_that_fails_changes_nothing() {
+    let both = Both::new();
+    both.ours(sample::LAMP_ROOM, "Went on here");
+    fs::write(both.from.join("chats.db"), "nonsense").unwrap();
+    let before = both.titles();
+    assert!(renew(&both.from, &both.to, |_| ()).is_err());
+    assert_eq!((both.titles(), fs::read_dir(both.folder.path()).unwrap().count()), (before, 2));
 }
