@@ -215,6 +215,8 @@ fn keep(here: &Library, fresh: &Library) -> Result<Kept> {
         fresh.set_key(connection, here.key(connection)?.as_ref())?;
     }
 
+    fresh.keep_unsaved(&here.unsaved()?)?;
+
     let bin = here.root().join("backups");
     for file in if bin.is_dir() { list_files(&bin)? } else { Vec::new() } {
         let (from, to) = (bin.join(&file), fresh.root().join("backups").join(&file));

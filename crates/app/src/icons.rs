@@ -51,6 +51,10 @@ icons! {
     PLUG: r#"<path d="M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0z"/><path d="M12 16v5"/>"#;
     GEAR: r#"<circle cx="12" cy="12" r="3"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M5.6 18.4l1.6-1.6M16.8 7.2l1.6-1.6"/>"#;
     CHECK: r#"<path d="m5 12.5 4.5 4.5L19 7.5"/>"#;
+    SLIDERS: r#"<path d="M4 7h10M18 7h2M4 12h4M12 12h8M4 17h12"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="17" r="2"/>"#;
+    DOWNLOAD: r#"<path d="M12 4v11M7 10l5 5 5-5M5 19h14"/>"#;
+    UPLOAD: r#"<path d="M12 20V9M7 14l5-5 5 5M5 5h14"/>"#;
+    GRIP: r#"<g fill="currentColor" stroke="none"><circle cx="7.9" cy="5.1" r="1.8"/><circle cx="16.1" cy="5.1" r="1.8"/><circle cx="7.9" cy="12" r="1.8"/><circle cx="16.1" cy="12" r="1.8"/><circle cx="7.9" cy="18.9" r="1.8"/><circle cx="16.1" cy="18.9" r="1.8"/></g>"#;
     TICK: r#"<path stroke-width="3.8" stroke-linecap="butt" d="m5.5 12.5 4.2 4.6L18 6.5"/>"#;
 }
 

@@ -21,6 +21,13 @@ pub enum Error {
     Database(rusqlite::Error),
     /// Somebody else saved the chat, or deleted it, since it was read.
     Changed,
+    /// Something else has the name already. `what` is what the two are.
+    Taken {
+        what: &'static str,
+        name: String,
+    },
+    /// Nothing of this can be the name of a file.
+    NoName(String),
     /// Readable, and not what it should be.
     Damaged {
         path: PathBuf,
@@ -54,6 +61,8 @@ impl std::fmt::Display for Error {
             Self::File { path, error } => write!(f, "{} couldn't be read or written: {error}", path.display()),
             Self::Database(error) => write!(f, "The chats couldn't be read or written: {error}"),
             Self::Changed => f.write_str("Another WackChatter changed this chat in the meantime. Open it again to go on."),
+            Self::Taken { what, name } => write!(f, "There is a {what} called “{name}” already."),
+            Self::NoName(name) => write!(f, "“{name}” can't be the name of a file."),
             Self::Damaged { path, why } => write!(f, "{} is damaged: {why}", path.display()),
         }
     }

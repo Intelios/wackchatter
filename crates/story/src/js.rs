@@ -98,6 +98,11 @@ pub fn number_to_string(value: f64) -> String {
     }
 }
 
+/// A number as JavaScript writes it into JSON: 1, never 1.0.
+pub fn json_number(number: f64) -> Value {
+    if number.fract() == 0.0 { Value::from(number as i64) } else { Value::from(number) }
+}
+
 /// The hash 3.x seeds `{{pick}}` and the lore dice with. It works on UTF-16, as JavaScript's
 /// strings do, so the same chat rolls the same numbers here.
 pub fn hash(text: &str) -> u32 {

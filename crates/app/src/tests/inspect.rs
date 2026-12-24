@@ -76,9 +76,12 @@ fn a_tool_is_a_wing_of_the_island_while_somebody_is_there() {
     let mut real = Real::new(LONG);
     let [left, top, wide, tall] = real.place("island at rest").unwrap();
     let middle = top + tall / 2.0;
-    // Folded away, nobody can mean it.
+    // Folded away, nobody can mean it, and coming past where it lies brings nothing out.
     let folded = real.point_at("Inspect");
-    assert!(folded[0] < left + wide, "{folded:?}");
+    assert!(folded[0] < left + wide + 20.0, "{folded:?}");
+    real.window.pointer_move(left + wide + 14.0, middle);
+    real.draw(60);
+    assert!(real.place("Inspect").unwrap()[2] < 20.0);
     real.window.pointer_move(200.0, 600.0);
     real.draw(60);
     real.press_at(left + wide + 27.0, middle);
@@ -117,8 +120,8 @@ fn the_keyboard_gets_to_every_button() {
     let field = real.field();
     real.window.click(&field);
     // On from the composer, and around to the island, which brings its wings out.
-    for name in ["Send", "Chats", "Model: up. Change it", "Switch persona", "Search everything", "Settings", "Inspect"]
-    {
+    let island = ["Chats", "Model: up. Change it", "Switch persona", "Search everything"];
+    for name in ["Send"].into_iter().chain(island).chain(["Preset", "Settings", "Inspect"]) {
         real.key(Key::Tab, false);
         real.draw(40);
         assert_eq!(focused(&real), name);

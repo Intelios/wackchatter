@@ -25,6 +25,8 @@ pub struct Wings {
     /// Whether the pointer is on the island and on a wing, and whether the keyboard is.
     here: [bool; 3],
     out: bool,
+    /// Whether they were out when they were last drawn.
+    shown: bool,
     /// When they fold.
     folds: Option<f64>,
     seen: Bound<f32>,
@@ -51,6 +53,7 @@ impl Default for Wings {
         Self {
             here: [false; 3],
             out: false,
+            shown: false,
             folds: None,
             seen: Bound::new(0.0),
             size: Bound::new(0.4),
@@ -64,6 +67,11 @@ impl App {
     /// Somebody came to the island, or left it.
     pub fn visit(&mut self, place: Place, here: bool, tx: &Tx) {
         let wings = &mut self.island.wings;
+        if here && matches!(place, Place::Wing) && wings.seen.get() == 0.0 {
+            // Folded, a wing with many tools reaches out from under the island all the same, and
+            // whoever comes past there can't see it.
+            return;
+        }
         wings.here[place as usize] = here;
         if wings.here.contains(&true) {
             (wings.out, wings.folds) = (true, None);
@@ -73,8 +81,9 @@ impl App {
         self.wake();
     }
 
-    /// Folds them when it is time, and keeps them out beside a tool that is open.
-    pub fn move_wings(&mut self, tx: &mut Tx) {
+    /// Folds them when it is time, and keeps them out beside a tool that is open. Says whether they
+    /// were folded or unfolded.
+    pub fn move_wings(&mut self, tx: &mut Tx) -> bool {
         let pinned = self.margin.tool.is_some();
         let wings = &mut self.island.wings;
         if let Some(folds) = wings.folds {
@@ -91,6 +100,7 @@ impl App {
         for (at, from) in wings.from.iter().zip(FROM) {
             at.set(if out { [0.0; 2] } else { from });
         }
+        std::mem::replace(&mut wings.shown, out) != out
     }
 }
 
@@ -170,7 +180,6 @@ fn button(app: &App, tool: Tool) -> El {
         .preserve_focus_on_press(true)
         .label_static(tool.name())
         .checked(open)
-        .help(tool.name())
         .on_focus_change(|app: &mut App, on, tx| app.visit(Place::Keyboard, on, tx))
         .on_press(move |app: &mut App, tx: &mut Tx| {
             // Folded, it lies under the island, where nobody points at it on purpose.
@@ -179,5 +188,7 @@ fn button(app: &App, tool: Tool) -> El {
             }
         })
         .child(icon(tool.sign(), icons::MEDIUM, color).group_color(if open { color } else { theme.text }));
+    // Folded, there is nothing to see that could be explained.
+    let button = if app.island.wings.shown { button.help(tool.name()) } else { button };
     if open { button.fill(theme.accent_soft) } else { button.hover_fill(over()).hover_motion(QUICK, QUICK) }
 }

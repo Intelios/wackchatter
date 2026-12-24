@@ -1,7 +1,7 @@
 //! What opens over the composer: quick commands, to put one into it and to write them, and the
 //! guides that go with every reply of a chat.
 
-use rune::{Align, Anim, Cursor, El, Key, KeyEvent, ScrollSpec, Side, TextEdit, TextStyle, Tx, col, el, row, text};
+use rune::{Align, Anim, Cursor, El, Key, KeyEvent, ScrollSpec, Side, TextEdit, TextStyle, Tx, col, row, text};
 use wackchatter_engine::{Act, Command, Desk};
 use wackchatter_story::js;
 use wackchatter_story::prompt::{Guidance, Role};
@@ -11,7 +11,8 @@ use super::offers::Offers;
 use super::{COMMANDS, GUIDES, Line};
 use crate::app::App;
 use crate::chat::{Voice, inked};
-use crate::controls::{FIELD, QUICK, choices, field, labelled, lines, plain, select, switch};
+use crate::choice::Choices;
+use crate::controls::{FIELD, QUICK, field, labelled, lines, plain, select, switch};
 use crate::icons::{self, icon};
 use crate::popup::{self, Popup, sheet};
 use crate::theme::{Theme, body, display, mono};
@@ -27,8 +28,6 @@ pub struct Sheet {
     armed: Option<String>,
     /// How guidance goes into a prompt, once somebody wants to see that.
     form: Option<Form>,
-    /// The role somebody is choosing.
-    choosing: Option<Whose>,
 }
 
 /// One guide or command.
@@ -217,7 +216,7 @@ pub fn open(app: &App, [width, tall]: [f32; 2]) -> Vec<El> {
         }
         (Some(Popup::Guides), Some(chat)) => {
             let width = (0.32 * width).clamp(360.0, 480.0);
-            let settings = settings(state, theme);
+            let settings = settings(app);
             (editor(state, &chat.guides, &OF_GUIDES, width, tall, Some(settings), theme), GUIDES)
         }
         _ => return Vec::new(),
@@ -228,30 +227,17 @@ pub fn open(app: &App, [width, tall]: [f32; 2]) -> Vec<El> {
     all
 }
 
-/// What lies over one that is open: the roles to choose from, or the macros for the template.
-fn over(app: &App, [width, tall]: [f32; 2]) -> Vec<El> {
+/// What lies over one that is open: the macros for the template.
+fn over(app: &App, [width, tall]: [f32; 2]) -> Option<El> {
     let theme = &app.look.theme;
-    let sheet = &app.line.sheet;
-    let Some(form) = &sheet.form else { return Vec::new() };
+    let form = app.line.sheet.form.as_ref()?;
     let inside = (0.32 * width).clamp(360.0, 480.0) - 2.0 * (ROOM + SECTION);
-    if let Some(whose) = sheet.choosing {
-        let role = *whose.of(&mut form.guidance.clone()).1;
-        let close = |app: &mut App, _: &mut Tx| app.line.sheet.choosing = None;
-        let all = el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).a11y_hidden().cursor(Cursor::Default);
-        let roles = ROLES.map(|(one, name)| (name, one == role));
-        let list = choices(whose.select(), (inside - BETWEEN) / 2.0, roles, theme, move |app, n, _| {
-            app.line.sheet.choosing = None;
-            app.guided(|form| *whose.of(&mut form.guidance).1 = ROLES[n].0);
-        });
-        return vec![all.on_press(close), list.on_escape(close)];
-    }
     let offer = form.focused.then(|| form.offers.open(&form.template, false)).flatten();
-    let offers = offer.map(|offer| {
+    offer.map(|offer| {
         form.offers.view(&offer, TEMPLATE, [inside, tall], theme, |app, n, _| {
             app.guided(|form| form.offers.press(&mut form.template, false, n));
         })
-    });
-    offers.into_iter().collect()
+    })
 }
 
 /// Quick commands to put into the composer.
@@ -456,8 +442,9 @@ fn delete(card: &Card, armed: bool, words: &Words, theme: &Theme) -> El {
 }
 
 /// How what is typed for one reply, and the guides, go into a prompt.
-fn settings(state: &Sheet, theme: &Theme) -> El {
-    let unfolded = state.form.is_some();
+fn settings(app: &App) -> El {
+    let (theme, form) = (&app.look.theme, app.line.sheet.form.as_ref());
+    let unfolded = form.is_some();
     let title = TextStyle { weight: 600.0, tracking: 0.84, ..mono(13.0) };
     let head = row()
         .key("guidance settings")
@@ -481,10 +468,11 @@ fn settings(state: &Sheet, theme: &Theme) -> El {
         )
         .child(text("GUIDANCE SETTINGS").font(title).color(theme.faint));
     let section = col().w_full().pt(11.0).border_sides([1.0, 0.0, 1.0, 0.0], theme.line).child(head);
-    section.children(state.form.as_ref().map(|form| unfold(state, form, theme)))
+    section.children(form.map(|form| unfold(app, form)))
 }
 
-fn unfold(state: &Sheet, form: &Form, theme: &Theme) -> El {
+fn unfold(app: &App, form: &Form) -> El {
+    let theme = &app.look.theme;
     let template = lines(field(&form.template, TEMPLATE, FIELD, "", theme), FIELD, 3.0)
         .label_static("Guidance template")
         .spans(inked(&form.template.text, &Voice::Plain, None, theme))
@@ -547,9 +535,13 @@ fn unfold(state: &Sheet, form: &Form, theme: &Theme) -> El {
         labelled(label, number, Some(about), theme).grow(1.0)
     };
     let role = |whose: Whose, label: &'static str| {
-        let open = state.choosing == Some(whose);
-        let select = select(whose.select(), label, called(*whose.of(&mut form.guidance.clone()).1), open, theme)
-            .on_press(move |app: &mut App, _: &mut Tx| app.line.sheet.choosing = Some(whose));
+        let role = *whose.of(&mut form.guidance.clone()).1;
+        let select = select(whose.select(), label, called(role), app, move |_| {
+            let chosen = ROLES.iter().position(|(one, _)| *one == role);
+            Choices::new(ROLES.map(|(_, name)| name), chosen, move |app, n, _| {
+                app.guided(|form| *whose.of(&mut form.guidance).1 = ROLES[n].0);
+            })
+        });
         labelled(label, select, None, theme).grow(1.0)
     };
     let pair = |one: El, other: El| row().w_full().items_start().gap(BETWEEN).child(one).child(other);

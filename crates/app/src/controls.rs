@@ -1,14 +1,16 @@
 //! Small controls that turn up everywhere.
 
+use std::ops::RangeInclusive;
+
 use rune::{
-    Align, Anim, Color, Cursor, Curve, Easing, El, Icon, ScrollSpec, Side, TextEdit, TextStyle, Tx, col, el, row, text,
-    text_input,
+    Anim, Color, Cursor, Curve, Easing, El, Icon, ScrollSpec, TextEdit, TextStyle, Tx, col, el, row, text, text_input,
 };
+use rune_kit::headless::Slider;
 use rune_kit::{ScrollBar, ScrollBarStyle};
 
 use crate::app::App;
+use crate::choice::{Choices, opens};
 use crate::icons::{self, icon};
-use crate::popup::{OPEN, shadow};
 use crate::theme::{GLIDE, Theme, body};
 
 /// How things that turn up or change under the pointer do it.
@@ -161,10 +163,33 @@ pub fn switch(on: bool, theme: &Theme) -> El {
     if on { switch.fill(theme.accent) } else { switch.fill(theme.hover).border(1.0, theme.line_strong) }
 }
 
-/// A field that opens a list to choose from. The list is [`choices`].
-pub fn select(key: &'static str, label: &'static str, chosen: &'static str, open: bool, theme: &Theme) -> El {
-    row()
-        .key(key)
+/// The smaller one of a list, without a line around it.
+pub fn small_switch(on: bool, theme: &Theme) -> El {
+    const KNOB: f32 = 12.0;
+    let knob = el()
+        .absolute(2.0, 2.0)
+        .w(KNOB)
+        .h(KNOB)
+        .radius(KNOB / 2.0)
+        .fill(if on { theme.accent_ink } else { theme.soft })
+        .offset(if on { KNOB } else { 0.0 }, 0.0)
+        .offset_motion(Anim::new(Curve::tween(0.25, GLIDE)));
+    let switch = el().w(28.0).h(16.0).radius(8.0).role("switch").checked(on).cursor(Cursor::Pointer).child(knob);
+    switch.fill(if on { theme.accent } else { theme.hover })
+}
+
+/// A field that opens a list to choose from.
+pub fn select(
+    key: &'static str,
+    label: &'static str,
+    chosen: &str,
+    app: &App,
+    choices: impl Fn(&App) -> Choices + 'static,
+) -> El {
+    let theme = &app.look.theme;
+    let open = app.is_choosing(key);
+    let chevron = icon(&icons::CHEVRON_DOWN, icons::SMALL, theme.faint);
+    let field = row()
         .w_full()
         .items_center()
         .gap(8.0)
@@ -173,58 +198,31 @@ pub fn select(key: &'static str, label: &'static str, chosen: &'static str, open
         .radius(12.0)
         .fill(theme.raised)
         .border(1.0, if open { theme.accent_line } else { theme.line })
-        .cursor(Cursor::Pointer)
-        .role("combobox")
-        .label_static(label)
-        .a11y_value(chosen)
-        .expanded(open)
         .child(text(chosen).font(FIELD).color(theme.text).truncate().grow(1.0).min_w(0.0))
-        .child(icon(&icons::CHEVRON_DOWN, icons::SMALL, theme.faint).rotate(if open {
-            std::f32::consts::PI
-        } else {
-            0.0
-        }))
+        .child(chevron.rotate(if open { std::f32::consts::PI } else { 0.0 }).rotate_motion(QUICK));
+    opens(field, key, label, chosen, app, choices)
 }
 
-/// What there is to choose from, under the field with this key.
-pub fn choices(
-    key: &'static str,
-    width: f32,
-    choices: impl IntoIterator<Item = (&'static str, bool)>,
+/// A thumb on a line, to be dragged from the least to the most. `change` hears of every step on the way.
+pub fn slider(
+    key: impl Into<String>,
+    label: &'static str,
+    value: f64,
+    range: RangeInclusive<f64>,
+    step: f64,
     theme: &Theme,
-    choose: impl Fn(&mut App, usize, &mut Tx) + Clone + 'static,
+    change: impl Fn(&mut App, f64) + 'static,
 ) -> El {
-    let choices = choices.into_iter().enumerate().map(|(n, (label, chosen))| {
-        let choose = choose.clone();
-        let choice = row()
-            .w_full()
-            .px(13.0)
-            .py(9.0)
-            .radius(4.0)
-            .role("option")
-            .checked(chosen)
-            .label_static(label)
-            .cursor(Cursor::Pointer)
-            .on_press(move |app: &mut App, tx: &mut Tx| choose(app, n, tx))
-            .child(text(label).font(body(13.0, 400.0)).color(theme.text).nowrap());
-        if chosen {
-            choice.fill(theme.accent_soft).border(1.0, theme.accent_line)
-        } else {
-            choice.border(1.0, Color::TRANSPARENT).hover_fill(theme.hover).hover_motion(Anim::INSTANT, Anim::INSTANT)
-        }
-    });
-    let list = col()
-        .key("choices")
-        .role("listbox")
-        .w(width)
-        .gap(2.0)
-        .padding(5.0)
-        .radius(8.0)
-        .fill(theme.solid)
-        .border(1.0, theme.line)
-        .box_shadow(shadow())
-        .children(choices);
-    list.anchored_fit(key, Side::Bottom, Align::Start, 4.0)
-        .transition(rune::Transition { insertion: rune::Effect::opacity(0.0), ..rune::Transition::none() })
-        .transition_motion(OPEN, Anim::INSTANT)
+    const THUMB: f32 = 14.0;
+    const TALL: f32 = 24.0;
+    let slider = Slider::new_f64(key, value).range_f64(range).step_f64(step).knob_size(THUMB).label(label);
+    let share = slider.spec().frac(value as f32);
+    let line = el().pin(Some(0.0), Some((TALL - 3.0) / 2.0), Some(0.0), None).h(3.0).radius(1.5).fill(theme.hover);
+    let grow = |share: f32| el().grow(share).flex_basis(0.0).h(1.0);
+    let thumb = el().w(THUMB).h(THUMB).radius(THUMB / 2.0).fill(theme.accent).group_motion(QUICK, QUICK);
+    let place = row().w_full().h(TALL).items_center().child(grow(share)).child(thumb).child(grow(1.0 - share));
+    let looks = el().w_full().h(TALL).cursor(Cursor::Pointer).child(line).child(place);
+    // Hundredths, and not what is left of them in a computer's own numbers.
+    let whole = move |value: f64| if step < 1.0 { (value * 100.0).round() / 100.0 } else { value.round() };
+    slider.content(looks).on_change_f64(move |app: &mut App, value, _| change(app, whole(value))).build()
 }

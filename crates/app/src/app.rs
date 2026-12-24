@@ -15,13 +15,15 @@ use wackchatter_story::prompt::Kind;
 
 use crate::backdrop::Backdrop;
 use crate::chat::{self, Edit, Part, Plan, Turn, Way};
+use crate::choice::Choosing;
 use crate::dates::Dates;
 use crate::dots::Dots;
 use crate::inspect::Inspect;
 use crate::island::{Island, Notice};
 use crate::line::Line;
-use crate::margin::Margin;
+use crate::margin::{Margin, Tool};
 use crate::popup::Popup;
+use crate::preset::Preset;
 use crate::settings::Settings;
 use crate::theme::Theme;
 
@@ -78,9 +80,12 @@ pub struct App {
     /// What stands beside the chat, and what somebody looks at there.
     pub margin: Margin,
     pub inspect: Inspect,
+    pub preset: Preset,
     pub settings: Settings,
     /// What is open over the page.
     pub popup: Option<Popup>,
+    /// The list somebody is choosing from, which may be over that.
+    pub choosing: Option<Choosing>,
 }
 
 /// What the window is woken for, by a name of its own. A timer without one stays when another is
@@ -130,8 +135,10 @@ impl App {
             island: Island::default(),
             margin: Margin::default(),
             inspect: Inspect::default(),
+            preset: Preset::default(),
             settings: Settings::default(),
             popup: None,
+            choosing: None,
         }
     }
 
@@ -178,11 +185,13 @@ impl App {
         let mut changed = self.plan.poll();
         if let Some((number, view)) = self.engine.as_ref().and_then(|engine| engine.newer(self.seen)) {
             self.seen = number;
-            let turns = self.turns;
+            let (turns, bench) = (self.turns, Arc::clone(&self.view.bench));
             self.show_at(view, tx.clock());
-            if self.turns != turns {
+            let changes = self.margin.tool == Some(Tool::Preset) && self.view.bench.changes != bench.changes;
+            if self.turns != turns || changes {
                 // Rune moves nothing on its own for news from another thread. Asked for motion and
-                // then for none, it moves what enters even so, and that is only the new words.
+                // then for none, it moves what enters even so: the new words, or the sign that
+                // something in the preset was changed.
                 tx.animated();
                 tx.instant();
             }
@@ -251,6 +260,7 @@ impl App {
             self.unfolded.clear();
             (self.turning, self.turned, self.armed, self.saying, self.lit) = (None, None, None, false, None);
             self.popup = self.popup.take().filter(|popup| matches!(popup, Popup::Island(_)));
+            self.choosing = None;
         } else if let (Some(is), Some(was)) = (&is, &was) {
             self.arrive(is, was);
         }
@@ -264,6 +274,7 @@ impl App {
         self.tend_island(&before, now);
         self.tend_margin();
         self.tend_inspect();
+        self.tend_preset();
         self.tend_connections();
         self.close_edits();
         self.plan.show(self.view.chat.as_ref());

@@ -13,6 +13,7 @@ use wackchatter_story::chat::{Message, Swipe};
 use crate::transcript::milliseconds;
 
 pub use self::sheet::{Block, Change, Gone, Line, Mark, Sheet, Sign, Source};
+pub(crate) use self::sheet::{name, source};
 
 /// Which try at a reply somebody is looking at.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

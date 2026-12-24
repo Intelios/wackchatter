@@ -7,6 +7,7 @@ mod chats;
 mod inspect;
 mod models;
 mod people;
+mod presets;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -31,8 +32,11 @@ use self::chats::{Kept, Stocked};
 use self::inspect::Inspector;
 pub use self::models::{Change, Choose};
 use self::models::{Described, NEARBY, Shop};
+use self::presets::Scales;
+pub use self::presets::Tune;
 use crate::almanac::Almanac;
 use crate::background::{self, Background};
+use crate::bench::{Bench, Working};
 use crate::cast::Shelf;
 use crate::inspect::{Inspection, Look};
 use crate::ledger::Ledger;
@@ -78,6 +82,8 @@ pub enum Command {
     Guidance(Guidance),
     /// Pick a model, or see which there are.
     Models(Choose),
+    /// Work on the preset, or use another one.
+    Preset(Tune),
     /// Do something to the connection with this id.
     Connection {
         id: String,
@@ -149,6 +155,8 @@ pub struct View {
     /// The replies of the chat on screen, while somebody inspects them.
     pub inspection: Option<Arc<Inspection>>,
     pub desk: Arc<Desk>,
+    /// The preset in use, and what isn't saved of it.
+    pub bench: Arc<Bench>,
     /// The connections, and the models on them. Empty until somebody could want to see it.
     pub market: Arc<Market>,
     pub background: Background,
@@ -285,6 +293,11 @@ struct Shared {
 }
 
 impl Shared {
+    /// Looks at what is shown.
+    fn look<T>(&self, at: impl FnOnce(&View) -> T) -> T {
+        at(&self.view.lock().unwrap_or_else(PoisonError::into_inner).1)
+    }
+
     fn show(&self, change: impl FnOnce(&mut View)) {
         {
             let mut view = self.view.lock().unwrap_or_else(PoisonError::into_inner);
@@ -346,6 +359,7 @@ struct Service {
     /// The servers this computer may be running.
     nearby: Vec<(String, String)>,
     shop: Shop,
+    scales: Scales,
     /// The model last asked, with its connection still open.
     model: Option<Kept>,
     stock: Option<Stocked>,
@@ -385,6 +399,7 @@ impl Service {
             cache: folders.cache,
             nearby: folders.outside.nearby,
             shop: Shop::default(),
+            scales: Scales::default(),
             model: None,
             stock: None,
             open: Vec::new(),
@@ -409,6 +424,7 @@ impl Service {
                 Err(RecvTimeoutError::Disconnected) => break,
             };
             for step in worth_doing(std::iter::once(first).chain(queue.try_iter()).collect()) {
+                self.scales.stale |= !matches!(step, Step::More(_) | Step::Faces(_));
                 let done = match step {
                     Step::Do(command) => self.carry_out(command),
                     Step::More(number) => {
@@ -445,6 +461,7 @@ impl Service {
                     self.refuse(&error.to_string());
                 }
             }
+            self.weigh();
             if self.due.is_some_and(|due| due <= Instant::now()) {
                 self.save();
             }
@@ -477,6 +494,12 @@ impl Service {
             }
             Command::Guidance(new) => self.set("guidance", |guidance| new.write(guidance)),
             Command::Models(choose) => self.choose(choose),
+            Command::Preset(tune) => {
+                let done = self.tune(tune);
+                self.scales.heard += 1;
+                self.show_bench();
+                done?;
+            }
             Command::Connection { id, change } => self.change_connection(&id, change)?,
             Command::Inspect(look) => {
                 self.inspector.look(look);
@@ -527,6 +550,7 @@ impl Service {
         // The chat first: its words are what everybody is waiting for, and the list can follow.
         let last = stock.chats.list()?.first().map(|chat| chat.id.clone());
         self.stock = Some(stock);
+        self.unpack_presets()?;
         if let Some(last) = last {
             self.open_chat(&last)?;
         }
@@ -586,6 +610,13 @@ impl Service {
         if !stock.settled {
             match stock.shelf.library.save_settings(&stock.shelf.settings) {
                 Ok(()) => stock.settled = true,
+                Err(error) => self.shared.show(|view| view.problem = Some(error.to_string().into())),
+            }
+        }
+        if stock.unsaved {
+            let unsaved = stock.shelf.working.as_ref().map(Working::unsaved).unwrap_or_default();
+            match stock.shelf.library.keep_unsaved(&unsaved) {
+                Ok(()) => stock.unsaved = false,
                 Err(error) => self.shared.show(|view| view.problem = Some(error.to_string().into())),
             }
         }

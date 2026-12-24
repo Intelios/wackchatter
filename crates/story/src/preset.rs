@@ -38,6 +38,11 @@ pub fn built_in(id: &str) -> bool {
     FILLED.contains(&id) || WRITTEN.contains(&id)
 }
 
+/// What SillyTavern's own preset has under this key.
+pub(crate) fn usual(key: &str) -> &'static Value {
+    normal::usual(key)
+}
+
 /// SillyTavern's context for a preset that names none.
 const CONTEXT: u64 = 4095;
 /// And its reply.
@@ -100,6 +105,15 @@ impl Default for Preset {
 impl Preset {
     pub fn read(raw: Value) -> Option<Self> {
         if let Value::Object(preset) = raw { Some(Self(normal::normal(preset))) } else { None }
+    }
+
+    /// Reads what somebody took for a preset. `None` for anything that has nothing of one, such as a
+    /// card or a lorebook.
+    pub fn import(raw: Value) -> Option<Self> {
+        let knows = |fields: &Map<String, Value>| fields.keys().any(|key| normal::is_ours(key));
+        let is_one =
+            raw.as_object().is_some_and(knows) || raw.get("data").and_then(Value::as_object).is_some_and(knows);
+        is_one.then(|| Self::read(raw))?
     }
 
     /// The file SillyTavern would write: four spaces, and no line end after the last bracket.
@@ -227,5 +241,10 @@ mod tests {
         assert_eq!(sizes(uncapped(200_000)), (200_000, 8192));
         assert_eq!(sizes(uncapped(8000)), (8000, 2000));
         assert_eq!(Preset::read(json!([])), None);
+        let is_one = |raw| Preset::import(raw).is_some();
+        assert!(is_one(json!({ "temperature": 1 })) && is_one(json!({ "prompts": [] })));
+        assert!(is_one(json!({ "version": 1, "type": "full", "data": { "prompts": [], "prompt_order": [] } })));
+        assert!(!is_one(json!({ "name": "Mira", "data": { "description": "" } })) && !is_one(json!({ "entries": {} })));
+        assert!(!is_one(json!({ "temp": 0.7, "rep_pen": 1.1 })), "one for models that complete text");
     }
 }

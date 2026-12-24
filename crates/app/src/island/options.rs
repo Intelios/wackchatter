@@ -6,6 +6,7 @@ use wackchatter_engine::Speaker;
 use super::over;
 use crate::faces::{Size, face};
 use crate::icons::{self, icon};
+use crate::inspect::grouped;
 use crate::theme::{Theme, body};
 
 /// What comes next, and what else there is to say about it.
@@ -148,15 +149,7 @@ pub fn armed(button: El, theme: &Theme) -> El {
 
 /// So many of something, in words.
 pub fn count(many: usize, of: &str) -> String {
-    let number = many.to_string();
-    let mut grouped = String::new();
-    for (n, digit) in number.chars().enumerate() {
-        if n > 0 && (number.len() - n).is_multiple_of(3) {
-            grouped.push(',');
-        }
-        grouped.push(digit);
-    }
-    format!("{grouped} {of}{}", if many == 1 { "" } else { "s" })
+    format!("{} {of}{}", grouped(many as u64), if many == 1 { "" } else { "s" })
 }
 
 #[cfg(test)]

@@ -6,12 +6,14 @@
 //! the original, and a finished draft is laid over that.
 
 mod card;
+mod changes;
 mod preset;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 pub use card::TEXTS;
+pub use changes::{Changes, DEPTH, Part, Prompt};
 pub use preset::{Kind, SETTINGS, Setting};
 
 use crate::passage;
@@ -94,6 +96,12 @@ impl Draft {
         if let Some(after) = change.carried(self.get(&change.place)) {
             self.make(&Change { after, ..change.clone() });
         }
+    }
+
+    /// The same, except that a change that doesn't fit is made all the same, over what stands here.
+    pub fn insist(&mut self, change: &Change) {
+        let after = change.carried(self.get(&change.place)).unwrap_or_else(|| change.after.clone());
+        self.make(&Change { after, ..change.clone() });
     }
 
     /// What it takes to undo `changes`, whatever else has been changed since. The error is the
@@ -226,5 +234,11 @@ mod tests {
         believed.follow(&edit[0]);
         assert_eq!(believed.text("scenario"), "The lamp room is cold. Snow on the glass.");
         assert_eq!(believed.differences(&now).len(), 1, "and the first is still news");
+
+        let edit = change(&mut now, "scenario", json!("The lamp room is hot. Snow on the glass."));
+        believed.follow(&edit[0]);
+        assert_eq!(believed.text("scenario"), "The lamp room is cold. Snow on the glass.", "both changed that");
+        believed.insist(&edit[0]);
+        assert_eq!(believed, now);
     }
 }

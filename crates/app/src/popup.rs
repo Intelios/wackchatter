@@ -55,13 +55,15 @@ pub fn beneath(app: &App) -> Option<El> {
 /// Puts something beside the button that opened it.
 pub fn beside(open: El, button: impl Into<String>, side: Side, align: Align, gap: f32) -> El {
     let button = button.into();
+    let open = open.anchored_fit(button.clone(), side, align, gap).focus_return(button);
+    comes(open, side).on_escape(|app: &mut App, _: &mut Tx| app.popup = None)
+}
+
+/// Has what hangs on this side of a button come out of it.
+pub fn comes(open: El, side: Side) -> El {
     let from = if side == Side::Top { 4.0 } else { -4.0 };
     let insertion = Effect { offset: Vec2::new(0.0, from), scale: 0.98, ..Effect::opacity(0.0) };
-    open.anchored_fit(button.clone(), side, align, gap)
-        .focus_return(button)
-        .on_escape(|app: &mut App, _: &mut Tx| app.popup = None)
-        .transition(Transition { insertion, ..Transition::none() })
-        .transition_motion(OPEN, Anim::INSTANT)
+    open.transition(Transition { insertion, ..Transition::none() }).transition_motion(OPEN, Anim::INSTANT)
 }
 
 /// The shadow under everything that floats, but for the island.

@@ -6,6 +6,7 @@
 
 mod almanac;
 mod background;
+mod bench;
 pub mod cast;
 pub mod cocreator;
 pub mod inspect;
@@ -21,11 +22,12 @@ mod service;
 mod transcript;
 
 pub use background::Background;
+pub use bench::{Bench, Share, Weight};
 pub use people::{Facts, Person, Somebody, by_use};
 pub use pieces::Pieces;
 pub use portrait::Portrait;
 pub use service::{
-    Act, Change, ChatLine, Choose, Command, Desk, Engine, Folders, Library, Outside, Picked, State, View,
+    Act, Change, ChatLine, Choose, Command, Desk, Engine, Folders, Library, Outside, Picked, State, Tune, View,
 };
 pub use transcript::{
     Again, Cached, Drafted, Ending, HiddenBy, Live, Prompt, Reasoning, Row, Speaker, Stage, Transcript,

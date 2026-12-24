@@ -16,6 +16,7 @@ mod connections;
 mod error;
 mod files;
 mod journal;
+mod named;
 mod personas;
 pub mod png;
 pub mod sample;
@@ -30,8 +31,10 @@ pub use connections::{Connection, Key, Kind, Routing};
 pub use error::Error;
 use files::{file_in, is_junk};
 pub use journal::Journal;
+use named::Named;
 pub use personas::Persona;
 pub use settings::{Job, Pick, Settings};
+use wackchatter_story::js;
 use wackchatter_story::lore::Book;
 use wackchatter_story::preset::Preset;
 
@@ -39,6 +42,9 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 /// Marks a library as 4.x's own.
 const STAMP: &str = "wackchatter.json";
+
+/// What somebody is working on, until they save it.
+const UNSAVED: &str = "unsaved.json";
 
 /// The oldest and the newest database this build reads. 3.0 to 3.3 bring an older one up to date
 /// by opening it.
@@ -140,8 +146,70 @@ impl Library {
 
     /// A preset by its id, which is its file's name without the ending.
     pub fn preset(&self, id: &str) -> Result<Option<Preset>> {
-        let Some((path, preset)) = self.json("presets", id)? else { return Ok(None) };
-        Preset::read(preset).map(Some).ok_or_else(|| Error::damaged(&path, "it doesn't hold a preset"))
+        Ok(self.preset_file(id)?.map(|(preset, _)| preset))
+    }
+
+    /// A preset together with what its file says, by which [`Self::save_preset`] can tell whether it
+    /// is still the same file.
+    pub fn preset_file(&self, id: &str) -> Result<Option<(Preset, String)>> {
+        let presets = self.named_presets();
+        let Some(text) = presets.text(id)? else { return Ok(None) };
+        let damaged = |why: String| Error::damaged(&presets.folder.join(format!("{id}.json")), why);
+        let json = js::parse(&text).map_err(|error| damaged(error.to_string()))?;
+        let preset = Preset::read(json).ok_or_else(|| damaged("it doesn't hold a preset".into()))?;
+        Ok(Some((preset, text)))
+    }
+
+    fn named_presets(&self) -> Named {
+        Named { folder: self.root.join("presets"), what: "preset" }
+    }
+
+    /// The ids of all presets, in the order people look for them.
+    pub fn presets(&self) -> Result<Vec<String>> {
+        self.named_presets().names()
+    }
+
+    /// Writes a preset over its file, which read `was`, and says what the file reads now. `None` when
+    /// somebody else has changed it since, and then nothing is written.
+    pub fn save_preset(&self, id: &str, preset: &Preset, was: &str) -> Result<Option<String>> {
+        let text = preset.to_json();
+        Ok(self.named_presets().save(id, &text, was)?.then_some(text))
+    }
+
+    /// Puts another preset into the library, under this name or one like it that is free.
+    pub fn add_preset(&self, name: &str, preset: &Preset) -> Result<String> {
+        self.named_presets().add(name, "Imported preset", &preset.to_json())
+    }
+
+    pub fn rename_preset(&self, id: &str, name: &str) -> Result<String> {
+        self.named_presets().rename(id, name)
+    }
+
+    pub fn remove_preset(&self, id: &str) -> Result<()> {
+        self.named_presets().remove(id)
+    }
+
+    /// What somebody was working on and hadn't saved, as it was handed to [`Self::keep_unsaved`].
+    /// `null` when that was nothing. It is worked out from there, so one that is torn is nothing too.
+    pub fn unsaved(&self) -> Result<serde_json::Value> {
+        let path = self.root.join(UNSAVED);
+        match std::fs::read_to_string(&path) {
+            Ok(text) => Ok(serde_json::from_str(&text).unwrap_or_default()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(serde_json::Value::Null),
+            Err(error) => Err(Error::file(&path)(error)),
+        }
+    }
+
+    /// Keeps something somebody hasn't saved, for when the app is quit before they do.
+    pub fn keep_unsaved(&self, unsaved: &serde_json::Value) -> Result<()> {
+        let path = self.root.join(UNSAVED);
+        if !unsaved.is_null() {
+            return files::write(&path, format!("{unsaved:#}\n").as_bytes());
+        }
+        match std::fs::remove_file(&path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(Error::file(&path)(error)),
+            _ => Ok(()),
+        }
     }
 
     /// A lorebook by its id. That is its name too, by which a card can ask for it.
@@ -152,7 +220,7 @@ impl Library {
     fn json(&self, folder: &str, id: &str) -> Result<Option<(PathBuf, serde_json::Value)>> {
         let Some(path) = file_in(&self.root.join(folder), &format!("{id}.json")) else { return Ok(None) };
         let text = std::fs::read_to_string(&path).map_err(Error::file(&path))?;
-        let json = wackchatter_story::js::parse(&text).map_err(|error| Error::damaged(&path, error))?;
+        let json = js::parse(&text).map_err(|error| Error::damaged(&path, error))?;
         Ok(Some((path, json)))
     }
 

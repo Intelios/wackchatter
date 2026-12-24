@@ -4,6 +4,7 @@
 //! chat is opened or something it uses was changed, the second for every reply.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Zoned;
@@ -21,6 +22,7 @@ use wackchatter_story::scene::Scene;
 use wackchatter_story::tokens::Counter;
 use wackcore::Keep;
 
+use crate::bench::Working;
 use crate::model::{Ask, Model, Outgoing, replies};
 
 /// A library, with the parts every chat draws on read once.
@@ -29,12 +31,15 @@ pub struct Shelf {
     pub settings: Settings,
     pub personas: Vec<Persona>,
     pub scripts: Vec<Script>,
+    /// The preset in use as it stands, saved or not. `None` when it isn't there or can't be read.
+    pub working: Option<Working>,
 }
 
 impl Shelf {
     pub fn new(library: Library) -> Result<Self> {
         let settings = library.settings()?;
-        Ok(Self { personas: library.personas()?, scripts: settings.regex_scripts(), settings, library })
+        let working = settings.preset().and_then(|id| Working::read(&library, id).ok()?);
+        Ok(Self { personas: library.personas()?, scripts: settings.regex_scripts(), working, settings, library })
     }
 }
 
@@ -44,7 +49,7 @@ pub struct Cast {
     /// A chat can outlive its character. It is still worth reading.
     pub character: Option<Character>,
     pub persona: Option<Persona>,
-    pub preset: Option<Preset>,
+    pub preset: Option<Arc<Preset>>,
     books: Vec<(Owner, String, Book)>,
     /// What couldn't be read. A chat goes on without it, and nobody should have to guess why.
     pub problems: Vec<Error>,
@@ -56,7 +61,14 @@ impl Cast {
     pub fn read(chat: &Chat, shelf: &Shelf) -> Self {
         let mut cast = Self::default();
         let character = shelf.library.character(&chat.character);
-        let preset = shelf.settings.preset().map_or(Ok(None), |id| shelf.library.preset(id));
+        let preset = match &shelf.working {
+            Some(working) => Ok(Some(Arc::clone(working.preset()))),
+            // Read once more, for what there is to say about it.
+            None => {
+                let read = shelf.settings.preset().map_or(Ok(None), |id| shelf.library.preset(id));
+                read.map(|preset| preset.map(Arc::new))
+            }
+        };
         cast.lacks = match (&character, &preset) {
             (Err(_), _) => Some("This character's card can't be read."),
             (Ok(None), _) => Some("This character's card isn't in your library any more."),
@@ -126,7 +138,7 @@ impl Cast {
         said.unwrap_or_else(file)
     }
 
-    fn names(&self, chat: &Chat, preset: &Preset) -> Names {
+    pub(crate) fn names(&self, chat: &Chat, preset: &Preset) -> Names {
         let prompts = preset.prompts().filter_map(|(prompt, _)| {
             let word = |key| Some(prompt.get(key)?.as_str()?.to_owned());
             Some((word("identifier")?, word("name")?))
@@ -184,16 +196,24 @@ pub struct Names {
 }
 
 impl Cast {
-    /// Puts the request for a reply together. `None` when there is nobody to reply, no preset to
-    /// ask with, or nothing to take again or carry on.
-    pub fn ask(&self, chat: &Chat, wanted: &Wanted, shelf: &Shelf, model: &Model, counter: &Counter) -> Option<Ready> {
+    /// Puts a prompt together, for a model by its id and how much it can read. `None` when there is
+    /// nobody to reply, no preset to ask with, or nothing to take again or carry on. The first of the
+    /// two is what it is really asked for as.
+    pub(crate) fn fit(
+        &self,
+        chat: &Chat,
+        wanted: &Wanted,
+        shelf: &Shelf,
+        (model, window): (&str, Option<u64>),
+        counter: &Counter,
+    ) -> Option<(Kind, Fitted)> {
         let (Some(_), Some(preset)) = (&self.character, &self.preset) else { return None };
         let settings = &shelf.settings;
         let (kind, messages) = wanted.kind.basis(&chat.messages)?;
         let mut scene = self.scene(chat, settings);
-        model.id().clone_into(&mut scene.environment.model);
-        if let Some(window) = model.context() {
-            scene.environment.max_context = Some(window);
+        model.clone_into(&mut scene.environment.model);
+        if window.is_some() {
+            scene.environment.max_context = window;
         }
 
         let detail = |key| chat.metadata.get(key).unwrap_or(&Value::Null);
@@ -219,8 +239,14 @@ impl Cast {
             seed: format!("{}:{}", chat.id, turn(messages)),
             counter,
         };
-        let Fitted { prompt, lore, searched } = fit(&parts, &search, model.context(), counter);
+        Some((kind, fit(&parts, &search, window, counter)))
+    }
 
+    /// Puts the request for a reply together, or `None` as [`Self::fit`] does.
+    pub fn ask(&self, chat: &Chat, wanted: &Wanted, shelf: &Shelf, model: &Model, counter: &Counter) -> Option<Ready> {
+        let preset = self.preset.as_ref()?;
+        let about = (model.id(), model.context());
+        let (kind, Fitted { prompt, lore, searched }) = self.fit(chat, wanted, shelf, about, counter)?;
         let marks = cache_marks(&prompt.messages, marks_end(kind, &chat.messages));
         let ask = Ask {
             preset,

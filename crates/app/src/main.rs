@@ -6,6 +6,7 @@ mod app;
 mod backdrop;
 mod brands;
 mod chat;
+mod choice;
 mod controls;
 mod dates;
 mod dots;
@@ -17,6 +18,7 @@ mod island;
 mod line;
 mod margin;
 mod popup;
+mod preset;
 mod scenes;
 mod settings;
 #[cfg(test)]
@@ -116,7 +118,7 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
     // chat behind it. A menu can't do the same: it is laid out with what it hangs from, so it has to come later.
     let open = matches!(app.popup, Some(popup::Popup::Island(_)));
     let under_island = open.then(|| popup::beneath(app)).flatten();
-    let menus = [chat::more(app)].into_iter().flatten().chain(line::over(app, cx));
+    let menus = chat::more(app).into_iter().chain(line::over(app, cx)).chain(preset::over(app, cx));
     el().w_full()
         .h_full()
         .child(backdrop::view(app, cx))
@@ -126,4 +128,5 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
         .child(backdrop::wash().key("wash"))
         .children(under_island.map(|el| el.key("under the island").paint_order(2)))
         .children(menus.map(|menu| menu.paint_order(4)))
+        .children(choice::view(app, cx).into_iter().map(|list| list.paint_order(5)))
 }

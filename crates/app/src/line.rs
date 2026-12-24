@@ -23,7 +23,7 @@ use wackchatter_story::prompt::Kind;
 use wackchatter_story::snippets::{Edit, Snippet};
 
 use self::light::{Cue, Light, Reply};
-use self::offers::Offers;
+pub use self::offers::Offers;
 use self::sheets::Sheet;
 use crate::app::{App, timers};
 use crate::chat::{Voice, inked, name as name_of};

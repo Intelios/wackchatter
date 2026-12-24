@@ -30,6 +30,15 @@ pub(super) fn normal(raw: Map<String, Value>) -> Map<String, Value> {
     preset
 }
 
+pub(super) fn usual(key: &str) -> &'static Value {
+    &DEFAULT["settings"][key]
+}
+
+/// Whether this is the name of something only a preset has.
+pub(super) fn is_ours(key: &str) -> bool {
+    matches!(key, "prompts" | "prompt_order") || DEFAULT["settings"].get(key).is_some()
+}
+
 fn defaults(part: &str) -> &'static [Value] {
     DEFAULT[part].as_array().map(Vec::as_slice).unwrap_or_default()
 }

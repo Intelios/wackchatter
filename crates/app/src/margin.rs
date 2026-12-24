@@ -7,6 +7,7 @@ use crate::app::{App, timers};
 use crate::controls::QUICK;
 use crate::icons::{self, icon};
 use crate::inspect;
+use crate::preset;
 use crate::settings;
 use crate::theme::{COLUMN, GLIDE, SETTLE, body, display};
 use rune::{Anim, Cursor, Curve, Cx, Effect, El, Icon, Live, TextStyle, Transition, Tx, Vec2, col, el, row, text};
@@ -15,6 +16,7 @@ use wackchatter_engine::Library;
 /// What can stand there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
+    Preset,
     Settings,
     Inspect,
 }
@@ -30,17 +32,18 @@ pub enum Side {
 impl Tool {
     /// In the order the wings have them.
     pub fn all() -> impl Iterator<Item = Self> {
-        [Self::Settings, Self::Inspect].into_iter()
+        [Self::Preset, Self::Settings, Self::Inspect].into_iter()
     }
 
     pub const fn side(self) -> Side {
         match self {
-            Self::Settings | Self::Inspect => Side::Right,
+            Self::Preset | Self::Settings | Self::Inspect => Side::Right,
         }
     }
 
     pub const fn name(self) -> &'static str {
         match self {
+            Self::Preset => "Preset",
             Self::Settings => "Settings",
             Self::Inspect => "Inspect",
         }
@@ -48,6 +51,7 @@ impl Tool {
 
     pub const fn sign(self) -> &'static Icon {
         match self {
+            Self::Preset => &icons::SLIDERS,
             Self::Settings => &icons::GEAR,
             Self::Inspect => &icons::INSPECT,
         }
@@ -64,6 +68,8 @@ const MOVES: f32 = 0.6;
 
 pub struct Margin {
     pub tool: Option<Tool>,
+    /// The tool shows something that takes more room than it does by itself.
+    wide: bool,
     /// How far the messages, the composer and the island still are from where they belong.
     pub messages: Live<[f32; 2]>,
     pub line: Live<[f32; 2]>,
@@ -86,16 +92,16 @@ impl Default for Margin {
     fn default() -> Self {
         let there = || Live::new([0.0, 0.0]);
         let line_down = Live::new(1.0);
-        Self { tool: None, messages: there(), line: there(), island: there(), line_down, apart: Apart::No }
+        Self { tool: None, wide: false, messages: there(), line: there(), island: there(), line_down, apart: Apart::No }
     }
 }
 
 impl Margin {
     /// How much of a window this wide it takes.
-    fn width(&self, window: f32) -> f32 {
+    pub fn width(&self, window: f32) -> f32 {
         match self.tool {
-            Some(Tool::Settings) => NARROW.min(window - LEAST),
             Some(Tool::Inspect) => WIDE.min(window - LEAST),
+            Some(_) => (if self.wide { WIDE } else { NARROW }).min(window - LEAST),
             None => 0.0,
         }
     }
@@ -112,7 +118,7 @@ impl App {
     /// Whether there is anything for a tool to show.
     pub fn has(&self, tool: Tool) -> bool {
         match tool {
-            Tool::Settings => matches!(self.view.library, Library::Open(_)),
+            Tool::Preset | Tool::Settings => matches!(self.view.library, Library::Open(_)),
             Tool::Inspect => self.view.chat.is_some(),
         }
     }
@@ -123,12 +129,32 @@ impl App {
     }
 
     pub fn open_tool(&mut self, tool: Option<Tool>) {
-        if self.margin.tool == Some(Tool::Settings) {
-            self.leave_settings();
+        self.choosing = None;
+        match self.margin.tool {
+            Some(Tool::Settings) => self.leave_settings(),
+            Some(Tool::Preset) => self.leave_preset(),
+            _ => {}
         }
+        self.make_room(|margin| (margin.tool, margin.wide) = (tool, false));
+        self.margin.line_down.snap(0.0);
+        if tool == Some(Tool::Preset) {
+            self.begin_preset();
+        }
+        self.begin_inspect(tool == Some(Tool::Inspect));
+    }
+
+    /// Gives the tool that is open more room, or as much as it takes by itself.
+    pub fn widen(&mut self, wide: bool) {
+        if self.margin.wide != wide {
+            self.make_room(|margin| margin.wide = wide);
+        }
+    }
+
+    /// Changes how much the margin takes, and has the chat and the island move over.
+    fn make_room(&mut self, change: impl FnOnce(&mut Margin)) {
         let window = self.window.get();
         let (before, stood) = (self.margin.room(window), self.island.middle(self.stand()));
-        self.margin.tool = tool;
+        change(&mut self.margin);
         let (after, stands) = (self.margin.room(window), self.island.middle(self.stand()));
         // Everything is laid out for its new place at once, and only moves there: a chat whose lines broke anew in
         // every frame would be a lot to look at, and a lot to work out.
@@ -137,10 +163,8 @@ impl App {
         self.margin.messages.snap(from(COLUMN));
         self.margin.line.snap(from(crate::line::WIDEST));
         self.margin.island.snap([stood - stands, 0.0]);
-        self.margin.line_down.snap(0.0);
         self.margin.apart = Apart::Set;
         self.wake();
-        self.begin_inspect(tool == Some(Tool::Inspect));
     }
 
     /// Sends off what was set apart.
@@ -190,15 +214,22 @@ pub fn view(app: &App, cx: &Cx<App>) -> Option<El> {
     let theme = &app.look.theme;
     let shade = theme.character.at(0.11, 0.02, 0.82);
     let (about, content) = match tool {
+        Tool::Preset => (preset::about(app), preset::view(app, cx)),
         Tool::Settings => (settings::about(app), settings::view(app)),
         Tool::Inspect => (inspect::about(app), inspect::view(app, cx)),
     };
-    let title = TextStyle { tracking: -0.48, line_height: 33.6, ..display(32.0, 750.0) };
+    let title = match tool {
+        Tool::Preset => preset::title(app),
+        _ => {
+            let font = TextStyle { tracking: -0.48, line_height: 33.6, ..display(32.0, 750.0) };
+            text(tool.name()).font(font).color(theme.text).truncate()
+        }
+    };
     let title = col()
         .grow(1.0)
         .min_w(0.0)
         .gap(2.0)
-        .child(text(tool.name()).font(title).color(theme.text).truncate())
+        .child(title)
         .child(text(about).font(body(13.0, 400.0)).color(theme.muted).wrap());
     let close = el()
         .w(34.0)

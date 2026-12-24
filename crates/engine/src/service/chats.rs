@@ -10,7 +10,6 @@ use wackchatter_story::card::named;
 use wackchatter_story::chat::{Chat, Place, Sender};
 use wackchatter_story::js;
 use wackchatter_story::macros::{Variables, write_variables};
-use wackchatter_story::preset::Effort;
 use wackchatter_story::prompt::Kind;
 use wackchatter_story::random::Random;
 use wackchatter_story::scene::SOMEBODY;
@@ -36,10 +35,10 @@ pub(super) struct Stocked {
     /// Everybody there is a card of, by name.
     pub people: Arc<[Arc<Person>]>,
     pub named: Option<Named>,
-    /// How hard the preset with this name has models think.
-    pub effort: Option<(String, Effort)>,
     /// The settings on the disk are the ones here.
     pub settled: bool,
+    /// What isn't saved of the preset isn't on the disk either.
+    pub unsaved: bool,
 }
 
 /// The model picked for chats, as it was last looked up.
@@ -67,8 +66,8 @@ impl Stocked {
             shelf: Shelf::new(library)?,
             people: Arc::default(),
             named: None,
-            effort: None,
             settled: true,
+            unsaved: false,
         })
     }
 
@@ -337,7 +336,7 @@ impl Service {
     }
 
     /// Reads everybody in a chat from their files, and draws it with them.
-    fn read_again(&mut self, at: usize) {
+    pub(super) fn read_again(&mut self, at: usize) {
         let Some(stock) = &self.stock else { return };
         let open = &mut self.open[at];
         let cast = Cast::read(&open.chat, &stock.shelf);
@@ -355,7 +354,13 @@ impl Service {
         let id = self.open[at].chat.id.clone();
         let Some(stock) = &mut self.stock else { return Ok(()) };
         let chat = stock.chats.get(&id)?;
+        let working = stock.shelf.working.take();
         stock.shelf = Shelf::new(stock.shelf.library.clone())?;
+        // Whatever isn't saved is nowhere but here.
+        let preset = stock.shelf.settings.preset();
+        if let Some(working) = working.filter(|working| !working.is_saved() && preset == Some(&*working.id)) {
+            stock.shelf.working = Some(working);
+        }
         self.open.remove(at);
         if chat.is_some() {
             self.open_chat(&id)?;
@@ -368,6 +373,7 @@ impl Service {
         }
         self.fetch_faces();
         self.show_people();
+        self.show_bench();
         Ok(())
     }
 }
@@ -459,6 +465,9 @@ impl Service {
 
     /// Puts the request together and sends it off.
     fn ask(&mut self, at: usize, kind: Kind, steer: String) -> Result<(), String> {
+        // A file that can't be read any more doesn't matter to somebody who is still at work on what
+        // was in it. They hear of it when they save.
+        let _ = self.catch_up();
         let model = self.model()?;
         let counter = self.counter(model.id());
         let Some(stock) = &self.stock else { return Err("There is no library open.".into()) };
@@ -500,7 +509,7 @@ impl Service {
 
     /// The model chats are answered by, or why there is none. The same one is used again, because
     /// its connection is still open.
-    fn model(&mut self) -> Result<Arc<Model>, String> {
+    pub(super) fn model(&mut self) -> Result<Arc<Model>, String> {
         let Some(stock) = &self.stock else { return Err("There is no library open.".into()) };
         let (pick, connection) = picked(&stock.shelf)?;
         let key = stock.shelf.library.key(&connection.id).map_err(|error| error.to_string())?;
@@ -519,7 +528,7 @@ impl Service {
     }
 
     /// What counts tokens for this model.
-    fn counter(&self, model: &str) -> Arc<Counter> {
+    pub(super) fn counter(&self, model: &str) -> Arc<Counter> {
         let chosen = self.stock.as_ref().map_or("auto", |stock| stock.shelf.settings.tokenizer());
         Arc::clone(&self.counters[usize::from(Encoding::of(model, chosen) == Encoding::O200k)])
     }

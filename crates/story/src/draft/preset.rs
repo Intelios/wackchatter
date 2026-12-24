@@ -66,6 +66,11 @@ impl Setting {
         SETTINGS.iter().find(|setting| setting.key == key)
     }
 
+    /// What SillyTavern's own preset has there.
+    pub fn usual(&self) -> &'static Value {
+        crate::preset::usual(self.key)
+    }
+
     /// `value` as this setting would keep it, or what it takes instead.
     pub fn read(&self, value: &Value) -> Result<Value, String> {
         let number = match value {
@@ -74,17 +79,13 @@ impl Setting {
             _ => None,
         };
         let within = |least: f64, most: f64| number.filter(|number| (least..=most).contains(number));
-        // As JavaScript writes them: 1, never 1.0.
-        let kept = |number: f64| {
-            if number.fract() == 0.0 { Value::from(number as i64) } else { Value::from(number) }
-        };
         match self.kind {
             Kind::Number(least, most) => {
-                within(least, most).map(kept).ok_or_else(|| format!("a number from {least} to {most}"))
+                within(least, most).map(js::json_number).ok_or_else(|| format!("a number from {least} to {most}"))
             }
             Kind::Whole(least, most) => within(least as f64, most as f64)
                 .filter(|number| number.fract() == 0.0)
-                .map(kept)
+                .map(js::json_number)
                 .ok_or_else(|| format!("a whole number from {least} to {most}")),
             Kind::Switch => value.as_bool().map(Value::from).ok_or_else(|| "true or false".to_owned()),
             Kind::Text => value.as_str().map(Value::from).ok_or_else(|| "text".to_owned()),

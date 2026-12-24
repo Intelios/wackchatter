@@ -7,6 +7,7 @@ mod inspect;
 mod island;
 mod line;
 mod models;
+mod preset;
 mod replies;
 
 use std::sync::Arc;

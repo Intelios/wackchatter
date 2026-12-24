@@ -25,6 +25,7 @@ use rune::{
 use wackchatter_engine::{Library, State, View};
 use wackchatter_library::Job;
 
+pub use self::model::level;
 pub use self::options::{armed, count};
 pub use self::others::ring;
 
@@ -333,8 +334,7 @@ impl App {
     /// Moves on what moves by itself, and says whether something else has to be drawn.
     pub fn move_island(&mut self, tx: &mut Tx) -> bool {
         let (now, sees) = (tx.clock(), tx.window_visible());
-        let mut changed = false;
-        self.move_wings(tx);
+        let mut changed = self.move_wings(tx);
         if let Some(until) = self.island.until {
             if now >= until {
                 self.hush();

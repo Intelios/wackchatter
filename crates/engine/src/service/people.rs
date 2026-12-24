@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use wackchatter_library::{self as library, CharacterFile, Connection, Job, Pick};
-use wackchatter_story::preset::Effort;
 use wackchatter_story::snippets::Snippet;
 
 use super::chats::{Named, Stocked};
@@ -96,17 +95,6 @@ impl Stocked {
             preset: (effort, model.map_or(Own::Auto, |model| model.means(effort))),
             pick,
         }
-    }
-
-    /// How hard the preset in use has models think. One that can't be read says nothing about it.
-    fn effort(&mut self) -> Effort {
-        let id = self.shelf.settings.preset().unwrap_or_default();
-        if let Some((_, effort)) = self.effort.as_ref().filter(|(known, _)| known == id) {
-            return *effort;
-        }
-        let effort = self.shelf.library.preset(id).ok().flatten().map_or(Effort::Auto, |preset| preset.effort());
-        self.effort = Some((id.to_owned(), effort));
-        effort
     }
 }
 

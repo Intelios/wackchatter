@@ -14,6 +14,7 @@ use wackchatter_engine::Command;
 use wackchatter_engine::inspect::{Look, Outcome, Phase, Source, Try, Turn};
 
 use self::sent::Sent;
+pub use self::times::grouped;
 use self::times::seconds;
 use crate::app::{App, timers};
 use crate::margin::Tool;
@@ -218,16 +219,21 @@ static STRIPES: LazyLock<Pixels> = LazyLock::new(|| {
     Pixels::from_rgba(SIDE, SIDE, pixels.collect::<Vec<_>>())
 });
 
-/// A small round thing in the colour of what a part of a prompt is about.
-fn dot(source: Source, theme: &Theme) -> El {
-    el().w(8.0).h(8.0).radius(4.0).fill(match source {
+/// The colour of what a part of a prompt is about.
+pub fn tone(source: Source, theme: &Theme) -> Color {
+    match source {
         Source::Preset => theme.accent,
         Source::Card => oklcha(0.78, 0.11, 200.0, 1.0),
         Source::You => theme.me,
         Source::Lore => theme.lore,
         Source::Memory => memory(),
         Source::History => theme.character.at(0.62, 0.03, 1.0),
-    })
+    }
+}
+
+/// A small round thing in that colour.
+fn dot(source: Source, theme: &Theme) -> El {
+    el().w(8.0).h(8.0).radius(4.0).fill(tone(source, theme))
 }
 
 /// How a reply ended, in words.

@@ -85,7 +85,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         let picked = shelf.settings.preset().map(|id| format!("presets/{id}.json")).unwrap_or_default();
         for (name, preset) in &presets {
-            cast.preset = Some(preset.clone());
+            cast.preset = Some(std::sync::Arc::new(preset.clone()));
             for kind in KINDS {
                 let chat = if kind == Kind::Send { &said } else { &chat };
                 let wanted = Wanted { kind, ..Wanted::default() };

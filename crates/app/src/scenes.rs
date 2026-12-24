@@ -10,7 +10,8 @@ use wackchatter_engine::inspect::{Block, Change, Gone, Inspection, Line, Look, M
 use wackchatter_engine::model::{Level, Own};
 use wackchatter_engine::models::sample::market;
 use wackchatter_engine::{
-    Cached, ChatLine, Command, Engine, Folders, Live, Picked, Prompt, Reasoning, Row, Stage, State, Transcript, View,
+    Cached, ChatLine, Command, Engine, Folders, Live, Picked, Prompt, Reasoning, Row, Stage, State, Transcript, Tune,
+    View,
 };
 use wackchatter_library::{Job, sample};
 use wackchatter_story::markdown::read_arriving;
@@ -67,6 +68,24 @@ pub const SCENES: &[Scene] = &[
         app.margin.tool = Some(Tool::Settings);
         app.show(trading(read(sample::LAMP_ROOM, false)));
         app.add_connection(&mut Tx::default());
+    }),
+    ("preset", |app| {
+        app.margin.tool = Some(Tool::Preset);
+        app.show(read(sample::LAMP_ROOM, false));
+    }),
+    ("preset changed", |app| {
+        app.margin.tool = Some(Tool::Preset);
+        app.show(tuned(sample::LAMP_ROOM));
+    }),
+    ("prompt", |app| {
+        app.margin.tool = Some(Tool::Preset);
+        app.show(tuned(sample::LAMP_ROOM));
+        app.turn_prompt("custom-1");
+    }),
+    ("marker", |app| {
+        app.margin.tool = Some(Tool::Preset);
+        app.show(read(sample::LAMP_ROOM, false));
+        app.turn_prompt("chatHistory");
     }),
     ("no chat", |app| app.show(View { chat: None, ..read(sample::LAMP_ROOM, false) })),
     ("waiting", |app| app.show(arriving(Stage::Waiting))),
@@ -309,6 +328,26 @@ fn open(view: &mut View) -> &mut Transcript {
     Arc::make_mut(view.chat.as_mut().expect("a chat"))
 }
 
+/// With a few things about the preset changed, and not saved.
+fn tuned(chat: &str) -> View {
+    let put = |place: &str, value: serde_json::Value| Tune::Put { place: place.into(), value };
+    let content = "Write what {{char}} does and says, and leave {{user}} to {{user}}.\n\nThe weather is {{wether}}.";
+    let tunes = [
+        put("temperature", 0.85.into()),
+        put("seed", 7.into()),
+        Tune::Add { id: "custom-1".into(), notes: false },
+        put("prompt/custom-1/name", "Whose words are whose".into()),
+        put("prompt/custom-1/content", content.into()),
+        put("prompt/custom-1/depth", 2.into()),
+        put("prompt/custom-1/role", "user".into()),
+        Tune::Move { prompt: "custom-1".into(), to: 3 },
+        Tune::Add { id: "documentation-1".into(), notes: true },
+        put("prompt/main/on", false.into()),
+        Tune::Move { prompt: "jailbreak".into(), to: 1 },
+    ];
+    read_after(chat, false, tunes)
+}
+
 /// With a few connections, and models on them.
 fn trading(mut view: View) -> View {
     let market = market();
@@ -384,6 +423,11 @@ fn arriving(stage: Stage) -> View {
 
 /// A made-up library with this chat open, and everything about it ready.
 fn read(chat: &str, endless: bool) -> View {
+    read_after(chat, endless, [])
+}
+
+/// The same, once this was done to the preset.
+fn read_after(chat: &str, endless: bool, tunes: impl IntoIterator<Item = Tune>) -> View {
     // Tests draw several at once.
     static SCENES: AtomicU32 = AtomicU32::new(0);
     let name = format!("wackchatter-scene-{}-{}", std::process::id(), SCENES.fetch_add(1, Ordering::Relaxed));
@@ -395,10 +439,17 @@ fn read(chat: &str, endless: bool) -> View {
     engine.send(Command::OpenLibrary(root.clone()));
     engine.send(Command::Inspect(Some(Look::Newest)));
     engine.send(Command::OpenChat(chat.into()));
+    let mut told = 0;
+    for tune in tunes.into_iter().chain([Tune::Weigh(true)]) {
+        engine.send(Command::Preset(tune));
+        told += 1;
+    }
     let (mut seen, mut view) = (0, View::default());
     while !(view.background.picture.is_some()
         && !view.chats.is_empty()
         && view.inspection.is_some()
+        && view.bench.heard == told
+        && view.bench.weight.as_ref().is_some_and(|weight| weight.chat)
         && view.chat.as_ref().is_some_and(|open| *open.chat == *chat))
     {
         woken.recv_timeout(Duration::from_secs(30)).expect("the engine went quiet");

@@ -139,7 +139,7 @@ impl App {
 }
 
 /// What a level is called.
-const fn level(own: Own) -> &'static str {
+pub const fn level(own: Own) -> &'static str {
     match own {
         Own::Auto => "Auto",
         Own::At(Level::Off) => "Off",

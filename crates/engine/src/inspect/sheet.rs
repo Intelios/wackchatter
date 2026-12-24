@@ -263,7 +263,7 @@ fn is_history(from: &[String]) -> bool {
 }
 
 /// Several parts that were joined go by the first of them.
-fn source(from: &[String]) -> Source {
+pub(crate) fn source(from: &[String]) -> Source {
     match from.first().map_or("", String::as_str) {
         HISTORY | "newChatPrompt" | "sendIfEmpty" => Source::History,
         "worldInfoBefore" | "worldInfoAfter" | "worldInfoDepth" => Source::Lore,
@@ -274,7 +274,7 @@ fn source(from: &[String]) -> Source {
     }
 }
 
-fn name(from: &[String], names: &Names) -> String {
+pub(crate) fn name(from: &[String], names: &Names) -> String {
     let each = from.iter().map(|one| {
         let known = match one.as_str() {
             "main" => "Main prompt",
