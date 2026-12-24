@@ -11,11 +11,13 @@ use std::process::Command;
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
+use rune::Tx;
 use rune::tooling::{HeadlessStepper, HeadlessStepperConfig};
-use wackchatter_engine::{Command as Do, Engine, Folders, View};
+use wackchatter_engine::{Command as Do, Effect, Engine, Folders, View};
 use wackchatter_library::sample;
 
 use crate::app::App;
+use crate::margin::Tool;
 
 const WINDOW: (f32, f32) = (1680.0, 1050.0);
 const FPS: f32 = 60.0;
@@ -47,12 +49,52 @@ fn longest(root: &Path, wanted: &[&str]) -> Vec<View> {
         some => some.iter().map(|id| (*id).to_owned()).collect(),
     };
     ids.into_iter()
-        .map(|id| {
+        .enumerate()
+        .map(|(n, id)| {
             engine.send(Do::OpenChat(id.clone()));
             wait(&mut view, &|view| view.chat.as_ref().is_some_and(|open| *open.chat == *id));
+            // The longest is also looked through, and scrolled with more open beside it.
+            if n == 0 {
+                let started = Instant::now();
+                engine.send(Do::Find(Some(WORD.into())));
+                wait(&mut view, &|view| view.finding.as_ref().is_some_and(|found| *found.chat == *id));
+                let (many, took) = (view.finding.as_ref().map_or(0, |found| found.hits.len()), started.elapsed());
+                println!("\nfound \"{WORD}\" {many} times in {:.0} ms", took.as_secs_f64() * 1000.0);
+            } else {
+                engine.send(Do::Find(None));
+                wait(&mut view, &|view| view.finding.is_none());
+            }
             view.clone()
         })
         .collect()
+}
+
+/// There is hardly a line without it.
+const WORD: &str = "the";
+
+/// Scrolls the chat with what somebody can have open beside it, or behind it.
+fn beside(window: &mut Window) -> bool {
+    let mut kept = true;
+    let mut fling_with = |what: &str, open: &dyn Fn(&mut App, &mut Tx)| {
+        window.update(|app, tx| open(app, tx));
+        // Whatever moves over to make room has done so.
+        window.step_frames(90).expect("frames");
+        kept &= fling(window, 9_000.0).report(what);
+        window.runtime_mut().wheel(WINDOW.0 / 2.0, WINDOW.1 / 2.0, -1e8);
+        window.step_frames(5).expect("frames");
+    };
+    fling_with("a word marked", &|app, _| app.find_words(WORD));
+    fling_with("beside the preset", &|app, tx| {
+        app.leave_find();
+        app.open_tool(Some(Tool::Preset), tx);
+    });
+    fling_with("beside everybody", &|app, tx| app.open_tool(Some(Tool::Characters), tx));
+    fling_with("through rain", &|app, tx| {
+        app.open_tool(None, tx);
+        app.view.background.effect = Some(Effect::Rain);
+    });
+    window.update(|app, _| app.view.background.effect = None);
+    kept
 }
 
 /// What a frame is drawn for. It counts towards what the frame takes.
@@ -241,6 +283,7 @@ fn scroll_cost() {
         let rows: usize = chat.rows.iter().map(|row| row.pieces.len()).sum();
         println!("{} messages in {rows} rows, {} KB of text", chat.rows.len(), letters / 1024);
         drop(chat);
+        let finds = view.finding.is_some();
 
         let started = Instant::now();
         window.update(|app, _| app.show(view));
@@ -266,6 +309,9 @@ fn scroll_cost() {
         kept &= drag(&mut window, false).report("bar, top to bottom");
         kept &= drag(&mut window, true).report("bar, up again");
         drag(&mut window, false);
+        if finds {
+            kept &= beside(&mut window);
+        }
     }
     println!("{}", if kept { "all kept" } else { "some missed" });
 }
