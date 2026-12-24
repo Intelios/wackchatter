@@ -124,3 +124,44 @@ fn the_search_goes_to_a_setting() {
     assert_eq!(real.tool(), Some(Tool::Settings));
     assert!(real.says("REGEX SCRIPTS") && !real.says("New connection"));
 }
+
+#[test]
+fn the_look_changes_behind_the_chat_at_once() {
+    let mut real = Real::chapter("Look");
+    let chosen = |app: &crate::app::App| app.view.gallery.chosen.as_deref().map(str::to_owned);
+    real.window.click_by_role("button", "Stargazer");
+    real.until(|app| chosen(app).as_deref() == Some("builtin:stargazer"));
+    real.draw(60);
+    assert!(real.says("paired with Stargazer"));
+
+    // Snow belongs to the picture it was picked for.
+    real.window.click_by_role("button", "Snow");
+    real.until(|app| app.view.background.effect == Some(wackchatter_engine::Effect::Snow));
+    real.draw(30);
+    real.window.click_by_role("radio", "In front");
+    real.until(|app| app.view.background.in_front);
+    real.draw(30);
+    real.window.click_by_role("switch", "Animated effects");
+    real.until(|app| app.view.background.effect.is_none());
+
+    // While a slider is held, only that one is left of the margin. A key only changes it.
+    let before = real.window.state.view.background.dim;
+    real.window.focus_by_role("slider", "Dim");
+    real.key(Key::Right, false);
+    real.until(|app| app.view.background.dim > before);
+    assert!(!real.window.state.is_held());
+    let [x, y, w, h] = real.place("Dim").expect("a slider");
+    real.window.pointer_move(x + w / 2.0, y + h / 2.0);
+    real.window.pointer_down(x + w / 2.0, y + h / 2.0);
+    real.window.pointer_move(x + w / 2.0 + 30.0, y + h / 2.0);
+    real.draw(5);
+    assert!(real.window.state.is_held());
+    real.window.pointer_up(x + w / 2.0 + 30.0, y + h / 2.0);
+    real.draw(30);
+    assert!(!real.window.state.is_held());
+
+    real.window.click_by_role("switch", "Colour quoted dialogue");
+    real.until(|app| !app.view.desk.coloured);
+    real.window.click_by_role("button", "No background");
+    real.until(|app| app.view.background.picture.is_none());
+}

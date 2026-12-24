@@ -9,6 +9,7 @@ use std::sync::Arc;
 use rune::wgpu::*;
 use rune::{Color, Compositor, Easing, Frame};
 
+use super::weather::Weather;
 use super::{BACKDROP, Softened, WASH};
 use crate::app::App;
 use crate::theme::{Theme, Tint};
@@ -27,6 +28,7 @@ pub struct Room {
     /// Seconds into the wash, and the switch it is for.
     wash: Option<f32>,
     switches: Option<u32>,
+    weather: Weather,
     gpu: Option<Gpu>,
 }
 
@@ -113,21 +115,26 @@ impl Compositor<App> for Room {
             gpu.written = numbers;
             changed = true;
         }
+        // Everything that isn't one of the two is weather.
+        changed |= self.weather.go_on(frame, |place| place > WASH);
         if !changed {
             frame.effects_unchanged();
         }
 
         // Rune's own way of drawing a frame, but for the two places kept for this.
         frame.prepare_ui();
-        let washing = self.wash.is_some();
+        let (washing, weather) = (self.wash.is_some(), &self.weather);
+        let gpu = self.gpu.as_ref().expect("made above");
         frame.ui.draw_with(frame.encoder, frame.target, clear, &mut |pass, site| {
             let pipeline = match site.mark {
-                BACKDROP => &gpu.backdrop,
-                WASH if washing => &gpu.wash,
-                _ => return,
+                BACKDROP => Some(&gpu.backdrop),
+                WASH if washing => Some(&gpu.wash),
+                WASH => return,
+                _ => None,
             };
             let ([x, y, width, height], [across, down]) = (site.instance.rect, site.size.map(|size| size as f32));
             pass.set_viewport(x - site.origin[0], y - site.origin[1], width, height, 0.0, 1.0);
+            let Some(pipeline) = pipeline else { return weather.draw(site.mark, site.format, pass) };
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &gpu.bound, &[]);
             pass.draw(0..3, 0..1);
@@ -136,7 +143,7 @@ impl Compositor<App> for Room {
     }
 
     fn animating(&self) -> bool {
-        self.lights.from.is_some() || self.wash.is_some()
+        self.lights.from.is_some() || self.wash.is_some() || self.weather.is_fast()
     }
 
     /// Only what changed is drawn again. All of this goes through Rune's renderer, inside the part
@@ -146,6 +153,7 @@ impl Compositor<App> for Room {
     }
 
     fn release_gpu(&mut self) {
+        self.weather.release_gpu();
         self.gpu = None;
     }
 }

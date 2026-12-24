@@ -118,6 +118,7 @@ pub mod timers {
     pub const INSPECT: WakeKey = WakeKey::new(7);
     pub const COPIED: WakeKey = WakeKey::new(8);
     pub const MARGIN: WakeKey = WakeKey::new(9);
+    pub const WEATHER: WakeKey = WakeKey::new(10);
 }
 
 impl App {
@@ -238,6 +239,7 @@ impl App {
         changed |= self.look_for_pictures();
         self.show_new_folder(tx);
         self.move_margin(tx);
+        self.move_weather(tx);
         self.backdrop.poll() || changed
     }
 

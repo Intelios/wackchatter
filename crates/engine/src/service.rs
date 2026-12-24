@@ -7,6 +7,7 @@ mod books;
 mod characters;
 mod chats;
 mod errands;
+mod gallery;
 mod inspect;
 mod memory;
 mod models;
@@ -51,10 +52,11 @@ use self::presets::Scales;
 pub use self::presets::Tune;
 pub use self::scripts::{Amend, Rules, Tried};
 use crate::almanac::Almanac;
-use crate::background::{self, Background};
+use crate::background::Background;
 use crate::bench::{Bench, Working};
 use crate::books::Bookcase;
 use crate::cast::Shelf;
+use crate::gallery::{Gallery, Hang};
 use crate::inspect::{Inspection, Look};
 use crate::ledger::Ledger;
 use crate::memory::{Habits, Memory, Recap};
@@ -117,6 +119,8 @@ pub enum Command {
         place: String,
         value: Value,
     },
+    /// Change what there is to hang behind everything.
+    Gallery(Hang),
     /// Change something about the characters, or how they are listed.
     Characters(Arrange),
     /// Read this card closely, or close it.
@@ -220,6 +224,7 @@ pub struct View {
     /// The connections, and the models on them. Empty until somebody could want to see it.
     pub market: Arc<Market>,
     pub background: Background,
+    pub gallery: Arc<Gallery>,
     /// The persona a model is making, or has made.
     pub sketch: Option<Arc<Sketching>>,
     /// How many tokens the last text had that was to be counted.
@@ -282,6 +287,14 @@ pub struct Desk {
     pub books: Arc<[String]>,
     /// Whether speech has a colour of its own.
     pub coloured: bool,
+    /// Whether a reply is shown while it is written.
+    pub reveals: bool,
+    /// How tokens are counted: `auto`, or by one of OpenAI's two lists.
+    pub tokenizer: Arc<str>,
+    /// Whether what replies took is written down for TokenTrail.
+    pub logs: bool,
+    /// When a backup was made last, in milliseconds since 1970.
+    pub backed_up: Option<i64>,
     /// The tags of cards nobody wants to see.
     pub hidden_tags: Arc<[String]>,
     /// The model chats are answered by.
@@ -634,6 +647,7 @@ impl Service {
             Command::Recap(what) => self.retell(what),
             Command::Script(what) => self.amend(what)?,
             Command::Set { place, value } => self.put(&place, value),
+            Command::Gallery(what) => self.hang(what)?,
             Command::Characters(what) => self.arrange(what)?,
             Command::Study(card) => self.study(card),
             Command::Persona { id, what } => self.recast(&id, what)?,
@@ -694,6 +708,7 @@ impl Service {
             *view = View { library: Library::Open(root), background, desk, heard: view.heard, ..View::default() };
         });
         self.show_rules();
+        self.show_gallery(None);
         self.fetch_background();
         self.unpack_presets()?;
         if let Some(last) = last {
@@ -707,24 +722,6 @@ impl Service {
         self.recall();
         self.show_market();
         Ok(())
-    }
-
-    /// Reads the picture behind everything, on a thread of its own so that no chat waits for it.
-    fn fetch_background(&self) {
-        let Some(Shelf { library, settings, .. }) = self.stock.as_ref().map(|stock| &stock.shelf) else { return };
-        let (shared, library, settings) = (Arc::clone(&self.shared), library.clone(), settings.clone());
-        let fetch = move || {
-            let Some(picture) = background::picture(&library, &settings) else { return };
-            let open = Library::Open(library.root().to_owned());
-            // Another library may have been opened meanwhile.
-            shared.show(|view| {
-                if view.library == open {
-                    view.background.picture = Some(picture);
-                }
-            });
-        };
-        // Without a thread there is no picture, and everything else still works.
-        let _ = std::thread::Builder::new().name("background".into()).spawn(fetch);
     }
 
     /// Changes a setting.

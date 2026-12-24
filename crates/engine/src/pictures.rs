@@ -12,6 +12,7 @@ use std::thread::JoinHandle;
 use rune_image::{ImageError, ImageLimits, Pixels, raster_rgba_contain};
 use serde_json::{Map, Value, json};
 
+use crate::background::built_in;
 use crate::kept::{Kept, Stamp};
 use crate::portrait::size;
 
@@ -238,6 +239,10 @@ impl State {
 }
 
 fn read((path, _, cut): &Key, kept: Option<&Kept>) -> Option<Pixels> {
+    // A background that comes with the app is in the app, and never on the disk.
+    if let Some(bytes) = path.to_str().and_then(built_in) {
+        return cut.make(bytes).ok();
+    }
     let at = Stamp::of(path)?;
     let kept = kept.filter(|_| cut.strip);
     if let Some((about, picture)) = kept.and_then(|kept| kept.get(path, at))

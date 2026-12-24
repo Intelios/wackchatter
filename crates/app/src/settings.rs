@@ -2,6 +2,7 @@
 
 mod adding;
 mod connections;
+mod look;
 mod texts;
 
 use std::borrow::Cow;
@@ -14,6 +15,8 @@ use serde_json::Value;
 use wackchatter_engine::Command;
 
 pub use self::connections::Connections;
+use self::look::Look;
+pub use self::look::background_cut;
 use self::texts::Text;
 use crate::app::App;
 use crate::controls::{QUICK, scrolls};
@@ -27,6 +30,7 @@ pub struct Settings {
     pub chapter: Chapter,
     pub connections: Connections,
     pub text: Text,
+    pub look: Look,
     /// What somebody has just looked for, and how many times they have.
     found: Option<(Place, u32)>,
 }
@@ -35,15 +39,17 @@ pub struct Settings {
 pub enum Chapter {
     #[default]
     Connections,
+    Look,
     Text,
 }
 
 impl Chapter {
-    const ALL: [Self; 2] = [Self::Connections, Self::Text];
+    const ALL: [Self; 3] = [Self::Connections, Self::Look, Self::Text];
 
     const fn name(self) -> &'static str {
         match self {
             Self::Connections => "Connections",
+            Self::Look => "Look",
             Self::Text => "Text",
         }
     }
@@ -51,6 +57,7 @@ impl Chapter {
     const fn sign(self) -> &'static Icon {
         match self {
             Self::Connections => &icons::PLUG,
+            Self::Look => &icons::BRUSH,
             Self::Text => &icons::LINES,
         }
     }
@@ -61,6 +68,12 @@ impl Chapter {
 pub enum Place {
     NewConnection,
     Connection(String),
+    Streaming,
+    Background,
+    Blur,
+    Dim,
+    Effect,
+    Speech,
     Regex,
     HiddenTags,
 }
@@ -69,6 +82,7 @@ impl Place {
     const fn chapter(&self) -> Chapter {
         match self {
             Self::NewConnection | Self::Connection(_) => Chapter::Connections,
+            Self::Streaming | Self::Background | Self::Blur | Self::Dim | Self::Effect | Self::Speech => Chapter::Look,
             Self::Regex | Self::HiddenTags => Chapter::Text,
         }
     }
@@ -80,8 +94,16 @@ impl Place {
 }
 
 /// What can be looked for besides the connections, and more words each of them answers to.
-const PLACES: [(Place, &str, &str); 2] =
-    [(Place::Regex, "Regex scripts", "find replace"), (Place::HiddenTags, "Hidden tags", "cards")];
+const PLACES: [(Place, &str, &str); 8] = [
+    (Place::Streaming, "Streaming", "stream reveal replies whole finished written words"),
+    (Place::Background, "Background", "image wallpaper upload picture"),
+    (Place::Blur, "Blur", "background"),
+    (Place::Dim, "Dim", "background dark"),
+    (Place::Effect, "Background effect", "rain snow petals leaves fireflies embers dust particles animated"),
+    (Place::Speech, "Dialogue colour", "quotes color speech"),
+    (Place::Regex, "Regex scripts", "find replace"),
+    (Place::HiddenTags, "Hidden tags", "cards"),
+];
 
 /// What the search says of it.
 pub struct Entry<'a> {
@@ -158,6 +180,7 @@ pub fn view(app: &App) -> El {
     let chapter = app.settings.chapter;
     let inside = match chapter {
         Chapter::Connections => connections::view(app),
+        Chapter::Look => look::view(app),
         Chapter::Text => texts::view(app),
     };
     let comes = Effect { offset: Vec2::new(10.0, 0.0), ..Effect::opacity(0.0) };
@@ -168,6 +191,7 @@ pub fn view(app: &App) -> El {
         .transition(Transition { insertion: comes, ..Transition::none() })
         .transition_motion(Curve::tween(0.35, SETTLE), Anim::INSTANT);
     let bar = el().w_full().pt(8.0).pr(AFTER - 6.0).pl(BEFORE - 6.0).child(bar(chapter, theme));
+    let bar = app.steps_aside(bar);
     col().w_full().child(bar).child(page)
 }
 
@@ -232,11 +256,18 @@ fn heading(words: &str, theme: &Theme) -> El {
 
 /// A few settings that belong together, under what they are called and something short about them.
 fn group(app: &App, place: Place, words: &str, aside: Option<String>) -> El {
-    /// For how long somebody who looked for it is shown where it is.
-    const GLOWS: &[Beat] = &[Beat::new(0.0), Beat::new(1.08), Beat::new(1.8).opacity(0.0).easing(Easing::EASE_OUT)];
     let theme = &app.look.theme;
     let aside = aside.map(|aside| text(aside).font(mono(10.0)).color(theme.faint).truncate().shrink().min_w(0.0));
-    let head = row().w_full().items_baseline().justify_between().gap(8.0).child(heading(words, theme)).children(aside);
+    let head = (!words.is_empty()).then(|| {
+        row().w_full().items_baseline().justify_between().gap(8.0).child(heading(words, theme)).children(aside)
+    });
+    found(app, place).gap(8.0).children(head)
+}
+
+/// Where a setting is, which glows for a moment for somebody who looked for it.
+fn found(app: &App, place: Place) -> El {
+    const GLOWS: &[Beat] = &[Beat::new(0.0), Beat::new(1.08), Beat::new(1.8).opacity(0.0).easing(Easing::EASE_OUT)];
+    let theme = &app.look.theme;
     let found = app.settings.found.as_ref().filter(|(found, _)| *found == place);
     let glow = found.map(|(_, times)| {
         el().key(format!("found {times}"))
@@ -248,5 +279,5 @@ fn group(app: &App, place: Place, words: &str, aside: Option<String>) -> El {
             .sequence(Sequence::new(GLOWS))
             .inert()
     });
-    col().key(place.key()).w_full().gap(8.0).children(glow).child(head)
+    col().key(place.key()).w_full().children(glow)
 }

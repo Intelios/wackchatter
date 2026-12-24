@@ -92,6 +92,10 @@ impl Stocked {
         self.shelf.settings.get("usageLog") != Some(&false.into())
     }
 
+    pub fn reveals(&self) -> bool {
+        self.shelf.settings.get("revealReplies").and_then(Value::as_str) != Some("finished")
+    }
+
     fn persona(&self, id: &str) -> Option<&Persona> {
         self.shelf.personas.iter().find(|persona| persona.id == id)
     }
@@ -492,8 +496,7 @@ impl Service {
 
     /// Whether what a model writes is shown while it comes in.
     pub(super) fn reveals(&self) -> bool {
-        let shown = self.stock.as_ref().and_then(|stock| stock.shelf.settings.get("revealReplies")?.as_str());
-        shown != Some("finished")
+        self.stock.as_ref().is_none_or(Stocked::reveals)
     }
 
     /// Puts the request together and sends it off.

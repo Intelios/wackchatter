@@ -14,11 +14,11 @@ use wackchatter_story::prompt::{Place, Role};
 
 use super::KINDS;
 use crate::app::App;
-use crate::controls::{FIELD, QUICK, digits, few, in_a_number, range, refill, scrolls, small_switch, solid};
+use crate::controls::{FIELD, QUICK, digits, few, in_a_number, range, refill, scrolls, setting, small_switch, solid};
 use crate::icons::{self, icon};
 use crate::inspect::grouped;
 use crate::margin::{AFTER, BEFORE};
-use crate::theme::{GLIDE, LEADING, SETTLE, Theme, body, display, mono};
+use crate::theme::{GLIDE, SETTLE, Theme, body, display, mono};
 
 /// The numbers somebody can type, by their place in the settings, with the least and the most they
 /// can be.
@@ -148,7 +148,7 @@ pub fn view(app: &App, kind: Kind) -> El {
         let kinds = few("Memory for new chats", kinds, theme, |app: &mut App, n, _| {
             app.change_habit("memoryMode", KINDS[n].0.word());
         });
-        vec![line("New chats start with", "", kinds, theme)]
+        vec![setting("New chats start with", "", kinds, theme)]
     });
     col().key("habits").w_full().children(summary.into_iter().flatten()).child(new)
 }
@@ -188,15 +188,6 @@ fn fold(app: &App, name: &'static str, about: String, inside: fn(&App) -> Vec<El
             .children(inside(app))
     });
     col().key(name).w_full().border_sides([1.0, 0.0, 0.0, 0.0], theme.line).child(head).children(inside)
-}
-
-/// One of them, with what it is about.
-fn line(name: &'static str, about: &'static str, control: El, theme: &Theme) -> El {
-    let name = text(name).font(TextStyle { line_height: 13.5 * LEADING, ..FIELD }).color(theme.soft).wrap();
-    let small = TextStyle { line_height: 11.5 * LEADING, ..body(11.5, 400.0) };
-    let about = (!about.is_empty()).then(|| text(about).font(small).color(theme.faint).wrap());
-    let words = col().grow(1.0).min_w(0.0).gap(1.0).child(name).children(about);
-    row().w_full().min_h(36.0).items_center().gap(12.0).py(4.0).child(words).child(control)
 }
 
 /// What stands beside a control.
@@ -252,13 +243,13 @@ fn rhythm(app: &App) -> Vec<El> {
     let auto = row().items_center().gap(8.0).child(every).child(auto);
     let hides = switch(style.hides, "Hide what’s in memory", "hideCovered", theme);
     let mut all = vec![
-        line("Update by itself", "After a reply, once this many are new", auto, theme).key("auto"),
-        line("Hide what’s in memory", "Hidden messages leave the prompt", hides, theme).key("hides"),
+        setting("Update by itself", "After a reply, once this many are new", auto, theme).key("auto"),
+        setting("Hide what’s in memory", "Hidden messages leave the prompt", hides, theme).key("hides"),
     ];
     if style.hides {
         let keeps = number(app, "keepMessages", "Messages kept in the prompt", 72.0);
         let keeps = row().items_center().gap(8.0).child(keeps).child(beside("messages", theme));
-        all.push(line("Keep the newest", "", keeps, theme).key("keeps"));
+        all.push(setting("Keep the newest", "", keeps, theme).key("keeps"));
     }
     all
 }
@@ -285,11 +276,16 @@ fn writes(app: &App) -> Vec<El> {
         .child(icon(&icons::CHEVRON_DOWN, icons::SMALL, theme.faint));
     let words = number(app, "targetWords", "Target length in words", 72.0);
     let words = row().items_center().gap(8.0).child(words).child(beside("words", theme));
-    let temperature =
-        range("Temp", style.temperature, 0.0..=2.0, 0.05, format!("{:.2}", style.temperature), theme, |app, value| {
-            app.change_habit("temperature", value)
-        });
-    let top_p = range("Top-p", style.top_p, 0.0..=1.0, 0.01, format!("{:.2}", style.top_p), theme, |app, value| {
+    let temperature = range(
+        "Temp",
+        style.temperature,
+        0.0..=2.0,
+        0.05,
+        format!("{:.2}", style.temperature),
+        theme,
+        |app, value, _| app.change_habit("temperature", value),
+    );
+    let top_p = range("Top-p", style.top_p, 0.0..=1.0, 0.01, format!("{:.2}", style.top_p), theme, |app, value, _| {
         app.change_habit("topP", value);
     });
     let first = style.prompt.lines().find(|line| !line.trim().is_empty()).unwrap_or("No prompt").to_owned();
@@ -297,8 +293,8 @@ fn writes(app: &App) -> Vec<El> {
     let edit = crate::controls::quiet(&icons::PENCIL, "Edit prompt", theme.muted, theme)
         .on_press(|app: &mut App, tx: &mut Tx| app.open_summary_prompt(tx));
     vec![
-        line("Model", "", model, theme),
-        line("Length", "A target; models run a little over", words, theme),
+        setting("Model", "", model, theme),
+        setting("Length", "A target; models run a little over", words, theme),
         temperature,
         top_p,
         row().w_full().items_center().gap(12.0).py(6.0).child(first).child(edit),
@@ -351,12 +347,12 @@ fn goes_where(app: &App) -> Vec<El> {
     let roles = few("Role", roles, theme, |app, n, _| app.change_habit("role", ROLES[n].1));
     let depth = (here == 2).then(|| {
         let depth = number(app, "depth", "Depth", 52.0);
-        line("Depth", "Messages back from the end", depth, theme).key("how deep")
+        setting("Depth", "Messages back from the end", depth, theme).key("how deep")
     });
     let template = col().key("template").w_full().gap(8.0).child(head).child(template);
-    let mut all = vec![template, line("Position", "", places, theme).key("position")];
+    let mut all = vec![template, setting("Position", "", places, theme).key("position")];
     all.extend(depth);
-    all.push(line("Role", "", roles, theme).key("role"));
+    all.push(setting("Role", "", roles, theme).key("role"));
     all
 }
 

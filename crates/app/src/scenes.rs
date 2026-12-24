@@ -13,8 +13,8 @@ use wackchatter_engine::memory::{Recap, Remembering};
 use wackchatter_engine::model::{Level, Own};
 use wackchatter_engine::models::sample::market;
 use wackchatter_engine::{
-    Act, Amend, Arrange, Cached, ChatLine, Command, Engine, Folders, Leaf, Live, Picked, Pictures, Prompt, Reasoning,
-    Recast, Row, Shelve, Sketching, Stage, State, Tome, Transcript, Tune, View,
+    Act, Amend, Arrange, Cached, ChatLine, Command, Effect, Engine, Folders, Hang, Leaf, Live, Picked, Pictures,
+    Prompt, Reasoning, Recast, Row, Shelve, Sketching, Stage, State, Tome, Transcript, Tune, View,
 };
 use wackchatter_library::{Job, Library, sample};
 use wackchatter_story::js;
@@ -33,7 +33,7 @@ use crate::chat::Part;
 use crate::margin::Tool;
 use crate::personas::Page;
 use crate::popup::{Pane, Popup};
-use crate::settings::Chapter;
+use crate::settings::{Chapter, background_cut};
 
 pub type Scene = (&'static str, fn(&mut App));
 
@@ -80,6 +80,9 @@ pub const SCENES: &[Scene] = &[
         app.show(trading(read(sample::LAMP_ROOM, false)));
         app.add_connection(&mut Tx::default());
     }),
+    ("look", |app| looking(app, Effect::Fireflies)),
+    ("rain", |app| looking(app, Effect::Rain)),
+    ("leaves", |app| looking(app, Effect::Leaves)),
     ("text settings", |app| written(app, None)),
     ("regex script", |app| written(app, Some("tags"))),
     ("preset", |app| {
@@ -558,6 +561,17 @@ fn retold(mut view: View) -> View {
     view
 }
 
+/// The settings about how it looks, with something that moves behind the chat.
+fn looking(app: &mut App, effect: Effect) {
+    let picks = Command::Set { place: "background".into(), value: "builtin:stormy-lighthouse".into() };
+    app.margin.tool = Some(Tool::Settings);
+    let picks = [picks, Command::Gallery(Hang::Pair(Some(effect)))];
+    let (view, pictures) = read_with(sample::LAMP_ROOM, false, picks, true);
+    app.pictures = Some(pictures);
+    app.show(view);
+    app.open_chapter(Chapter::Look, &mut Tx::default());
+}
+
 /// The settings about text, with one of the scripts open.
 fn written(app: &mut App, script: Option<&str>) {
     let hidden = Command::Set { place: "hiddenTags".into(), value: serde_json::json!(["lighthouse", "slow burn"]) };
@@ -761,6 +775,7 @@ fn read_from(
     let told = before.map(|command| engine.send(command)).last().unwrap_or_default();
     let (mut seen, mut view) = (0, View::default());
     while !(view.background.picture.is_some()
+        && !view.background.comes
         && !view.chats.is_empty()
         && view.inspection.is_some()
         && view.heard >= told
@@ -779,6 +794,10 @@ fn read_from(
             pictures.get(&person.facts.path, person.facts.modified, cut);
             asked += 1;
         }
+    }
+    for hung in view.gallery.pictures.iter().filter(|_| portraits) {
+        pictures.get(&hung.path, hung.changed, background_cut());
+        asked += 1;
     }
     while pictures.made() < asked {
         woken.recv_timeout(Duration::from_secs(30)).expect("the pictures never came");

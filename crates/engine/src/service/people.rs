@@ -17,6 +17,7 @@ use crate::model::{Model, Own};
 use crate::models::offer;
 use crate::people::{Eyes, Person, personas, with_recent, you};
 use crate::portrait::Portraits;
+use crate::transcript::milliseconds;
 
 /// How many models are remembered by name.
 const NAMED: usize = 4;
@@ -75,6 +76,10 @@ impl Stocked {
             refused: self.refused.clone(),
             books: Arc::clone(&self.books),
             coloured: settings.dialogue_colors(),
+            reveals: self.reveals(),
+            tokenizer: settings.tokenizer().into(),
+            logs: self.logs(),
+            backed_up: settings.get("lastBackupAt").and_then(|at| at.as_str()).and_then(milliseconds),
             hidden_tags: settings.hidden_tags().map(str::to_owned).collect(),
             model,
             summarizer,

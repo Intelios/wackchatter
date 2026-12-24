@@ -1,5 +1,6 @@
 //! Small controls that turn up everywhere.
 
+use std::borrow::Cow;
 use std::f32::consts::FRAC_PI_2;
 use std::ops::RangeInclusive;
 
@@ -7,14 +8,14 @@ use rune::{
     Align, Anim, Color, Cursor, Curve, Easing, Effect, El, Icon, ScrollSpec, Shadow, TextEdit, TextStyle, Transition,
     Tx, Vec2, col, el, oklcha, row, text, text_input,
 };
-use rune_kit::headless::Slider;
+use rune_kit::headless::{Slider, SliderChangePhase};
 use rune_kit::{ScrollBar, ScrollBarStyle};
 use wackchatter_story::js;
 
 use crate::app::App;
 use crate::choice::{Choices, opens};
 use crate::icons::{self, icon};
-use crate::theme::{GLIDE, SETTLE, Theme, body, mono};
+use crate::theme::{GLIDE, LEADING, SETTLE, Theme, body, mono};
 
 /// How things that turn up or change under the pointer do it.
 pub const QUICK: Anim = Anim::new(Curve::tween(0.2, Easing::EASE));
@@ -334,7 +335,18 @@ pub fn slider(
     slider.content(looks).on_change_f64(move |app: &mut App, value, _| change(app, whole(value))).build()
 }
 
-/// A number on a line of its own: what it is called, a thumb to drag, and what it comes to.
+/// One of the settings: what it is called, something short about it, and what changes it.
+pub fn setting(name: &'static str, about: impl Into<Cow<'static, str>>, control: El, theme: &Theme) -> El {
+    let name = text(name).font(TextStyle { line_height: 13.5 * LEADING, ..FIELD }).color(theme.soft).wrap();
+    let small = TextStyle { line_height: 11.5 * LEADING, ..body(11.5, 400.0) };
+    let about: Cow<'static, str> = about.into();
+    let about = (!about.is_empty()).then(|| text(about).font(small).color(theme.faint).wrap());
+    let words = col().grow(1.0).min_w(0.0).gap(1.0).child(name).children(about);
+    row().w_full().min_h(36.0).items_center().gap(12.0).py(4.0).child(words).child(control)
+}
+
+/// A number on a line of its own: what it is called, a thumb to drag, and what it comes to. `change`
+/// also hears whether somebody still holds it.
 pub fn range(
     label: &'static str,
     value: f64,
@@ -342,7 +354,7 @@ pub fn range(
     step: f64,
     shown: String,
     theme: &Theme,
-    change: impl Fn(&mut App, f64) + 'static,
+    change: impl Fn(&mut App, f64, bool) + 'static,
 ) -> El {
     const THUMB: f32 = 16.0;
     const LINE: f32 = 4.0;
@@ -358,7 +370,10 @@ pub fn range(
     let place = row().w_full().h(TALL).items_center().child(taken).child(thumb).child(part(1.0 - share));
     let looks = el().w_full().h(TALL).cursor(Cursor::Pointer).child(line).child(place);
     let whole = move |value: f64| if step < 1.0 { (value * 100.0).round() / 100.0 } else { value.round() };
-    let slider = slider.content(looks).on_change_f64(move |app: &mut App, value, _| change(app, whole(value))).build();
+    let change = move |app: &mut App, value: f64, phase: SliderChangePhase| {
+        change(app, whole(value), phase == SliderChangePhase::Live);
+    };
+    let slider = slider.content(looks).on_change_phase_f64(change).build();
     let name = text(label).font(FIELD).color(theme.soft).nowrap().w(70.0);
     let shown = text(shown).font(mono(11.0)).color(theme.muted).nowrap().w(54.0).align(Align::End);
     let row = row().items_center().gap(12.0).mx(-8.0).px(8.0).py(6.0).radius(12.0);

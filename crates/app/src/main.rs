@@ -131,10 +131,12 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
     let menus = menus.chain(characters::over(app)).chain(personas::over(app)).chain(colors::over(app));
     el().w_full()
         .h_full()
-        .child(backdrop::view(app, cx))
+        .child(backdrop::view(app, cx).key("backdrop"))
+        .children(backdrop::weather(app, false))
         .child(island::view(app, cx).key("island").paint_order(3))
         .children(margin::view(app, cx).map(|margin| margin.paint_order(1)))
         .child(page)
+        .children(backdrop::weather(app, true))
         .child(backdrop::wash().key("wash"))
         .children(under_island.map(|el| el.key("under the island").paint_order(2)))
         .children(menus.map(|menu| menu.paint_order(4)))

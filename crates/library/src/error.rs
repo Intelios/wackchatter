@@ -30,6 +30,8 @@ pub enum Error {
     IntoItself(String),
     /// Nothing of this can be the name of a file.
     NoName(String),
+    /// Not one this app can show.
+    NotAPicture(PathBuf),
     /// Readable, and not what it should be.
     Damaged {
         path: PathBuf,
@@ -66,6 +68,9 @@ impl std::fmt::Display for Error {
             Self::Taken { what, name } => write!(f, "There is a {what} called “{name}” already."),
             Self::IntoItself(name) => write!(f, "“{name}” can't go into itself."),
             Self::NoName(name) => write!(f, "“{name}” can't be the name of a file."),
+            Self::NotAPicture(path) => {
+                write!(f, "{} isn't a picture this app can show.", path.file_name().unwrap_or_default().display())
+            }
             Self::Damaged { path, why } => write!(f, "{} is damaged: {why}", path.display()),
         }
     }

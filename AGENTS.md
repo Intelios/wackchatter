@@ -68,6 +68,7 @@ The whole chat is one list, and it has to stay as fast as it is. Run `scroll_cos
 - `a_message_takes_the_room_it_did_in_3_x` holds every message to the height Chromium gave it.
 - **Nothing may come after the rows in the scrolling column.** A reply that is being written is the last row itself. With anything behind them, the end of the chat is not where the list thinks it is.
 - **A layer as large as the window costs an M1 two to three milliseconds a frame**, whatever is in it, because Rune draws everything on a Mac with one shader. The backdrop has a small one of its own (`backdrop/room.wgsl`). Think twice before adding another layer.
+- **Rain, snow and the rest have a shader of their own too** (`backdrop/weather.*`), behind the chat or in front of it. It asks for a picture only as often as what moves needs one, and for none while the window is out of sight or motion is reduced.
 
 ## The window
 

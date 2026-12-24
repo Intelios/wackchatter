@@ -114,6 +114,21 @@ impl Settings {
         self.number("backgroundDim", 0.55).clamp(0.0, 1.0)
     }
 
+    /// What moves over each background, by the background it was picked for.
+    pub fn effects(&self) -> Option<&Map<String, Value>> {
+        self.get("backgroundEffects").and_then(Value::as_object)
+    }
+
+    /// Whether anything moves over any of them.
+    pub fn effects_on(&self) -> bool {
+        self.get("backgroundEffectEnabled") != Some(&Value::Bool(false))
+    }
+
+    /// Whether what moves is in front of the chat.
+    pub fn effects_in_front(&self) -> bool {
+        self.text("backgroundEffectLayer") == Some("front")
+    }
+
     /// The persona everything new starts with.
     pub fn persona(&self) -> Option<&str> {
         self.text("personaId")

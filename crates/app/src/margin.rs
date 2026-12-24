@@ -304,18 +304,22 @@ pub fn view(app: &App, cx: &Cx<App>) -> Option<El> {
     let insertion = Effect { offset: Vec2::new(if right { 24.0 } else { -24.0 }, 0.0), ..Effect::opacity(0.0) };
     let toward = if right { FRAC_PI_2 } else { -FRAC_PI_2 };
     let edge = |here: bool| here.then_some(0.0);
+    let shades = el()
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .linear_gradient(toward, [(0.0, shade.alpha(0.0)), (0.26, shade), (1.0, shade)])
+        .inert();
     let whole = col()
         .key("margin")
         .pin(edge(!right), Some(0.0), edge(right), Some(0.0))
         .w(app.margin.width(cx.window_width()))
-        .linear_gradient(toward, [(0.0, shade.alpha(0.0)), (0.26, shade), (1.0, shade)])
         .role("complementary")
         .label_static(tool.name())
         .on_escape(|app: &mut App, tx: &mut Tx| app.open_tool(None, tx))
         .transition(Transition { insertion, ..Transition::none() })
         .transition_motion(Curve::tween(0.55, GLIDE), Anim::INSTANT)
-        .child(hairline(app, right))
-        .child(head.child(title).child(close))
+        .child(app.steps_aside(shades))
+        .child(app.steps_aside(hairline(app, right)))
+        .child(app.steps_aside(head.child(title).child(close)))
         .child(content.w_full().grow(1.0).min_h(0.0));
     Some(whole)
 }

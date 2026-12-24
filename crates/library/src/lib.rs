@@ -9,6 +9,7 @@
 //! by mistake. [`renew`] fetches 3.x's once more and keeps what was written here since. It goes by
 //! when things were changed, so whatever writes to a library has to leave a date behind that says so.
 
+mod backgrounds;
 mod backup;
 mod characters;
 mod chats;
@@ -24,6 +25,7 @@ mod settings;
 
 use std::path::{Path, PathBuf};
 
+pub use backgrounds::{BackgroundFile, PICTURES};
 pub use backup::{Copied, Kept, copy, renew};
 use characters::Characters;
 pub use characters::{Character, CharacterFile};
@@ -308,11 +310,6 @@ impl Library {
     pub fn link_character(&self, avatar: &str, book: Option<&str>) -> Result<()> {
         let Some(character) = self.character(avatar)? else { return Ok(()) };
         self.characters().write(&character, &character.card.linked_to(book))
-    }
-
-    /// A background of the user's own, by the name in the settings.
-    pub fn background(&self, name: &str) -> Option<PathBuf> {
-        file_in(&self.root.join("backgrounds"), name)
     }
 
     fn characters(&self) -> Characters {
