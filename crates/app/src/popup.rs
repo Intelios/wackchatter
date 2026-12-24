@@ -30,6 +30,10 @@ pub enum Popup {
     Guides,
     /// The ways to make a persona.
     NewPersona,
+    /// The card of whoever wrote this message, at a glance.
+    Glance(Arc<str>),
+    /// What a card's creator says about its greetings, at this one.
+    Notes(Arc<str>),
     /// What can be done with a folder of characters.
     Folder(Arc<str>),
 }

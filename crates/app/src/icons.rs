@@ -60,11 +60,13 @@ icons! { "1.7";
     PERSONA: r#"<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="10" r="3"/><path d="M6.5 18.2c1.2-2.2 3.2-3.2 5.5-3.2s4.3 1 5.5 3.2"/>"#;
     SPARKLES: r#"<path d="M9 4l1.5 4.5L15 10l-4.5 1.5L9 16l-1.5-4.5L3 10l4.5-1.5z"/><path d="M17 13l.8 2.2L20 16l-2.2.8L17 19l-.8-2.2L14 16l2.2-.8z"/>"#;
     TICK: r#"<path stroke-width="3.8" stroke-linecap="butt" d="m5.5 12.5 4.2 4.6L18 6.5"/>"#;
+    CARD: r#"<rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><circle cx="9" cy="11" r="2"/><path d="M6 15.5c.6-1.3 1.7-2 3-2s2.4.7 3 2M14 10h4M14 13.5h3"/>"#;
     USERS: r#"<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3.2 3-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.2c2.3.2 4 1.8 4.5 4.8"/>"#;
 }
 
-// The family before that one, which 3.x still had in the list of characters.
+// The family before that one, which 3.x still had in the list of characters and a few other places.
 icons! { "1.75";
+    NOTES: r#"<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><path d="M12 7.75h.01"/>"#;
     FOLDER: r#"<path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4l2 2.5h9A1.5 1.5 0 0 1 21 10v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18Z"/>"#;
     UNFOLD: r#"<path d="m9 18 6-6-6-6"/>"#;
     IMPORT: r#"<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 9 5-5 5 5"/><path d="M12 4v12"/>"#;

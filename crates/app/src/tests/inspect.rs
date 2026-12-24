@@ -56,7 +56,7 @@ impl Real {
         self.press_at(x, y);
     }
 
-    fn tool(&self) -> Option<Tool> {
+    pub fn tool(&self) -> Option<Tool> {
         self.window.state.margin.tool
     }
 

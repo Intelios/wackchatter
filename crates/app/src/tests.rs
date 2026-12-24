@@ -10,6 +10,7 @@ mod line;
 mod models;
 mod personas;
 mod preset;
+mod reader;
 mod replies;
 
 use std::sync::Arc;

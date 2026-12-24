@@ -18,6 +18,7 @@ use crate::colors::Whose;
 use crate::controls::scrolls;
 use crate::inspect::grouped;
 use crate::margin::{AFTER, BEFORE, Tool};
+use crate::reader;
 use crate::theme::SETTLE;
 
 /// What somebody is doing with them.
@@ -57,7 +58,7 @@ impl App {
     }
 
     /// The part of somebody's picture that is seen somewhere, once it is there.
-    fn picture(&self, person: &Person, cut: Cut) -> Option<rune::Pixels> {
+    pub fn picture(&self, person: &Person, cut: Cut) -> Option<rune::Pixels> {
         self.pictures.as_ref()?.get(&person.facts.path, person.facts.modified, cut)
     }
 
@@ -122,7 +123,7 @@ fn page(card: &str) -> String {
 
 /// Every part of somebody's picture that is seen anywhere.
 pub fn cuts(person: &Person) -> impl Iterator<Item = Cut> {
-    [strip(person), whole(person)].into_iter()
+    [strip(person), whole(person)].into_iter().chain(reader::SIZES.map(reader::cut))
 }
 
 /// The tags on somebody's card, but for those nobody wants to see.

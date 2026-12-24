@@ -9,9 +9,10 @@ use wackchatter_engine::{Act, ChatLine, Command, Person, State, Transcript};
 use super::options::{armed, armed_pill, count, end, feet, foot, head, hovers, list, note, option, pill, sign};
 use super::{others, over, pane};
 use crate::app::App;
-use crate::controls::{self, QUICK, off};
+use crate::controls::{self, QUICK, off, words};
 use crate::faces::{Size, face};
 use crate::icons::{self, icon};
+use crate::margin::Tool;
 use crate::theme::{Theme, body, display};
 
 /// The people in a row, whoever is on screen first.
@@ -82,13 +83,18 @@ pub fn view(app: &App, chat: &Transcript) -> El {
         .px(4.0)
         .pb(4.0)
         .child(face(theme, who.portrait.as_deref(), &who.name, false, LARGE))
-        .child(col().grow(1.0).min_w(0.0).child(name).children(intro));
+        .child(col().grow(1.0).min_w(0.0).child(name).children(intro))
+        .children(card(app, chat));
 
     let people = lately(app, chat);
     let people = (people.len() > 1).then(|| {
         let blanks = std::iter::repeat_with(|| el().grow(1.0).flex_basis(0.0)).take(PEOPLE - people.len());
         let row = row().w_full().gap(6.0).children(people.iter().map(|one| person(one, chat, theme))).children(blanks);
-        [head("Recent characters", None, theme), row]
+        let all = words("All characters", body(12.0, 400.0), theme.accent).on_press(|app: &mut App, tx: &mut Tx| {
+            app.popup = None;
+            app.open_tool(Some(Tool::Characters), tx);
+        });
+        [head("Recent characters", Some(all), theme), row]
     });
 
     let said = chat.rows.len() + chat.live.as_ref().map_or(0, |live| usize::from(live.row.is_some()));
@@ -100,6 +106,20 @@ pub fn view(app: &App, chat: &Transcript) -> El {
         .child(acts(app, chat))
         .child(head(&format!("Other chats with {}", who.name), None, theme))
         .child(chats(app, chat))
+}
+
+/// What can be done with their card, while there is one.
+fn card(app: &App, chat: &Transcript) -> Option<El> {
+    let theme = &app.look.theme;
+    let read = pill(&icons::CARD, "Read card", theme).on_press(|app: &mut App, tx: &mut Tx| {
+        app.read_card(Some(""), tx);
+    });
+    let card = Arc::clone(&chat.card);
+    let edit = pill(&icons::PENCIL, "Edit", theme).on_press(move |app: &mut App, tx: &mut Tx| {
+        app.popup = None;
+        app.read_about(&card, tx);
+    });
+    app.has(Tool::Card).then(|| row().gap(6.0).child(read).child(edit))
 }
 
 /// Whoever is on screen, and those talked to before them.

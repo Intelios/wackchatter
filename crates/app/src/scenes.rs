@@ -100,6 +100,23 @@ pub const SCENES: &[Scene] = &[
         meet(app, sample::FORM);
         app.show_character(Some(ARCHIVIST.into()));
     }),
+    ("card", |app| {
+        meet(app, sample::FORM);
+        app.margin.tool = Some(Tool::Card);
+    }),
+    ("card searched", |app| {
+        meet(app, sample::FORM);
+        app.margin.tool = Some(Tool::Card);
+        app.look_for_in_card("the");
+    }),
+    ("card at a glance", |app| {
+        meet(app, sample::FORM);
+        app.popup = app.view.chat.as_ref().map(|chat| Popup::Glance(Arc::clone(&chat.rows[0].id)));
+    }),
+    ("creator notes", |app| {
+        meet(app, sample::FORM);
+        app.popup = app.view.chat.as_ref().map(|chat| Popup::Notes(Arc::clone(&chat.rows[0].id)));
+    }),
     ("persona list", |app| {
         app.margin.tool = Some(Tool::Personas);
         app.show(read(sample::LONG, false));

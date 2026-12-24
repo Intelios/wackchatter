@@ -13,6 +13,7 @@ use wackchatter_story::prompt::Kind;
 
 use super::blocks::{After, Setting};
 use super::editor;
+use super::notes;
 use super::words::Voice;
 use crate::app::App;
 use crate::controls::{QUICK, words};
@@ -55,6 +56,10 @@ pub struct Stance {
     pub lit: Option<bool>,
     /// Another press deletes it.
     pub armed: bool,
+    /// Its portrait shows whose card it is, and whether it does so now.
+    pub card: Option<bool>,
+    /// The same for what the card's creator says about its greetings.
+    pub notes: Option<bool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -190,7 +195,7 @@ pub fn piece(said: &Arc<Row>, n: usize, stance: &Stance, edits: Edits<'_>, sight
         let above = if said.yours { TOOLS_ABOVE } else { TOOLS_ABOVE.max(after) };
         inside = inside.child(tools(said, stance, theme).mt(above));
     }
-    let whole = placed(said, first, last, stance.lit, inside, theme);
+    let whole = placed(said, first, last, stance, inside, theme);
     match stance.turned.filter(|turn| turn.way == Way::Said) {
         Some(turn) => col().w_full().child(turn.arrive(whole)),
         None => whole,
@@ -215,17 +220,52 @@ fn flash(lit: bool, first: bool, last: bool, theme: &Theme) -> El {
 }
 
 /// Puts a piece of a message where it goes: beside its face, or further down where there is none.
-pub fn placed(said: &Row, first: bool, last: bool, lit: Option<bool>, inside: El, theme: &Theme) -> El {
-    let flash = lit.map(|lit| flash(lit, first, last, theme));
+pub fn placed(said: &Row, first: bool, last: bool, stance: &Stance, inside: El, theme: &Theme) -> El {
+    let flash = stance.lit.map(|lit| flash(lit, first, last, theme));
     let mut whole = row().w_full().items_start().hover_group_shared(&*said.id).children(flash);
     if first {
         let faded = if said.hidden.is_some() { HIDDEN } else { 1.0 };
         let portrait = face(theme, said.speaker.portrait.as_deref(), &said.name, said.yours, Size::MEDIUM);
+        let portrait = match stance.card {
+            Some(open) => shows_card(said, portrait, open, theme),
+            None => portrait,
+        };
         whole = whole.pt(AROUND).gap(BESIDE_FACE).child(portrait.opacity(faded));
     } else {
         whole = whole.pl(Size::MEDIUM.across + BESIDE_FACE);
     }
     whole.pb(if last { AROUND } else { 0.0 }).child(inside)
+}
+
+/// What a portrait is called that shows the card at a glance.
+pub fn face_of(message: &str) -> String {
+    format!("face {message}")
+}
+
+/// Has a portrait show the card of whoever it is.
+fn shows_card(said: &Row, portrait: El, open: bool, theme: &Theme) -> El {
+    const RING: f32 = 2.0;
+    let across = Size::MEDIUM.across;
+    let around = Some(-RING);
+    let ring = el().pin(around, around, around, around).radius(across / 2.0 + RING).border(RING, theme.accent_line);
+    let ring = if open { ring } else { ring.group_opacity(0.0, 1.0).group_motion(Anim::INSTANT, Anim::INSTANT) };
+    let grows = Anim::new(Curve::tween(0.25, GLIDE));
+    let id = Arc::clone(&said.id);
+    let card = format!("{}'s card", said.name);
+    el().key(face_of(&said.id))
+        .size(across, across)
+        .radius(across / 2.0)
+        .hover_group()
+        .hover_scale(1.06)
+        .hover_motion(grows, grows)
+        .cursor(Cursor::Pointer)
+        .preserve_focus_on_press(true)
+        .label(card.clone())
+        .help(card)
+        .expanded(open)
+        .on_press(move |app: &mut App, tx: &mut Tx| app.glance_at(&id, tx))
+        .child(portrait)
+        .child(ring.inert())
 }
 
 /// The bubble around your words. One that is cut into pieces is open where they meet.
@@ -543,6 +583,18 @@ fn takes(said: &Row, stance: &Stance, theme: &Theme) -> El {
         unless(stance.wait.as_ref(), after, |app, _| app.write(Kind::Swipe))
     };
     let count = TextStyle { features: "'tnum' 1", ..body(12.0, 400.0) };
+    let notes = stance.notes.map(|open| {
+        let id = Arc::clone(&said.id);
+        let ink = if open { theme.text } else { theme.faint };
+        plate("Creator notes", theme)
+            .key(notes::button_of(&said.id))
+            .w(25.0)
+            .h(25.0)
+            .hover_fill(Color::TRANSPARENT)
+            .expanded(open)
+            .on_press(move |app: &mut App, tx: &mut Tx| app.turn_notes(&id, tx))
+            .child(icon(&icons::NOTES, icons::SMALL, ink).group_color(theme.text))
+    });
     row()
         .key("takes")
         .items_center()
@@ -550,6 +602,7 @@ fn takes(said: &Row, stance: &Stance, theme: &Theme) -> El {
         .px(2.0)
         .radius(10.0)
         .fill(oklcha(1.0, 0.0, 0.0, 0.04))
+        .children(notes)
         .child(before)
         .child(
             text(format!("{}/{}", said.swipe + 1, said.swipes))

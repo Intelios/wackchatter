@@ -10,6 +10,7 @@ use crate::icons::{self, icon};
 use crate::inspect;
 use crate::personas;
 use crate::preset;
+use crate::reader;
 use crate::settings;
 use crate::theme::{COLUMN, GLIDE, SETTLE, body, display};
 use rune::{Anim, Cursor, Curve, Cx, Effect, El, Icon, Live, TextStyle, Transition, Tx, Vec2, col, el, row, text};
@@ -20,6 +21,8 @@ use wackchatter_engine::Library;
 pub enum Tool {
     Characters,
     Personas,
+    /// The card of whoever the chat is with. It has no button of its own: it is opened from them.
+    Card,
     Preset,
     Settings,
     Inspect,
@@ -42,7 +45,7 @@ impl Tool {
     pub const fn side(self) -> Side {
         match self {
             Self::Characters | Self::Personas => Side::Left,
-            Self::Preset | Self::Settings | Self::Inspect => Side::Right,
+            Self::Card | Self::Preset | Self::Settings | Self::Inspect => Side::Right,
         }
     }
 
@@ -50,6 +53,7 @@ impl Tool {
         match self {
             Self::Characters => "Characters",
             Self::Personas => "Personas",
+            Self::Card => "The card",
             Self::Preset => "Preset",
             Self::Settings => "Settings",
             Self::Inspect => "Inspect",
@@ -60,6 +64,7 @@ impl Tool {
         match self {
             Self::Characters => &icons::USERS,
             Self::Personas => &icons::PERSONA,
+            Self::Card => &icons::CARD,
             Self::Preset => &icons::SLIDERS,
             Self::Settings => &icons::GEAR,
             Self::Inspect => &icons::INSPECT,
@@ -130,6 +135,7 @@ impl App {
             Tool::Characters | Tool::Personas | Tool::Preset | Tool::Settings => {
                 matches!(self.view.library, Library::Open(_))
             }
+            Tool::Card => self.view.chat.as_ref().is_some_and(|chat| !chat.reading.sections.is_empty()),
             Tool::Inspect => self.view.chat.is_some(),
         }
     }
@@ -153,6 +159,7 @@ impl App {
             Some(Tool::Preset) => self.leave_preset(),
             Some(Tool::Characters) => self.leave_characters(),
             Some(Tool::Personas) => self.leave_personas(),
+            Some(Tool::Card) => self.leave_card(),
             _ => {}
         }
         self.make_room(|margin| (margin.tool, margin.wide) = (tool, false));
@@ -239,6 +246,7 @@ pub fn view(app: &App, cx: &Cx<App>) -> Option<El> {
     let (about, content) = match tool {
         Tool::Characters => (characters::about(app), characters::view(app)),
         Tool::Personas => (personas::about(app), personas::view(app)),
+        Tool::Card => ("Esc closes · the chat stays live".into(), reader::view(app)),
         Tool::Preset => (preset::about(app), preset::view(app, cx)),
         Tool::Settings => (settings::about(app), settings::view(app)),
         Tool::Inspect => (inspect::about(app), inspect::view(app, cx)),
@@ -271,7 +279,7 @@ pub fn view(app: &App, cx: &Cx<App>) -> Option<El> {
         .hover_motion(QUICK, QUICK)
         .cursor(Cursor::Pointer)
         .preserve_focus_on_press(true)
-        .label(format!("Close {}", tool.name()))
+        .label(format!("Close {}", if tool == Tool::Card { "the card" } else { tool.name() }))
         .on_press(|app: &mut App, tx: &mut Tx| app.open_tool(None, tx))
         .child(icon(&icons::CLOSE, icons::SMALL, theme.muted).group_color(theme.text));
     // What is on the chat's side of it, and what is on the window's.

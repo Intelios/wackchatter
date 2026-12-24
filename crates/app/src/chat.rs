@@ -9,6 +9,7 @@ mod editor;
 mod ink;
 mod live;
 mod message;
+pub mod notes;
 mod plan;
 mod words;
 
@@ -26,7 +27,7 @@ pub use self::editor::{Edit, name as field_of};
 pub use self::ink::inked;
 pub use self::live::dots_width;
 use self::message::{Edits, Sight, Stance, Wait, piece};
-pub use self::message::{FADES, Part, Turn, Way, more_of};
+pub use self::message::{FADES, Part, Turn, Way, face_of, more_of};
 use self::plan::Place;
 pub use self::plan::Plan;
 #[cfg(test)]
@@ -174,6 +175,11 @@ fn build(app: &App, place: usize) -> El {
         turned: app.turned(&said.id),
         lit: app.is_lit(&said.id),
         armed: app.armed.as_ref() == Some(&said.id),
+        card: (!said.yours && !chat.reading.sections.is_empty())
+            .then(|| matches!(&app.popup, Some(Popup::Glance(of)) if *of == said.id)),
+        notes: notes::of(chat)
+            .filter(|(greeting, _)| last && greeting.id == said.id)
+            .map(|_| matches!(app.popup, Some(Popup::Notes(_)))),
     };
     let edit = |part| app.edits.iter().find(|edit| edit.is_of(&said.id, part)).map(|edit| &edit.text);
     let edits = Edits { words: edit(Part::Words), thoughts: edit(Part::Thoughts) };

@@ -27,6 +27,7 @@ use crate::margin::{Margin, Tool};
 use crate::personas::Personas;
 use crate::popup::Popup;
 use crate::preset::Preset;
+use crate::reader::Reader;
 use crate::settings::Settings;
 use crate::theme::Theme;
 
@@ -88,6 +89,7 @@ pub struct App {
     pub inspect: Inspect,
     pub preset: Preset,
     pub characters: Characters,
+    pub reader: Reader,
     pub personas: Personas,
     pub colors: Colors,
     pub settings: Settings,
@@ -148,6 +150,7 @@ impl App {
             inspect: Inspect::default(),
             preset: Preset::default(),
             characters: Characters::default(),
+            reader: Reader::default(),
             personas: Personas::default(),
             colors: Colors::default(),
             settings: Settings::default(),
@@ -311,6 +314,7 @@ impl App {
         self.tend_inspect();
         self.tend_preset();
         self.tend_characters();
+        self.tend_card();
         self.tend_personas();
         self.tend_connections();
         self.close_edits();

@@ -325,7 +325,10 @@ impl App {
             }
             Command::Rename(title) => self.act(Act::Rename(title)),
             Command::Reload => self.act(Act::Reload),
-            Command::Card(_) => return Err("Reading the card isn't in this version yet.".into()),
+            Command::Card(_) if !self.has(Tool::Card) => {
+                return Err("This character's card isn't there any more.".into());
+            }
+            Command::Card(words) => self.read_card(Some(&words), tx),
             Command::Persona(who) if who.is_empty() => self.open_tool(Some(Tool::Personas), tx),
             Command::Persona(who) => self.act(Act::PlayAs(self.whom(&who)?)),
             Command::Roll(formula) => {

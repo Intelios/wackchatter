@@ -22,6 +22,7 @@ mod margin;
 mod personas;
 mod popup;
 mod preset;
+mod reader;
 mod scenes;
 mod settings;
 #[cfg(test)]
@@ -123,6 +124,8 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
     let open = matches!(app.popup, Some(popup::Popup::Island(_)));
     let under_island = open.then(|| popup::beneath(app)).flatten();
     let menus = chat::more(app).into_iter().chain(line::over(app, cx)).chain(preset::over(app, cx));
+    let size = [cx.window_width(), cx.window_height()];
+    let menus = menus.chain(reader::over(app, size[1])).chain(chat::notes::over(app, size));
     let menus = menus.chain(characters::over(app)).chain(personas::over(app)).chain(colors::over(app));
     el().w_full()
         .h_full()
