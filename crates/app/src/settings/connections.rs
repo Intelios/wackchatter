@@ -11,13 +11,12 @@ use wackchatter_library::{Connection, Job, Key, Kind};
 use wackchatter_story::random::Random;
 
 use super::adding::{self, Adding};
-use super::{hint, lede};
+use super::{Chapter, hint, lede};
 use crate::app::App;
 use crate::brands::logo;
 use crate::controls::{self, FIELD, QUICK, field, labelled, off, plain, segments, solid};
 use crate::icons::{self, icon};
 use crate::island::{armed, count, ring};
-use crate::margin::Tool;
 use crate::theme::{Theme, body, mono};
 
 #[derive(Default)]
@@ -107,10 +106,7 @@ impl Editor {
 impl App {
     /// Opens the settings where a new connection is made.
     pub fn add_connection(&mut self, tx: &mut Tx) {
-        self.popup = None;
-        if self.margin.tool != Some(Tool::Settings) {
-            self.open_tool(Some(Tool::Settings), tx);
-        }
+        self.open_chapter(Chapter::Connections, tx);
         self.keep_connection();
         self.settings.connections.open = None;
         self.begin_adding(tx);
@@ -118,9 +114,7 @@ impl App {
 
     /// Opens the settings on a connection.
     pub fn show_connection(&mut self, id: &str, tx: &mut Tx) {
-        if self.margin.tool != Some(Tool::Settings) {
-            self.open_tool(Some(Tool::Settings), tx);
-        }
+        self.open_chapter(Chapter::Connections, tx);
         if self.settings.connections.open.as_ref().is_none_or(|editor| editor.id != id) {
             self.turn_connection(id);
         }

@@ -147,6 +147,33 @@ impl Script {
             .collect()
     }
 
+    /// One that does nothing yet. It is for the screen only: whatever becomes of a half-written
+    /// pattern, a model never hears of it.
+    pub fn new(id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            script_name: name.into(),
+            placement: vec![placement::USER, placement::CHARACTER],
+            markdown_only: true,
+            ..Self::read(&Value::Null, id)
+        }
+    }
+
+    /// What a file with a script in it says, or with a list of them, letter for letter as SillyTavern
+    /// writes it.
+    pub fn to_file(what: &(impl Serialize + ?Sized)) -> String {
+        serde_json::to_value(what).map(|json| crate::js::stringify_pretty(&json)).unwrap_or_default()
+    }
+
+    /// What SillyTavern would call that file.
+    pub fn file_name(&self) -> String {
+        let safe = |letter: char| {
+            let not = letter.is_ascii_control() || crate::js::is_space(letter) || r#".<>:"/\|?*"#.contains(letter);
+            if not { '_' } else { letter }
+        };
+        let name = self.script_name.chars().map(safe).collect::<String>().to_lowercase();
+        format!("regex-{}.json", if name.is_empty() { "script" } else { &name })
+    }
+
     /// Whether this script runs here. SillyTavern's test, in its order.
     pub fn applies(&self, at: At) -> bool {
         if self.disabled || !((self.markdown_only && at.on == On::Screen) || (self.prompt_only && at.on == On::Prompt))

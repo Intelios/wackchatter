@@ -26,6 +26,7 @@ impl Real {
     }
 
     /// Goes on until this many things aren't saved.
+    #[track_caller]
     fn until_changed(&mut self, count: usize) {
         self.until(|app| app.view.bench.changes.count() == count);
         self.draw(30);
@@ -35,11 +36,13 @@ impl Real {
         &self.window.state.view.bench.draft
     }
 
+    #[track_caller]
     fn until_prompt(&mut self, id: &str, ready: impl Fn(&Prompt<'_>) -> bool) {
         self.until(|app| app.view.bench.draft.prompt(id).is_some_and(|prompt| ready(&prompt)));
         self.draw(2);
     }
 
+    #[track_caller]
     fn until_number(&mut self, setting: &str, number: f64) {
         self.until(|app| app.view.bench.draft.get(setting).as_f64() == Some(number));
         self.draw(2);

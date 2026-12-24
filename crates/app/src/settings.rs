@@ -2,22 +2,58 @@
 
 mod adding;
 mod connections;
+mod texts;
 
 use std::borrow::Cow;
 
-use rune::{El, Icon, TextStyle, Tx, col, text};
+use rune::{
+    Anim, Beat, Cursor, Curve, Easing, Effect, El, Icon, Sequence, TextStyle, Transition, Tx, Vec2, col, el, oklcha,
+    row, text,
+};
+use serde_json::Value;
+use wackchatter_engine::Command;
 
 pub use self::connections::Connections;
+use self::texts::Text;
 use crate::app::App;
-use crate::controls::scrolls;
-use crate::icons;
-use crate::margin::Tool;
-use crate::theme::{Theme, body, mono};
+use crate::controls::{QUICK, scrolls};
+use crate::icons::{self, icon};
+use crate::margin::{AFTER, BEFORE, Tool};
+use crate::theme::{SETTLE, Theme, body, mono};
 
 /// What somebody is doing there.
 #[derive(Default)]
 pub struct Settings {
+    pub chapter: Chapter,
     pub connections: Connections,
+    pub text: Text,
+    /// What somebody has just looked for, and how many times they have.
+    found: Option<(Place, u32)>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Chapter {
+    #[default]
+    Connections,
+    Text,
+}
+
+impl Chapter {
+    const ALL: [Self; 2] = [Self::Connections, Self::Text];
+
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Connections => "Connections",
+            Self::Text => "Text",
+        }
+    }
+
+    const fn sign(self) -> &'static Icon {
+        match self {
+            Self::Connections => &icons::PLUG,
+            Self::Text => &icons::LINES,
+        }
+    }
 }
 
 /// Something in the settings that can be looked for and gone to.
@@ -25,13 +61,33 @@ pub struct Settings {
 pub enum Place {
     NewConnection,
     Connection(String),
+    Regex,
+    HiddenTags,
 }
+
+impl Place {
+    const fn chapter(&self) -> Chapter {
+        match self {
+            Self::NewConnection | Self::Connection(_) => Chapter::Connections,
+            Self::Regex | Self::HiddenTags => Chapter::Text,
+        }
+    }
+
+    /// What it is called on the page.
+    fn key(&self) -> String {
+        format!("setting {self:?}")
+    }
+}
+
+/// What can be looked for besides the connections, and more words each of them answers to.
+const PLACES: [(Place, &str, &str); 2] =
+    [(Place::Regex, "Regex scripts", "find replace"), (Place::HiddenTags, "Hidden tags", "cards")];
 
 /// What the search says of it.
 pub struct Entry<'a> {
     pub place: Place,
     pub label: Cow<'a, str>,
-    pub about: &'static str,
+    pub about: String,
     /// More words it answers to.
     pub words: &'static str,
     pub sign: &'static Icon,
@@ -40,16 +96,18 @@ pub struct Entry<'a> {
 impl App {
     /// Everything there is to look for, in the order it is shown.
     pub fn settings(&self) -> impl Iterator<Item = Entry<'_>> {
-        let entry = |place, label, words| {
-            let about = "Settings · Connections";
-            Entry { place, label, about, words, sign: &icons::PLUG }
+        let entry = |place: Place, label, words| {
+            let chapter = place.chapter();
+            Entry { place, label, about: format!("Settings · {}", chapter.name()), words, sign: chapter.sign() }
         };
         let new = entry(Place::NewConnection, "New connection".into(), "api endpoint provider key");
         let each = self.view.market.connections.iter().map(move |source| {
             let one = &source.connection;
             entry(Place::Connection(one.id.clone()), one.name.as_str().into(), "")
         });
-        self.has(Tool::Settings).then_some(new).into_iter().chain(each)
+        let rest = PLACES.iter().map(move |(place, label, words)| entry(place.clone(), (*label).into(), words));
+        let there = self.has(Tool::Settings);
+        std::iter::once(new).chain(each).chain(rest).filter(move |_| there)
     }
 
     /// Opens the settings where this is.
@@ -57,24 +115,103 @@ impl App {
         match place {
             Place::NewConnection => self.add_connection(tx),
             Place::Connection(id) => self.show_connection(id, tx),
+            _ => {
+                self.open_chapter(place.chapter(), tx);
+                let times = self.settings.found.as_ref().map_or(0, |(_, times)| *times);
+                self.settings.found = Some((place.clone(), times + 1));
+                tx.scroll_into_view_in("margin", place.key());
+            }
         }
+    }
+
+    /// Opens the settings at a chapter.
+    pub fn open_chapter(&mut self, chapter: Chapter, tx: &mut Tx) {
+        self.popup = None;
+        if self.margin.tool != Some(Tool::Settings) {
+            self.open_tool(Some(Tool::Settings), tx);
+        }
+        self.turn_chapter(chapter);
+    }
+
+    fn turn_chapter(&mut self, chapter: Chapter) {
+        if self.settings.chapter != chapter {
+            self.keep_connection();
+            self.settings = Settings { chapter, ..Settings::default() };
+        }
+    }
+
+    /// Has a setting be this.
+    pub fn set_to(&mut self, place: impl Into<String>, value: impl Into<Value>) {
+        self.send(Command::Set { place: place.into(), value: value.into() });
     }
 
     /// Writes down what was being changed, and forgets about the rest.
     pub fn leave_settings(&mut self) {
         self.keep_connection();
-        self.settings = Settings::default();
+        // It opens at the same chapter the next time.
+        self.settings = Settings { chapter: self.settings.chapter, ..Settings::default() };
     }
 }
 
-/// What is said of it under its name.
-pub fn about(_: &App) -> String {
-    "Where replies come from".into()
+pub fn view(app: &App) -> El {
+    let theme = &app.look.theme;
+    let chapter = app.settings.chapter;
+    let inside = match chapter {
+        Chapter::Connections => connections::view(app),
+        Chapter::Text => texts::view(app),
+    };
+    let comes = Effect { offset: Vec2::new(10.0, 0.0), ..Effect::opacity(0.0) };
+    let page = col().key(chapter.name()).w_full().pt(14.0).pr(AFTER).pb(68.0).pl(BEFORE).child(inside);
+    let page = scrolls(page, theme)
+        .grow(1.0)
+        .min_h(0.0)
+        .transition(Transition { insertion: comes, ..Transition::none() })
+        .transition_motion(Curve::tween(0.35, SETTLE), Anim::INSTANT);
+    let bar = el().w_full().pt(8.0).pr(AFTER - 6.0).pl(BEFORE - 6.0).child(bar(chapter, theme));
+    col().w_full().child(bar).child(page)
 }
 
-pub fn view(app: &App) -> El {
-    let whole = col().w_full().pt(8.0).pr(18.0).pb(40.0).pl(40.0).gap(20.0);
-    scrolls(whole.child(connections::view(app)), &app.look.theme)
+/// The chapters, side by side.
+fn bar(open: Chapter, theme: &Theme) -> El {
+    let font = TextStyle { line_height: 13.2, ..body(11.0, 400.0) };
+    let all = Chapter::ALL.map(|chapter| {
+        let on = chapter == open;
+        let ink = if on { theme.text } else { theme.faint };
+        let sign = icon(chapter.sign(), icons::MEDIUM, if on { theme.accent } else { theme.faint });
+        let sign = if on { sign } else { sign.group_color(theme.text) };
+        let words = text(chapter.name()).font(font).color(ink).group_color(theme.text).wrap();
+        let button = col()
+            .grow(1.0)
+            .flex_basis(0.0)
+            .min_w(0.0)
+            .min_h(47.0)
+            .items_center()
+            .gap(3.0)
+            .pt(7.0)
+            .px(2.0)
+            .pb(6.0)
+            .radius(11.0)
+            .hover_group()
+            .hover_motion(QUICK, QUICK)
+            .cursor(Cursor::Pointer)
+            .role("tab")
+            .a11y_selected(on)
+            .label_static(chapter.name())
+            .on_press(move |app: &mut App, _: &mut Tx| app.turn_chapter(chapter))
+            .child(sign)
+            .child(words.align(rune::Align::Center));
+        if on { button.fill(theme.accent_soft).border(1.0, theme.accent_line) } else { button.hover_fill(theme.hover) }
+    });
+    row()
+        .w_full()
+        .items_stretch()
+        .gap(2.0)
+        .padding(6.0)
+        .radius(16.0)
+        .fill(oklcha(0.13, 0.02 * theme.character.chroma, theme.character.hue, 0.92))
+        .role("tablist")
+        .label_static("Settings")
+        .children(all)
 }
 
 /// What a chapter is about.
@@ -84,10 +221,32 @@ fn lede(words: &'static str, theme: &Theme) -> El {
 
 /// Small print.
 fn hint(words: impl Into<String>, theme: &Theme) -> El {
-    text(words.into()).font(body(12.0, 400.0)).color(theme.faint).wrap().shrink().min_w(0.0)
+    let font = TextStyle { line_height: 18.0, ..body(12.0, 400.0) };
+    text(words.into()).font(font).color(theme.faint).wrap().shrink().min_w(0.0)
 }
 
 /// Small letters over a few things that belong together.
 fn heading(words: &str, theme: &Theme) -> El {
     text(words.to_uppercase()).font(TextStyle { tracking: 0.8, ..mono(10.0) }).color(theme.faint).nowrap()
+}
+
+/// A few settings that belong together, under what they are called and something short about them.
+fn group(app: &App, place: Place, words: &str, aside: Option<String>) -> El {
+    /// For how long somebody who looked for it is shown where it is.
+    const GLOWS: &[Beat] = &[Beat::new(0.0), Beat::new(1.08), Beat::new(1.8).opacity(0.0).easing(Easing::EASE_OUT)];
+    let theme = &app.look.theme;
+    let aside = aside.map(|aside| text(aside).font(mono(10.0)).color(theme.faint).truncate().shrink().min_w(0.0));
+    let head = row().w_full().items_baseline().justify_between().gap(8.0).child(heading(words, theme)).children(aside);
+    let found = app.settings.found.as_ref().filter(|(found, _)| *found == place);
+    let glow = found.map(|(_, times)| {
+        el().key(format!("found {times}"))
+            .pin(Some(-8.0), Some(-8.0), Some(-8.0), Some(-8.0))
+            .radius(12.0)
+            .fill(theme.accent_soft)
+            .border(1.0, theme.accent_line)
+            .opacity(0.0)
+            .sequence(Sequence::new(GLOWS))
+            .inert()
+    });
+    col().key(place.key()).w_full().gap(8.0).children(glow).child(head)
 }

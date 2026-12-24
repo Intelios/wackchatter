@@ -256,7 +256,7 @@ pub fn view(app: &App, cx: &Cx<App>) -> Option<El> {
         Tool::Personas => (personas::about(app), personas::view(app)),
         Tool::Card => ("Esc closes · the chat stays live".into(), reader::view(app)),
         Tool::Preset => (preset::about(app), preset::view(app, cx)),
-        Tool::Settings => (settings::about(app), settings::view(app)),
+        Tool::Settings => ("Connections, the look, and your library".into(), settings::view(app)),
         Tool::Inspect => (inspect::about(app), inspect::view(app, cx)),
     };
     let title = match tool {

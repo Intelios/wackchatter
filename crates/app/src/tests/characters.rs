@@ -34,6 +34,7 @@ impl Real {
         lines.into_iter().map(|(_, line)| line).collect()
     }
 
+    #[track_caller]
     fn until_listed(&mut self, lines: &[&str]) {
         let is = lines.iter().map(|line| (*line).to_owned()).collect::<Vec<_>>();
         for _ in 0..200 {

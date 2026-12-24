@@ -53,6 +53,7 @@ icons! { "1.7";
     PLUG: r#"<path d="M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0z"/><path d="M12 16v5"/>"#;
     GEAR: r#"<circle cx="12" cy="12" r="3"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M5.6 18.4l1.6-1.6M16.8 7.2l1.6-1.6"/>"#;
     CHECK: r#"<path d="m5 12.5 4.5 4.5L19 7.5"/>"#;
+    LINES: r#"<path d="M5 6h14M5 12h10M5 18h14"/>"#;
     SLIDERS: r#"<path d="M4 7h10M18 7h2M4 12h4M12 12h8M4 17h12"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="17" r="2"/>"#;
     DOWNLOAD: r#"<path d="M12 4v11M7 10l5 5 5-5M5 19h14"/>"#;
     UPLOAD: r#"<path d="M12 20V9M7 14l5-5 5 5M5 5h14"/>"#;

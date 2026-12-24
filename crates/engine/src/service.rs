@@ -12,6 +12,7 @@ mod models;
 mod people;
 mod personas;
 mod presets;
+mod scripts;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -45,6 +46,7 @@ use self::models::{Described, NEARBY, Shop};
 pub use self::personas::Recast;
 use self::presets::Scales;
 pub use self::presets::Tune;
+pub use self::scripts::{Amend, Rules, Tried};
 use crate::almanac::Almanac;
 use crate::background::{self, Background};
 use crate::bench::{Bench, Working};
@@ -100,6 +102,13 @@ pub enum Command {
     Preset(Tune),
     /// Read the lorebooks, or work on one.
     Lore(Shelve),
+    /// Work on the regex scripts.
+    Script(Amend),
+    /// Have a setting be this. A `/` in its place leads to something inside it.
+    Set {
+        place: String,
+        value: Value,
+    },
     /// Change something about the characters, or how they are listed.
     Characters(Arrange),
     /// Read this card closely, or close it.
@@ -192,6 +201,8 @@ pub struct View {
     pub bench: Arc<Bench>,
     /// The lorebooks, while somebody reads them.
     pub books: Arc<Bookcase>,
+    /// The regex scripts.
+    pub rules: Arc<Rules>,
     /// The connections, and the models on them. Empty until somebody could want to see it.
     pub market: Arc<Market>,
     pub background: Background,
@@ -431,6 +442,8 @@ struct Service {
     shop: Shop,
     scales: Scales,
     lectern: Lectern,
+    /// The script that is tried out, and on what.
+    trial: Option<(String, String)>,
     /// The model last asked, with its connection still open.
     model: Option<Kept>,
     stock: Option<Stocked>,
@@ -482,6 +495,7 @@ impl Service {
             shop: Shop::default(),
             scales: Scales::default(),
             lectern: Lectern::default(),
+            trial: None,
             model: None,
             stock: None,
             open: Vec::new(),
@@ -596,6 +610,8 @@ impl Service {
                 done?;
             }
             Command::Lore(what) => self.shelve(what)?,
+            Command::Script(what) => self.amend(what)?,
+            Command::Set { place, value } => self.put(&place, value),
             Command::Characters(what) => self.arrange(what)?,
             Command::Study(card) => self.study(card),
             Command::Persona { id, what } => self.recast(&id, what)?,
@@ -655,6 +671,7 @@ impl Service {
         self.shared.show(|view| {
             *view = View { library: Library::Open(root), background, desk, heard: view.heard, ..View::default() };
         });
+        self.show_rules();
         self.fetch_background();
         self.unpack_presets()?;
         if let Some(last) = last {

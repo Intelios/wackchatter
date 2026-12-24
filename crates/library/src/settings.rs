@@ -159,6 +159,9 @@ impl Settings {
 
     pub fn regex_scripts(&self) -> Vec<Script> {
         let scripts = self.get("regexScripts").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
-        scripts.iter().map(|raw| Script::read(raw, raw.get("id").and_then(Value::as_str).unwrap_or_default())).collect()
+        let id = |raw: &Value| raw.get("id").and_then(Value::as_str).filter(|id| !id.is_empty()).map(str::to_owned);
+        // One that came without an id is known by its place until something is written.
+        let read = |(n, raw): (usize, &Value)| Script::read(raw, id(raw).unwrap_or_else(|| format!("#{n}")));
+        scripts.iter().enumerate().map(read).collect()
     }
 }

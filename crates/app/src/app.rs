@@ -321,6 +321,7 @@ impl App {
         self.tend_lorebooks();
         self.tend_personas();
         self.tend_connections();
+        self.tend_scripts();
         self.close_edits();
         self.plan.show(self.view.chat.as_ref());
         let light = |speaker: &Arc<Speaker>| -> Vec<Rgb> { speaker.colors.aura.clone() };

@@ -28,11 +28,13 @@ impl Real {
     }
 
     /// Goes on until this is so about a persona.
+    #[track_caller]
     fn until_persona(&mut self, id: &str, ready: impl Fn(&Somebody) -> bool) {
         self.until(|app| app.view.desk.personas.iter().any(|one| *one.id == *id && ready(one)));
         self.draw(60);
     }
 
+    #[track_caller]
     fn until_you(&mut self, id: Option<&str>) {
         self.until_chat(|chat| chat.you.as_deref() == id);
         self.draw(60);

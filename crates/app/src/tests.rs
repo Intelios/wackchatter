@@ -13,6 +13,7 @@ mod personas;
 mod preset;
 mod reader;
 mod replies;
+mod settings;
 
 use std::sync::Arc;
 

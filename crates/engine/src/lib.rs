@@ -33,8 +33,8 @@ pub use pictures::{Cut, Pictures};
 pub use pieces::Pieces;
 pub use portrait::Portrait;
 pub use service::{
-    Act, Arrange, Change, ChatLine, Choose, Command, Desk, Engine, Folders, Leaf, Library, Outside, Picked, Recast,
-    Shelve, Sketching, State, Tune, View,
+    Act, Amend, Arrange, Change, ChatLine, Choose, Command, Desk, Engine, Folders, Leaf, Library, Outside, Picked,
+    Recast, Rules, Shelve, Sketching, State, Tried, Tune, View,
 };
 pub use sheet::{Fold, Notes, Reading, Sheet, Text, Update};
 pub use transcript::{

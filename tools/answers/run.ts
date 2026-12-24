@@ -257,7 +257,7 @@ await save(
 // --- Keys as they are typed ---
 
 const { joinKeys, splitKeys } = await from('shared/worldinfo/keys.ts');
-const TYPED = ['red', 'and/or', '/', '/', '\\\\', '\\\\/', ',', ',', ', ', ' ', '\u00a0', '/wyrm(s)?/i', '/red,blue/', 'ü', 'the sea'];
+const TYPED = ['red', 'and/or', '/', '/', '\\', '\\/', ',', ',', ', ', ' ', '\u00a0', '/wyrm(s)?/i', '/red,blue/', 'ü', 'the sea'];
 await save(
   'keys',
   () => many(cases(300), () => {

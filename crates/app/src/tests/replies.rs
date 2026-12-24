@@ -189,6 +189,7 @@ impl Real {
     }
 
     /// Goes on until this is so.
+    #[track_caller]
     pub fn until(&mut self, ready: impl Fn(&App) -> bool) {
         let start = Instant::now();
         loop {
@@ -201,6 +202,7 @@ impl Real {
         }
     }
 
+    #[track_caller]
     pub fn until_chat(&mut self, ready: impl Fn(&Transcript) -> bool) {
         self.until(|app| app.view.chat.as_ref().is_some_and(|chat| ready(chat)));
     }
@@ -250,6 +252,7 @@ impl Real {
     pub fn retype(&mut self, field: &str, text: &str) {
         self.window.click(field);
         self.key(Key::Command('a'), true);
+        self.key(Key::Backspace, false);
         self.type_in(text);
         self.draw(1);
     }

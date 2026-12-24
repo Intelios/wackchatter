@@ -10,8 +10,8 @@ use wackchatter_engine::inspect::{Block, Change, Gone, Inspection, Line, Look, M
 use wackchatter_engine::model::{Level, Own};
 use wackchatter_engine::models::sample::market;
 use wackchatter_engine::{
-    Act, Arrange, Cached, ChatLine, Command, Engine, Folders, Leaf, Live, Picked, Pictures, Prompt, Reasoning, Recast,
-    Row, Shelve, Sketching, Stage, State, Tome, Transcript, Tune, View,
+    Act, Amend, Arrange, Cached, ChatLine, Command, Engine, Folders, Leaf, Live, Picked, Pictures, Prompt, Reasoning,
+    Recast, Row, Shelve, Sketching, Stage, State, Tome, Transcript, Tune, View,
 };
 use wackchatter_library::{Job, sample};
 use wackchatter_story::lore::{Fired, Lore, Owner, Placement, Reason, Skipped, Which, Why};
@@ -28,6 +28,7 @@ use crate::chat::Part;
 use crate::margin::Tool;
 use crate::personas::Page;
 use crate::popup::{Pane, Popup};
+use crate::settings::Chapter;
 
 pub type Scene = (&'static str, fn(&mut App));
 
@@ -74,6 +75,8 @@ pub const SCENES: &[Scene] = &[
         app.show(trading(read(sample::LAMP_ROOM, false)));
         app.add_connection(&mut Tx::default());
     }),
+    ("text settings", |app| written(app, None)),
+    ("regex script", |app| written(app, Some("tags"))),
     ("preset", |app| {
         app.margin.tool = Some(Tool::Preset);
         app.show(read(sample::LAMP_ROOM, false));
@@ -465,6 +468,20 @@ fn meet(app: &mut App, chat: &str) {
     let (view, pictures) = read_with(chat, false, all, true);
     app.pictures = Some(pictures);
     app.show(view);
+}
+
+/// The settings about text, with one of the scripts open.
+fn written(app: &mut App, script: Option<&str>) {
+    let hidden = Command::Set { place: "hiddenTags".into(), value: serde_json::json!(["lighthouse", "slow burn"]) };
+    let sample = "<status>Wet through.</status> The door stands open.";
+    let tried = script.map(|id| Command::Script(Amend::Try(Some((id.into(), sample.into())))));
+    app.margin.tool = Some(Tool::Settings);
+    app.show(read_after(sample::LAMP_ROOM, false, [hidden].into_iter().chain(tried)));
+    app.open_chapter(Chapter::Text, &mut Tx::default());
+    if let Some(id) = script {
+        app.turn_script(id);
+        app.sample_script(sample);
+    }
 }
 
 /// Somebody who reads the lorebooks, after a reply that drew on them.

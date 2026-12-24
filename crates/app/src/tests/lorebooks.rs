@@ -36,11 +36,13 @@ impl Real {
         real
     }
 
+    #[track_caller]
     fn until_book(&mut self, ready: impl Fn(&OpenBook) -> bool) {
         self.until(|app| app.view.books.open.as_ref().is_some_and(|open| ready(open)));
         self.draw(60);
     }
 
+    #[track_caller]
     fn until_entry(&mut self, uid: u64, ready: impl Fn(&Entry) -> bool) {
         self.until_book(|open| open.entry(uid).is_some_and(|entry| ready(entry)));
     }
