@@ -12,7 +12,7 @@ use wackchatter_story::commands::{self, Command};
 use wackchatter_story::dialogue::speech;
 use wackchatter_story::ink::ink;
 use wackchatter_story::js;
-use wackchatter_story::lore::{Book, Lore, Owner, Reason, Search, Settings, Source, Which, Why};
+use wackchatter_story::lore::{self, Book, Lore, Owner, Reason, Search, Settings, Source, Which, Why};
 use wackchatter_story::macros::catalog::{CATALOG, finish, unfinished};
 use wackchatter_story::macros::{
     Environment, Extra, Moment, Runtime, Variable, Variables, read_variables, substitute, substitute_with,
@@ -246,6 +246,17 @@ fn a_cards_page_says_the_same() {
         let count = answer["count"].as_u64().unwrap() as usize;
         let Openings { before, lines, after } = Openings::read(notes, count);
         same(&format!("{count} greetings: {notes}"), &json!([before, lines, after]), &answer["openings"])
+    });
+}
+
+#[test]
+fn a_line_of_keys_is_split_the_same() {
+    ask("lines of keys", "keys", |answer| {
+        let line = text(answer, "line");
+        let keys = lore::split(line);
+        same(line, &json!(keys), &answer["keys"])?;
+        let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+        same(line, &lore::join(&keys).as_str(), &text(answer, "joined"))
     });
 }
 

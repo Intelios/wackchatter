@@ -10,11 +10,13 @@ use jiff::tz::TimeZone;
 use wackchatter_library as library;
 use wackchatter_story::chat::Message;
 use wackchatter_story::js;
+use wackchatter_story::lore::Lore;
 use wackchatter_story::palette::SpeakerColors;
 use wackchatter_story::prompt::Kind;
 use wackchatter_story::scene::Shown;
 use wackchatter_story::snippets::Snippet;
 
+use crate::books::Drawn;
 use crate::pieces::{Pieces, cut_all};
 use crate::portrait::Portrait;
 use crate::sheet::{Notes, Reading};
@@ -42,6 +44,10 @@ pub struct Transcript {
     /// Every message, the oldest first. One that is being written again isn't among them.
     pub rows: Arc<[Arc<Row>]>,
     pub live: Option<Arc<Live>>,
+    /// The lorebooks it draws on, in the order they count.
+    pub books: Arc<[Drawn]>,
+    /// What they had to say to the last reply that was asked for since the app was started.
+    pub lore: Option<Arc<Lore>>,
     /// What goes with every reply.
     pub guides: Arc<[Snippet]>,
     /// Why nothing can be sent.

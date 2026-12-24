@@ -25,7 +25,7 @@ use crate::model::{Model, Own};
 use crate::open::{Open, character};
 use crate::people::{Person, you};
 use crate::reply::{Asked, End, Writing, listen};
-use crate::transcript::{Drafted, unique};
+use crate::transcript::{Drafted, Transcript, unique};
 
 /// An open library, and the chats in it.
 pub(super) struct Stocked {
@@ -111,7 +111,10 @@ impl Service {
     /// Shows the chat on screen as it is now.
     pub(super) fn show(&mut self) {
         let current = self.current.as_ref().and_then(|id| self.open.iter().find(|open| open.chat.id == *id));
-        let transcript = current.map(|open| Arc::new(open.transcript()));
+        let transcript = current.map(|open| {
+            let lore = self.inspector.lore(&open.chat.id);
+            Arc::new(Transcript { lore, ..open.transcript() })
+        });
         let inspection = current.and_then(|open| self.inspector.view(open));
         self.shared.show(|view| (view.chat, view.inspection) = (transcript, inspection));
     }
@@ -371,8 +374,9 @@ impl Service {
         let id = self.open[at].chat.id.clone();
         let Some(stock) = &mut self.stock else { return Ok(()) };
         let chat = stock.chats.get(&id)?;
-        let working = stock.shelf.working.take();
+        let (working, books) = (stock.shelf.working.take(), std::mem::take(&mut stock.shelf.books));
         stock.shelf = Shelf::new(stock.shelf.library.clone())?;
+        stock.shelf.books = books;
         // Whatever isn't saved is nowhere but here.
         let preset = stock.shelf.settings.preset();
         if let Some(working) = working.filter(|working| !working.is_saved() && preset == Some(&*working.id)) {

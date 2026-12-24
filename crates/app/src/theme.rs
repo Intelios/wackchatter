@@ -100,6 +100,10 @@ pub struct Theme {
     /// Lore that went into a reply.
     pub lore: Color,
     pub lore_soft: Color,
+    pub lore_line: Color,
+    /// Lore that was left out.
+    pub skip: Color,
+    pub skip_soft: Color,
     pub selection: Color,
     /// Over the picture, before the dim is applied.
     pub scrim: Color,
@@ -149,6 +153,9 @@ impl Theme {
             danger_line: oklcha(0.74, 0.15, 30.0, 0.38),
             lore: oklcha(0.84, 0.11, 150.0, 1.0),
             lore_soft: oklcha(0.8, 0.11, 150.0, 0.14),
+            lore_line: oklcha(0.8, 0.11, 150.0, 0.5),
+            skip: oklcha(0.84, 0.1, 70.0, 1.0),
+            skip_soft: oklcha(0.8, 0.1, 70.0, 0.12),
             selection: character.at(0.77, 0.15, 0.3),
             scrim: character.at(0.08, 0.012, 1.0),
             code: Color::srgb(0x51_a0_de),

@@ -1,18 +1,17 @@
 //! One prompt, opened up: what it says, whose words it goes in as, and where.
 
-use rune::{
-    Anim, Color, Cursor, Cx, El, Key, KeyEvent, TextEdit, TextStyle, Tx, col, el, oklcha, row, text, text_input,
-};
+use rune::{Anim, Cursor, Cx, El, Key, KeyEvent, TextEdit, TextStyle, Tx, col, el, row, text};
 use serde_json::Value;
 use wackchatter_engine::Tune;
 use wackchatter_story::draft::{DEPTH, Part, Prompt};
 use wackchatter_story::js;
 
-use super::{Armed, disarms, follow, ghost};
+use super::{Armed, disarms};
 use crate::app::App;
 use crate::choice::{Choices, deep, word};
-use crate::controls::{QUICK, small_switch};
-use crate::icons::{self, icon};
+use crate::controls::{
+    self, chip, closes, counted, deletes, follow_number, in_a_number, refill, small_switch, title_field,
+};
 use crate::inspect::grouped;
 use crate::line::Offers;
 use crate::theme::{Theme, body, display, mono};
@@ -23,7 +22,6 @@ const ORDER: &str = "prompt order";
 
 /// How much of the window its text takes, however short it is.
 const TALL: f32 = 0.46;
-const WRITTEN: TextStyle = TextStyle { line_height: 21.875, ..mono(12.5) };
 
 const ROLES: [&str; 4] = ["system", "user", "assistant", "documentation"];
 const PLACES: [&str; 2] = ["in its place in the list", "into the chat"];
@@ -70,12 +68,12 @@ impl Editor {
     pub fn follow(&mut self, prompt: &Prompt<'_>) {
         // One without a name is called by its id, which nobody typed.
         if *self.name.text != *prompt.name && !(self.name.text.is_empty() && prompt.name == prompt.id) {
-            self.name = TextEdit::new(prompt.name);
+            refill(&mut self.name, prompt.name);
         }
         if *self.text.text != *prompt.content {
-            self.text = TextEdit::new(prompt.content);
+            refill(&mut self.text, prompt.content);
         }
-        follow(&mut self.order, prompt.order, self.ordering, |typed| typed);
+        follow_number(&mut self.order, prompt.order, self.ordering, |typed| typed);
     }
 }
 
@@ -127,7 +125,7 @@ impl App {
         let Some(order) = js::number(&editor.order.text) else { return };
         let order = order + step.unwrap_or(0.0);
         if step.is_some() {
-            editor.order = TextEdit::new(js::number_to_string(order));
+            refill(&mut editor.order, js::number_to_string(order));
         }
         self.change_prompt("order", js::json_number(order));
     }
@@ -176,19 +174,8 @@ fn how(app: &App, editor: &Editor, prompt: &Prompt<'_>) -> El {
         let depths = 0..=depth.max(20);
         Choices::new(depths.map(deep), usize::try_from(depth).ok(), |app, n, _| app.change_prompt("depth", n))
     });
-    let order = text_input(&editor.order, TextStyle { line_height: 22.0, ..body(13.5, 600.0) })
+    let order = counted(&editor.order, theme)
         .key(ORDER)
-        .single_line()
-        .w(64.0)
-        .h(24.0)
-        .px(7.0)
-        .py(1.0)
-        .radius(7.0)
-        .fill(theme.accent_soft)
-        .color(theme.text)
-        .caret(theme.text, theme.selection)
-        .focus_ring(1.0, -1.0, theme.accent_line)
-        .focus_ring_always()
         .label_static("Order at the same depth")
         .help("At the same depth, the highest goes last")
         .on_edit_opt(|app: &mut App| app.preset.editor.as_mut().map(|editor| &mut editor.order))
@@ -196,7 +183,7 @@ fn how(app: &App, editor: &Editor, prompt: &Prompt<'_>) -> El {
             let step = match &event.key {
                 Key::Up => 1.0,
                 Key::Down => -1.0,
-                Key::Text(typed) if !event.mods.cmd && !event.mods.ctrl => return !super::sent::in_a_number(typed),
+                Key::Text(typed) if !event.mods.cmd && !event.mods.ctrl => return !in_a_number(typed),
                 _ => return false,
             };
             app.rank_prompt(Some(step));
@@ -225,21 +212,8 @@ pub fn view(app: &App, editor: &Editor, place: El, cx: &Cx<App>) -> El {
     let name = if prompt.is_built_in() {
         text(prompt.name).font(title).color(theme.text).truncate().grow(1.0).min_w(0.0)
     } else {
-        text_input(&editor.name, title)
+        title_field(&editor.name, title, 40.0, 10.0, theme)
             .key(NAME)
-            .single_line()
-            .grow(1.0)
-            .min_w(0.0)
-            .h(40.0)
-            .ml(-10.0)
-            .px(10.0)
-            .py(1.0)
-            .radius(10.0)
-            .color(theme.text)
-            .caret(theme.text, theme.selection)
-            .hover_fill(theme.raised)
-            .no_focus_ring()
-            .focus_fill(theme.raised)
             .label_static("Prompt name")
             .on_edit_opt(|app: &mut App| app.preset.editor.as_mut().map(|editor| &mut editor.name))
             .on_input_change(|app: &mut App, _: &mut Tx| {
@@ -249,18 +223,7 @@ pub fn view(app: &App, editor: &Editor, place: El, cx: &Cx<App>) -> El {
             })
             .on_submit(|_: &mut App, tx: &mut Tx| tx.focus(TEXT, false))
     };
-    let close = el()
-        .w(34.0)
-        .h(34.0)
-        .center()
-        .radius(17.0)
-        .hover_group()
-        .hover_fill(theme.hover)
-        .hover_motion(QUICK, QUICK)
-        .cursor(Cursor::Pointer)
-        .label_static("Close the prompt")
-        .on_press(|app: &mut App, _: &mut Tx| app.close_prompt())
-        .child(icon(&icons::CLOSE, icons::SMALL, theme.muted).group_color(theme.text));
+    let close = closes("Close the prompt", theme).on_press(|app: &mut App, _: &mut Tx| app.close_prompt());
     let top = row().w_full().items_center().gap(10.0).child(name).child(close);
 
     let content = if prompt.is_filled() {
@@ -300,21 +263,8 @@ pub fn view(app: &App, editor: &Editor, place: El, cx: &Cx<App>) -> El {
 
 /// What it says.
 fn written(editor: &Editor, notes: bool, window: f32, theme: &Theme) -> El {
-    let field = text_input(&editor.text, WRITTEN)
+    let field = controls::written(&editor.text, TALL * window, theme)
         .key(TEXT)
-        .w_full()
-        .min_w(0.0)
-        .min_h(TALL * window)
-        .px(16.0)
-        .py(14.0)
-        .wrap_anywhere()
-        .radius(14.0)
-        .fill(oklcha(0.1, 0.015 * theme.character.chroma, theme.character.hue, 0.6))
-        .border(1.0, theme.line)
-        .focus_ring(1.0, -1.0, theme.accent_line)
-        .focus_ring_always()
-        .color(theme.soft)
-        .caret(theme.text, theme.selection)
         .spellcheck(true)
         .label_static(if notes { "Notes" } else { "Text" })
         .on_edit_opt(|app: &mut App| app.preset.editor.as_mut().map(|editor| &mut editor.text))
@@ -363,20 +313,9 @@ fn only(app: &App, prompt: &Prompt<'_>, theme: &Theme) -> El {
     let picked = app.view.bench.draft.only(prompt.id);
     let chips = KINDS.map(|(kind, name)| {
         let on = picked.contains(&kind);
-        let ink = if on { theme.text } else { theme.muted };
-        let chip = row()
-            .h(24.0)
-            .items_center()
-            .px(10.0)
-            .radius(12.0)
-            .fill(if on { theme.accent_soft } else { Color::TRANSPARENT })
-            .border(1.0, if on { theme.accent_line } else { theme.line })
-            .hover_group()
-            .cursor(Cursor::Pointer)
+        let chip = chip(name, on, theme)
             .label(format!("Only on {name}"))
-            .checked(on)
-            .on_press(move |app: &mut App, _: &mut Tx| app.turn_kind(kind))
-            .child(text(name).font(body(12.0, 400.0)).color(ink).group_color(theme.text).nowrap());
+            .on_press(move |app: &mut App, _: &mut Tx| app.turn_kind(kind));
         if kind == "quiet" {
             chip.help("Kept for SillyTavern; this kind of reply is not in the app yet.")
         } else {
@@ -424,13 +363,7 @@ fn foot(app: &App, prompt: &Prompt<'_>, theme: &Theme) -> El {
     });
     let id = prompt.id.to_owned();
     let delete = (!prompt.is_built_in()).then(|| {
-        let sure = app.preset.armed == Some(Armed::Prompt);
-        let delete = if sure {
-            let ink = theme.danger;
-            ghost(&icons::TRASH, "Click again to delete", ink, theme).border(1.0, theme.danger_line)
-        } else {
-            ghost(&icons::TRASH, "Delete", theme.muted, theme)
-        };
+        let delete = deletes("Delete", app.preset.armed == Some(Armed::Prompt), theme);
         disarms(delete).key("delete the prompt").on_press(move |app: &mut App, _: &mut Tx| {
             if app.sure_of(Armed::Prompt) {
                 app.close_prompt();

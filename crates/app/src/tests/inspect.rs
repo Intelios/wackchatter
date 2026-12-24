@@ -121,7 +121,14 @@ fn the_keyboard_gets_to_every_button() {
     real.window.click(&field);
     // On from the composer, and around to the island, which brings its wings out.
     let island = ["Chats", "Model: up. Change it", "Switch persona", "Search everything"];
-    for name in ["Send"].into_iter().chain(island).chain(["Characters", "Personas", "Preset", "Settings", "Inspect"]) {
+    for name in ["Send"].into_iter().chain(island).chain([
+        "Characters",
+        "Lorebooks",
+        "Personas",
+        "Preset",
+        "Settings",
+        "Inspect",
+    ]) {
         real.key(Key::Tab, false);
         real.draw(40);
         assert_eq!(focused(&real), name);

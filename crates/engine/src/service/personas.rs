@@ -148,7 +148,7 @@ impl Service {
     }
 
     /// Changes what a persona's file says, here and now, and in the file once nobody is typing.
-    fn rewrite(&mut self, id: &str, changes: Map<String, Value>) {
+    pub(super) fn rewrite(&mut self, id: &str, changes: Map<String, Value>) {
         let Some(stock) = &mut self.stock else { return };
         let before = you(&stock.shelf.personas, &stock.shelf.settings);
         let Some(persona) = stock.shelf.personas.iter_mut().find(|persona| persona.id == id) else { return };

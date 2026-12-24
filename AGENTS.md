@@ -82,6 +82,7 @@ The whole chat is one list, and it has to stay as fast as it is. Run `scroll_cos
 - The keyboard gets to every button, as on a web page. One beside a field says `preserve_focus_on_press`, and the caret stays where it is.
 - **Portraits are cut on other threads** (`Engine::pictures`, `Cut`) to the size they are seen at. The window draws what there is and is woken for more. The fade of a strip in the list is part of its picture, because a mask would be a layer for every row.
 - A drag that carries something only begins from the element that was pressed itself. A button on a row that can be dragged has to carry it too.
+- A field that says something else goes through `controls::refill`: a new `TextEdit` in its place would take the keyboard away from whoever is in it.
 - A button that asks for another press goes through `controls::disarms`, and forgets about it once somebody goes elsewhere.
 - A window in a test isn't in front until `window_focus(true)`, `frame` takes the length of a step, and what a test changes from outside goes through `window.update`. Tests can't see that something looks wrong: take a picture, and try the real window.
 
@@ -93,6 +94,7 @@ The whole chat is one list, and it has to stay as fast as it is. Run `scroll_cos
 - A chat is written down as soon as something in it changed, only the messages that did, and only over the revision it was read at. If that fails, it says so and keeps everything until the next try.
 - **The preset in use is worked on in memory** (`engine::bench`). What isn't saved counts for the next reply, waits in `unsaved.json` over a restart, and goes on top of whatever else was written to the file meanwhile.
 - **A persona is worked on in memory too,** and written down a moment later. A name, a description or a colour counts from the first letter, in every open chat.
+- **Lorebooks are worked on in memory too** (`engine::books`), and every chat draws on them as they stand there. If something else wrote to the file meanwhile, both changes end up in it, entry by entry and field by field (`Book::on_top_of`). A new name goes into every card, persona and setting that asked for the old one.
 - **Fields follow the engine only once it has heard everything the window sent** (`App::order`, `App::heard`), or they would undo what somebody is typing.
 - What a model is asked that isn't a reply is an errand (`service/errands.rs`). It is stopped once nobody waits for it, and its tokens are written down like a reply's.
 - Presets and lorebooks are known by the name of their file: `library::named`.
@@ -177,7 +179,7 @@ These rules were checked against SillyTavern where they apply. Breaking one corr
 - The scan joins messages newest first with `\n\x01` and starts with `\x01`, which whole-word matching depends on. `vectorized: true` leaves an entry out.
 - Chance is seeded on the chat and its last message of yours, so a swipe sees the same lore, and a skipped draw isn't used up.
 - **All the lore a chat sets off goes in.** `worldInfo.budget`, a share of the window, only holds when the whole prompt doesn't fit. `budgetCap` is a limit somebody set themselves, and always holds.
-- Not ported yet: how the editor splits and joins keys (`shared/worldinfo/keys.ts`).
+- Keys are typed as one line with commas (`lore::split`, `lore::join`). A comma in the middle of `/…/` belongs to the pattern.
 - `use_regex` is written and ignored: a key is a regex when it reads as `/…/flags`.
 
 ## Messages

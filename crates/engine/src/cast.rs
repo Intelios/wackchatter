@@ -23,6 +23,7 @@ use wackchatter_story::tokens::Counter;
 use wackcore::Keep;
 
 use crate::bench::Working;
+use crate::books::Books;
 use crate::model::{Ask, Model, Outgoing, replies};
 
 /// A library, with the parts every chat draws on read once.
@@ -33,13 +34,22 @@ pub struct Shelf {
     pub scripts: Vec<Script>,
     /// The preset in use as it stands, saved or not. `None` when it isn't there or can't be read.
     pub working: Option<Working>,
+    /// The lorebooks as they stand, saved or not.
+    pub(crate) books: Books,
 }
 
 impl Shelf {
     pub fn new(library: Library) -> Result<Self> {
         let settings = library.settings()?;
         let working = settings.preset().and_then(|id| Working::read(&library, id).ok()?);
-        Ok(Self { personas: library.personas()?, scripts: settings.regex_scripts(), working, settings, library })
+        Ok(Self {
+            personas: library.personas()?,
+            scripts: settings.regex_scripts(),
+            working,
+            books: Books::default(),
+            settings,
+            library,
+        })
     }
 }
 
@@ -50,7 +60,9 @@ pub struct Cast {
     pub character: Option<Character>,
     pub persona: Option<Persona>,
     pub preset: Option<Arc<Preset>>,
-    books: Vec<(Owner, String, Book)>,
+    /// The card's own book, and what it is called.
+    own: Option<(String, Arc<Book>)>,
+    books: Vec<(Owner, String, Arc<Book>)>,
     /// What couldn't be read. A chat goes on without it, and nobody should have to guess why.
     pub problems: Vec<Error>,
     /// What there can be no reply without, in words for whoever would like one.
@@ -77,8 +89,8 @@ impl Cast {
             _ => None,
         };
         (cast.character, cast.preset) = (cast.found(character), cast.found(preset));
+        cast.own = cast.own_lorebook();
         cast.recast(chat, shelf);
-        cast.books = cast.lorebooks(shelf);
         cast
     }
 
@@ -87,28 +99,45 @@ impl Cast {
         Self { character: Some(character), preset, ..Self::default() }
     }
 
-    /// Takes in what has become of your persona. The files stay closed.
+    /// Takes in what has become of your persona and of the lorebooks. The card and the preset stay
+    /// closed, and so does a book that is still the same.
     pub(crate) fn recast(&mut self, chat: &Chat, shelf: &Shelf) {
         self.persona = match chat.persona() {
             Sender::Persona(id) => shelf.personas.iter().find(|persona| persona.id == id).cloned(),
             _ => None,
         };
+        self.books = self.lorebooks(shelf);
     }
 
     fn found<T>(&mut self, read: Result<Option<T>>) -> Option<T> {
         read.unwrap_or_else(|problem| {
-            self.problems.push(problem);
+            // Once is enough, however often something is looked for.
+            let said = problem.to_string();
+            if !self.problems.iter().any(|problem| problem.to_string() == said) {
+                self.problems.push(problem);
+            }
             None
         })
+    }
+
+    fn own_lorebook(&self) -> Option<(String, Arc<Book>)> {
+        let character = self.character.as_ref()?;
+        let book = Book::from_card(character.card.data().get("character_book")?.as_object()?);
+        let name = if book.name().is_empty() { character.name() } else { book.name() }.to_owned();
+        (!book.is_empty()).then(|| (name, Arc::new(book)))
+    }
+
+    /// Every book it draws on, the card's own included.
+    pub(crate) fn books(&self) -> &[(Owner, String, Arc<Book>)] {
+        &self.books
     }
 
     /// The persona's book, the card's own, the one it names, and those that are on everywhere. Of
     /// two entries that weigh the same, the one from the earlier book comes in first and stands
     /// nearer the chat. A book that is asked for twice counts once.
-    fn lorebooks(&mut self, shelf: &Shelf) -> Vec<(Owner, String, Book)> {
-        let mut books: Vec<(Owner, String, Book)> = Vec::new();
+    fn lorebooks(&mut self, shelf: &Shelf) -> Vec<(Owner, String, Arc<Book>)> {
+        let mut books: Vec<(Owner, String, Arc<Book>)> = Vec::new();
         let card = self.character.as_ref().map(|character| &character.card);
-        let own = card.and_then(|card| card.data().get("character_book")?.as_object()).map(Book::from_card);
         let named = card.and_then(|card| card.data().get("extensions")?.get("world")?.as_str());
         let wanted: Vec<(Owner, String)> = self
             .persona
@@ -117,24 +146,17 @@ impl Cast {
             .chain(named.map(|name| (Owner::Linked, name.to_owned())))
             .chain(shelf.settings.lorebooks().map(|id| (Owner::Everywhere, id.to_owned())))
             .collect();
-        let own = own.filter(|book| !book.is_empty()).map(|book| {
-            let name = match book.name() {
-                "" => self.character.as_ref().map(Character::name).unwrap_or_default(),
-                name => name,
-            };
-            (Owner::Card, name.to_owned(), book)
-        });
         for (owner, id) in wanted {
             // A card can name a book nobody ever gave us.
             if !books.iter().any(|(_, name, _)| *name == id)
-                && let Some(book) = self.found(shelf.library.lorebook(&id))
+                && let Some(book) = self.found(shelf.books.get(&shelf.library, &id))
             {
                 books.push((owner, id, book));
             }
         }
-        if let Some(own) = own {
+        if let Some((name, book)) = self.own.clone() {
             let after = books.iter().take_while(|(owner, ..)| *owner == Owner::Persona).count();
-            books.insert(after, own);
+            books.insert(after, (Owner::Card, name, book));
         }
         books
     }
@@ -190,7 +212,7 @@ pub struct Ready {
     /// What it is really asked for as: replacing a reply that isn't there is asking for a new one.
     pub kind: Kind,
     pub prompt: Prompt,
-    pub lore: Lore,
+    pub lore: Arc<Lore>,
     /// How long looking for it took, if there was any book to look in.
     pub searched: Option<Duration>,
     pub outgoing: Outgoing,
@@ -268,7 +290,7 @@ impl Cast {
         };
         let outgoing = model.ask(&prompt.messages, &ask);
         let searched = (!self.books.is_empty()).then_some(searched);
-        Some(Ready { kind, prompt, lore, searched, outgoing, names: self.names(chat, preset) })
+        Some(Ready { kind, prompt, lore: Arc::new(lore), searched, outgoing, names: self.names(chat, preset) })
     }
 }
 

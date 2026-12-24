@@ -138,6 +138,14 @@ impl Characters {
         CharacterFile { avatar, folder: tidy(folder)?, path }.read()
     }
 
+    /// Writes a character's card into their picture, over the one that is there.
+    pub fn write(&self, character: &Character, card: &Card) -> Result<()> {
+        let path = &character.file.path;
+        let picture = fs::read(path).map_err(Error::file(path))?;
+        let written = png::write_card(&picture, &card.to_json(false), &card.to_json(true));
+        files::write(path, &written.map_err(|error| Error::damaged(path, error))?)
+    }
+
     /// Moves a card into a folder, or to the top for an empty one.
     pub fn place(&self, avatar: &str, folder: &str) -> Result<()> {
         let Some(file) = self.files()?.into_iter().find(|file| file.avatar == avatar) else { return Ok(()) };

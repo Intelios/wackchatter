@@ -7,6 +7,7 @@ mod cost;
 mod inspect;
 mod island;
 mod line;
+mod lorebooks;
 mod models;
 mod personas;
 mod preset;

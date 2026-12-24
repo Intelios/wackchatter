@@ -9,9 +9,9 @@ use wackchatter_engine::inspect::Source;
 use wackchatter_story::draft::{Part, Prompt};
 use wackchatter_story::random::Random;
 
-use super::{PAGE, PROMPTS, dot, end, ghost};
+use super::{PAGE, PROMPTS, dot, end};
 use crate::app::App;
-use crate::controls::{QUICK, heading, small_switch};
+use crate::controls::{QUICK, heading, quiet, small_switch, tag};
 use crate::icons::{self, icon};
 use crate::inspect::{grouped, tone};
 use crate::popup::shadow;
@@ -163,7 +163,7 @@ pub fn view(app: &App) -> El {
         })
         .build(&KIT);
     let add = |name: &'static str, notes: bool| {
-        ghost(&icons::PLUS, name, theme.muted, theme)
+        quiet(&icons::PLUS, name, theme.muted, theme)
             .on_press(move |app: &mut App, tx: &mut Tx| app.add_prompt(notes, tx))
     };
     let notes = add("Documentation", true).help("Notes for you and the Preset Co-Creator. Never sent.");
@@ -213,9 +213,7 @@ fn one(app: &App, prompt: &Prompt<'_>, rail: bool) -> (El, Vec<El>) {
         prompt.depth.filter(|_| !notes).map(|depth| (format!("@{depth}"), theme.faint)),
         role.map(|role| (role, theme.faint)),
     ];
-    let tags = tags.into_iter().flatten().filter(|_| !rail).map(|(tag, ink)| {
-        el().px(5.0).py(1.0).radius(5.0).border(1.0, theme.line).child(text(tag).font(mono(9.5)).color(ink).nowrap())
-    });
+    let tags = tags.into_iter().flatten().filter(|_| !rail).map(|(words, ink)| tag(words, ink, theme));
     let id = prompt.id.to_owned();
     let main = row()
         .key("name")

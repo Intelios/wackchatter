@@ -8,11 +8,13 @@ use wackchatter_library::{Character, Chats, Persona, Settings};
 use wackchatter_story::card::intro;
 use wackchatter_story::chat::{Chat, Message, Place, Sender};
 use wackchatter_story::js;
+use wackchatter_story::lore::{Book, Owner};
 use wackchatter_story::palette::{Choice, SpeakerColors};
 use wackchatter_story::regex::{Patterns, Script};
 use wackchatter_story::scene::Scene;
 use wackchatter_story::snippets::Snippet;
 
+use crate::books::Drawn;
 use crate::cast::{Cast, Shelf};
 use crate::pieces::cut_arriving;
 use crate::portrait::{Portrait, Portraits};
@@ -35,6 +37,7 @@ pub(crate) struct Open {
     intro: Arc<str>,
     reading: Arc<Reading>,
     notes: Option<Arc<Notes>>,
+    books: Arc<[Drawn]>,
     rows: Rows,
     /// The rows that are shown: without the last, while a reply is taking its place.
     shown: Rows,
@@ -92,6 +95,7 @@ impl Open {
             intro: Arc::default(),
             reading: Arc::default(),
             notes: None,
+            books: Arc::default(),
             rows: Arc::default(),
             shown: Arc::default(),
             unsaved: None,
@@ -147,6 +151,29 @@ impl Open {
             self.notes = notes.map(Arc::new);
         }
         self.cast = cast;
+        self.note_books();
+    }
+
+    fn note_books(&mut self) {
+        let books = self.cast.books().iter();
+        let books: Vec<Drawn> = books
+            .map(|(owner, name, book)| Drawn { owner: *owner, name: name.as_str().into(), entries: book.len() })
+            .collect();
+        if *self.books != *books {
+            self.books = books.into();
+        }
+    }
+
+    /// Draws on the lorebooks as they are now.
+    pub fn restock(&mut self, shelf: &Shelf) {
+        self.cast.recast(&self.chat, shelf);
+        self.note_books();
+    }
+
+    /// The book in the character's card, and what it is called.
+    pub fn own_book(&self) -> Option<(Arc<str>, Arc<Book>)> {
+        let own = self.cast.books().iter().find(|(owner, ..)| *owner == Owner::Card);
+        own.map(|(_, name, book)| (name.as_str().into(), Arc::clone(book)))
     }
 
     /// Whether the character's card isn't where it was read, if there was one at all.
@@ -382,6 +409,8 @@ impl Open {
                 .map(|id| (**id).into()),
             rows: Arc::clone(&self.shown),
             live: self.live.clone(),
+            books: Arc::clone(&self.books),
+            lore: None,
             guides: Snippet::list(self.chat.metadata.get("guides")).into(),
             blocked: self.blocked.clone(),
             cached: Cached::of(&self.chat.messages),

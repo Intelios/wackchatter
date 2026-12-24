@@ -18,6 +18,7 @@ mod icons;
 mod inspect;
 mod island;
 mod line;
+mod lorebooks;
 mod margin;
 mod personas;
 mod popup;

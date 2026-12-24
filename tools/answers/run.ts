@@ -254,6 +254,19 @@ await save(
   }),
 );
 
+// --- Keys as they are typed ---
+
+const { joinKeys, splitKeys } = await from('shared/worldinfo/keys.ts');
+const TYPED = ['red', 'and/or', '/', '/', '\\\\', '\\\\/', ',', ',', ', ', ' ', '\u00a0', '/wyrm(s)?/i', '/red,blue/', 'ü', 'the sea'];
+await save(
+  'keys',
+  () => many(cases(300), () => {
+    const line = many(Math.floor(random() * 9), () => pick(TYPED)).join('');
+    const keys = splitKeys(line);
+    return { line, keys, joined: joinKeys(keys) };
+  }),
+);
+
 // --- Names in order ---
 
 const SYLLABLES = [

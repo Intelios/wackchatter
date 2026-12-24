@@ -15,7 +15,7 @@ use wackchatter_story::card::reading::{Hits, Section, first};
 
 use crate::app::App;
 use crate::chat::{After, Setting, face_of, selectable};
-use crate::controls::{QUICK, hint, plain, scrolls};
+use crate::controls::{QUICK, hint, plain, refill, scrolls};
 use crate::icons::{self, icon};
 use crate::inspect::grouped;
 use crate::margin::{AFTER, BEFORE, Tool};
@@ -92,7 +92,7 @@ impl App {
     }
 
     pub fn look_for_in_card(&mut self, words: &str) {
-        self.reader.words = TextEdit::new(words);
+        refill(&mut self.reader.words, words);
         self.find_in_card();
     }
 

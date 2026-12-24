@@ -14,16 +14,15 @@ use rune_kit::{SortableState, watch_scroll_viewport};
 use serde_json::Value;
 use wackchatter_engine::{Command, Tune};
 use wackchatter_story::draft::{Draft, Part, SETTINGS, Setting};
-use wackchatter_story::js;
 
 use self::prompt::Editor;
 pub use self::prompt::over;
 use crate::app::App;
 use crate::choice::{Choices, opens};
-use crate::controls::{self, QUICK, hint, scrolls};
+use crate::controls::{self, QUICK, follow_number, hint, refill, scrolls};
 use crate::icons::{self, icon};
 use crate::margin::{AFTER, BEFORE, Tool};
-use crate::theme::{GLIDE, Theme, body, display};
+use crate::theme::{GLIDE, Theme, display};
 
 /// What somebody is doing with it.
 ///
@@ -73,17 +72,6 @@ fn value<'a>(draft: &'a Draft, setting: &Setting) -> &'a Value {
     }
 }
 
-/// Has a number's field say this number. It is left alone when it does already, in its own way. While
-/// somebody types, it is also left alone when what stands there comes to that number: `0.` is on its
-/// way to `0.5`, and nothing jumps away under the caret.
-fn follow(field: &mut TextEdit, number: f64, typing: bool, nearest: impl Fn(f64) -> f64) {
-    let typed = js::number(&field.text);
-    let stands = if typing { typed.is_none_or(|typed| nearest(typed) == number) } else { typed == Some(number) };
-    if !stands {
-        *field = TextEdit::new(js::number_to_string(number));
-    }
-}
-
 impl App {
     /// Has the engine do something with the preset.
     fn tune(&mut self, tune: Tune) {
@@ -122,9 +110,9 @@ impl App {
                 Value::Number(number) => {
                     let typing = state.typing == Some(setting.key);
                     let nearest = |typed| sent::nearest(setting, typed);
-                    follow(field, number.as_f64().unwrap_or_default(), typing, nearest);
+                    follow_number(field, number.as_f64().unwrap_or_default(), typing, nearest);
                 }
-                Value::String(words) if *field.text != **words => *field = TextEdit::new(&**words),
+                Value::String(words) if *field.text != **words => refill(field, &**words),
                 _ => {}
             }
         }
@@ -236,24 +224,6 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
     let page = col().key(PAGE).w_full().grow(1.0).min_h(0.0).pt(16.0).pr(AFTER).pb(68.0).pl(BEFORE).gap(16.0);
     let page = page.child(prompts::context(app, width)).child(prompts::view(app)).child(sent::view(app));
     whole.child(watch_scroll_viewport(scrolls(page, theme), PROMPTS))
-}
-
-/// A pill with only a line around it.
-fn ghost(sign: &'static rune::Icon, label: &'static str, ink: rune::Color, theme: &Theme) -> El {
-    row()
-        .h(30.0)
-        .items_center()
-        .gap(6.0)
-        .px(12.0)
-        .radius(15.0)
-        .border(1.0, theme.line)
-        .hover_group()
-        .hover_fill(theme.hover)
-        .hover_motion(QUICK, QUICK)
-        .cursor(Cursor::Pointer)
-        .label_static(label)
-        .child(icon(sign, icons::TINY, ink).group_color(theme.text))
-        .child(text(label).font(body(12.5, 400.0)).color(ink).group_color(theme.text).nowrap())
 }
 
 /// In the gutter beside something that was changed since the last save: a dot that puts it back.

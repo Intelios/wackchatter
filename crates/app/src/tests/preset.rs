@@ -187,6 +187,9 @@ fn a_number_is_typed_stepped_or_slid() {
     real.key(Key::Up, false);
     real.until_number("temperature", 0.51);
     assert_eq!(real.reads("temperature"), "0.51");
+    // Whoever stepped is still in the field.
+    real.key(Key::Up, false);
+    real.until_number("temperature", 0.52);
 
     // More than there is becomes the most there is, once somebody is done with it.
     retype(&mut real, "9");

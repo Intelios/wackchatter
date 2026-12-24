@@ -12,7 +12,7 @@ use super::{COMMANDS, GUIDES, Line};
 use crate::app::App;
 use crate::chat::{Voice, inked};
 use crate::choice::Choices;
-use crate::controls::{FIELD, QUICK, field, labelled, lines, plain, select, switch};
+use crate::controls::{FIELD, QUICK, field, labelled, lines, plain, refill, select, switch};
 use crate::icons::{self, icon};
 use crate::popup::{self, Popup, sheet};
 use crate::theme::{Theme, body, display, mono};
@@ -512,7 +512,7 @@ fn unfold(app: &App, form: &Form) -> El {
                 app.guided(|form| {
                     let (depth, _) = whose.of(&mut form.guidance);
                     *depth = (*depth + step).max(0);
-                    form.depths[whose as usize] = TextEdit::new(depth.to_string());
+                    refill(&mut form.depths[whose as usize], depth.to_string());
                 });
                 true
             })

@@ -18,7 +18,7 @@ use super::tags;
 use super::tree::{Line, free, lines, name, parent};
 use crate::app::App;
 use crate::choice::{Choices, opens};
-use crate::controls::{QUICK, disarms, scrolls};
+use crate::controls::{QUICK, disarms, refill, scrolls};
 use crate::faces::tile;
 use crate::icons::{self, icon};
 use crate::island::Notice;
@@ -114,7 +114,7 @@ impl List {
     }
 
     pub fn forget_search(&mut self) {
-        self.search = TextEdit::default();
+        refill(&mut self.search, "");
     }
 
     /// It begins at the top the next time.

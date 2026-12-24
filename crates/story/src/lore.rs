@@ -11,27 +11,32 @@
 
 mod active;
 mod keys;
+mod typed;
 
 use std::collections::{BTreeMap, HashSet};
+use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
 
 use crate::js;
 
 pub use active::{Fired, Lore, Owner, Placement, Reason, Search, Settings, Skipped, Source, Which, Why};
+pub use typed::{join, split};
 
 /// A book with every gap in its entries filled.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Book {
     /// Everything but the entries, which leave an empty place here to go back to.
     fields: Map<String, Value>,
-    entries: BTreeMap<u64, Entry>,
+    /// Shared with every other copy of the book, until one of them changes: somebody typing in one
+    /// entry of a thousand makes a copy with every key.
+    entries: BTreeMap<u64, Arc<Entry>>,
     /// The book as the card had it, for the fields of it that nobody here knows.
     original: Option<Map<String, Value>>,
 }
 
 /// One entry, by the names a file of its own has for the fields.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Entry(Map<String, Value>);
 
 /// Where an entry goes. These numbers are the format's.
@@ -167,7 +172,7 @@ impl Book {
                 None => leading_digits(key),
             };
             let Some(uid) = uid else { continue };
-            entries.insert(uid, Entry::from_file(raw, uid, index));
+            entries.insert(uid, Arc::new(Entry::from_file(raw, uid, index)));
             index += 1;
         }
 
@@ -202,7 +207,7 @@ impl Book {
             // So that it is found again when the book is written.
             raw["id"] = json!(uid);
             if let Some(raw) = raw.as_object() {
-                entries.insert(uid, Entry::from_card(raw, uid, index));
+                entries.insert(uid, Arc::new(Entry::from_card(raw, uid, index)));
             }
         }
 
@@ -267,20 +272,35 @@ impl Book {
         self.entries.is_empty()
     }
 
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
     /// The entries as a list shows them. That order is a place of its own, and has nothing to do
     /// with an entry's `order`, which is how much it weighs in a prompt.
-    pub fn entries(&self) -> Vec<&Entry> {
+    pub fn entries(&self) -> Vec<&Arc<Entry>> {
         let mut entries: Vec<_> = self.entries.values().collect();
         entries.sort_by(|a, b| a.number("displayIndex").total_cmp(&b.number("displayIndex")));
         entries
     }
 
     pub fn entry(&self, uid: u64) -> Option<&Entry> {
-        self.entries.get(&uid)
+        self.entries.get(&uid).map(|entry| &**entry)
     }
 
     pub fn entry_mut(&mut self, uid: u64) -> Option<&mut Entry> {
-        self.entries.get_mut(&uid)
+        self.entries.get_mut(&uid).map(Arc::make_mut)
+    }
+
+    /// Has the entries listed in this order, by their numbers. Any that isn't named stays where it was.
+    pub fn arrange(&mut self, order: &[u64]) {
+        for (index, uid) in order.iter().enumerate() {
+            if let Some(entry) = self.entry_mut(*uid)
+                && entry.number("displayIndex") != index as f64
+            {
+                entry.set("displayIndex", json!(index));
+            }
+        }
     }
 
     /// Adds an empty entry at the end of the list, and says its number.
@@ -295,12 +315,45 @@ impl Book {
         let last = self.entries.values().map(|entry| entry.number("displayIndex")).fold(-1.0, f64::max);
         let mut entry = Entry::blank(uid);
         entry.set("displayIndex", json!(last.trunc() as i64 + 1));
-        self.entries.insert(uid, entry);
+        self.entries.insert(uid, Arc::new(entry));
         uid
     }
 
-    pub fn remove(&mut self, uid: u64) -> Option<Entry> {
+    pub fn remove(&mut self, uid: u64) -> Option<Arc<Entry>> {
         self.entries.remove(&uid)
+    }
+
+    /// What was made of this book here, on top of what somebody else has made of it: `was` is what
+    /// both of them began with. Where both changed the same thing, what was made of it here stands.
+    #[must_use]
+    pub fn on_top_of(&self, was: &Self, theirs: &Self) -> Self {
+        let mut book = theirs.clone();
+        for (uid, ours) in &self.entries {
+            match (was.entries.get(uid), book.entries.get_mut(uid)) {
+                (Some(before), _) if before == ours => {}
+                (Some(before), Some(theirs)) => {
+                    let changed = ours.0.iter().filter(|(field, value)| before.get(field) != Some(value));
+                    let theirs = Arc::make_mut(theirs);
+                    changed.for_each(|(field, value)| theirs.set(field, value.clone()));
+                }
+                // They deleted what was still worked on here.
+                (Some(_), None) | (None, None) => _ = book.entries.insert(*uid, Arc::clone(ours)),
+                (None, Some(_)) => {
+                    let free = book.entries.last_key_value().map_or(0, |(last, _)| last + 1);
+                    let mut ours = Entry::clone(ours);
+                    ours.set("uid", json!(free));
+                    book.entries.insert(free, Arc::new(ours));
+                }
+            }
+        }
+        // One that was deleted here stays, if they did something with it.
+        let gone = was.entries.iter().filter(|(uid, _)| !self.entries.contains_key(uid));
+        for (uid, before) in gone {
+            if book.entries.get(uid) == Some(before) {
+                book.entries.remove(uid);
+            }
+        }
+        book
     }
 }
 

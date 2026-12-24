@@ -1,16 +1,16 @@
 //! What can be done with a whole preset, and whether it is saved.
 
 use rune::{
-    Anim, Cursor, Curve, Effect, El, FileDialogOptions, Icon, Key, KeyEvent, TextEdit, Transition, Tx, col, el, row,
-    text, text_input,
+    Anim, Cursor, Curve, Effect, El, FileDialogOptions, Key, KeyEvent, TextEdit, Transition, Tx, col, el, row, text,
+    text_input,
 };
 use wackchatter_engine::Tune;
 use wackchatter_story::draft::Part;
 
 use super::{Armed, disarms};
 use crate::app::App;
-use crate::controls::QUICK;
-use crate::icons::{self, icon};
+use crate::controls::{act, act_again, chevron};
+use crate::icons;
 use crate::island::Notice;
 use crate::theme::{SETTLE, Theme, body, mono};
 
@@ -84,15 +84,7 @@ pub fn view(app: &App) -> El {
         (bench.names.len() < 2).then_some("The last preset cannot be deleted. Duplicate or import another first.");
     let why = first("Save or revert your changes before deleting.").or(last);
     let delete = if app.preset.armed == Some(Armed::Preset) {
-        let sure = text("Click again").font(body(12.0, 400.0)).color(theme.danger).nowrap();
-        button()
-            .fill(theme.danger_soft)
-            .border(1.0, theme.danger_line)
-            .cursor(Cursor::Pointer)
-            .label_static("Click again to delete the preset")
-            .help("Click again to delete")
-            .child(icon(&icons::TRASH, icons::SMALL, theme.danger))
-            .child(sure)
+        act_again("Click again to delete the preset", theme)
     } else {
         act(&icons::TRASH, "Delete preset", why, theme)
     };
@@ -140,21 +132,6 @@ fn name(naming: &TextEdit, theme: &Theme) -> El {
                 app.finish_naming();
             }
         })
-}
-
-fn button() -> El {
-    row().h(30.0).min_w(30.0).center().gap(6.0).px(7.0).radius(9.0)
-}
-
-/// One of the buttons, or why it can't be used now.
-fn act(sign: &'static Icon, label: &'static str, why_not: Option<&'static str>, theme: &Theme) -> El {
-    let button = button().label_static(label).help(why_not.unwrap_or(label));
-    let sign = icon(sign, icons::SMALL, theme.faint);
-    if why_not.is_some() {
-        return button.disabled(true).opacity(0.4).cursor(Cursor::Default).child(sign);
-    }
-    let button = button.hover_group().hover_fill(theme.hover).hover_motion(QUICK, QUICK).cursor(Cursor::Pointer);
-    button.child(sign.group_color(theme.text).group_motion(QUICK, QUICK))
 }
 
 /// How much isn't saved, and what can be done about it.
@@ -226,7 +203,7 @@ pub fn warnings(app: &App) -> Option<El> {
         .label(count.clone())
         .expanded(open)
         .on_press(|app: &mut App, _: &mut Tx| app.turn_fold("warnings"))
-        .child(super::sent::chevron(open, theme.danger))
+        .child(chevron(open, theme.danger))
         .child(text(count).font(body(12.5, 400.0)).color(theme.danger));
     let each = unknown.iter().map(|(what, place)| {
         let place = text(format!("in {place}")).font(body(12.5, 400.0)).color(theme.danger);

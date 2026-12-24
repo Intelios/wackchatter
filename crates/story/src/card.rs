@@ -127,6 +127,26 @@ impl Card {
         card
     }
 
+    /// The card with this lorebook to go with it, by its name, or with none.
+    #[must_use]
+    pub fn linked_to(&self, book: Option<&str>) -> Self {
+        /// SillyTavern's name for it.
+        const WORLD: &str = "world";
+        let mut card = self.clone();
+        let extensions = card.data_mut().entry("extensions").or_insert_with(|| json!({}));
+        if !extensions.is_object() {
+            *extensions = json!({});
+        }
+        if let Some(extensions) = extensions.as_object_mut() {
+            match book {
+                Some(book) => _ = extensions.insert(WORLD.into(), json!(book)),
+                None => _ = extensions.shift_remove(WORLD),
+            }
+        }
+        card.mirror();
+        card
+    }
+
     pub fn data(&self) -> &Map<String, Value> {
         // `read` put it there, and nothing takes it away.
         static NOTHING: std::sync::LazyLock<Map<String, Value>> = std::sync::LazyLock::new(Map::new);

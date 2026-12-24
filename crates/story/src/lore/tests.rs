@@ -99,3 +99,48 @@ fn the_same_chat_always_gets_the_same_lore() {
     search.seed = "chat:n".into();
     assert_ne!(search.run(None).before, first, "a new turn throws again");
 }
+
+#[test]
+fn what_two_did_to_a_book_is_both_in_it() {
+    let was = entries(json!({
+        "0": { "key": ["lamp"], "content": "Brass." },
+        "1": { "key": ["sea"], "content": "Deep." },
+        "2": { "content": "Old." },
+        "3": { "content": "Older." },
+    }));
+    let (mut ours, mut theirs) = (was.clone(), was.clone());
+    ours.entry_mut(0).unwrap().set("content", json!("Brass, and lit."));
+    ours.entry_mut(1).unwrap().set("content", json!("Cold."));
+    ours.remove(2);
+    ours.remove(3);
+    let new = ours.add();
+    ours.entry_mut(new).unwrap().set("comment", json!("ours"));
+    theirs.entry_mut(0).unwrap().set("key", json!(["lamp", "light"]));
+    theirs.entry_mut(3).unwrap().set("content", json!("Oldest."));
+    let other = theirs.add();
+    theirs.entry_mut(other).unwrap().set("comment", json!("theirs"));
+    assert_eq!((new, other), (2, 4), "an entry of ours has the number of one that was deleted");
+    theirs.remove(1);
+
+    let both = ours.on_top_of(&was, &theirs);
+    let lamp = both.entry(0).unwrap();
+    assert_eq!((lamp.texts("key"), lamp.text("content")), (vec!["lamp", "light"], "Brass, and lit."));
+    assert_eq!(both.entry(1).unwrap().text("content"), "Cold.", "somebody is still working on it");
+    let new = both.entry(2).unwrap();
+    assert_eq!((new.text("comment"), new.text("content")), ("ours", ""), "nothing of the old one is left");
+    assert_eq!(both.entry(3).unwrap().text("content"), "Oldest.", "somebody else is");
+    let names: Vec<_> = both.entries().iter().map(|entry| entry.text("comment").to_owned()).collect();
+    assert!(names.contains(&"ours".to_owned()) && names.contains(&"theirs".to_owned()), "{names:?}");
+    assert_eq!(was.on_top_of(&was, &theirs), theirs);
+}
+
+#[test]
+fn a_book_is_listed_in_the_order_it_was_given() {
+    let mut book = entries(json!({ "0": {}, "1": {}, "2": {} }));
+    let before = book.clone();
+    book.arrange(&[2, 0, 1, 7]);
+    let listed: Vec<u64> = book.entries().iter().map(|entry| entry.uid()).collect();
+    assert_eq!(listed, [2, 0, 1]);
+    book.arrange(&[0, 1, 2]);
+    assert_eq!(book, before);
+}

@@ -10,10 +10,11 @@ use wackchatter_engine::inspect::{Block, Change, Gone, Inspection, Line, Look, M
 use wackchatter_engine::model::{Level, Own};
 use wackchatter_engine::models::sample::market;
 use wackchatter_engine::{
-    Act, Arrange, Cached, ChatLine, Command, Engine, Folders, Live, Picked, Pictures, Prompt, Reasoning, Recast, Row,
-    Sketching, Stage, State, Transcript, Tune, View,
+    Act, Arrange, Cached, ChatLine, Command, Engine, Folders, Leaf, Live, Picked, Pictures, Prompt, Reasoning, Recast,
+    Row, Shelve, Sketching, Stage, State, Tome, Transcript, Tune, View,
 };
 use wackchatter_library::{Job, sample};
+use wackchatter_story::lore::{Fired, Lore, Owner, Placement, Reason, Skipped, Which, Why};
 use wackchatter_story::markdown::read_arriving;
 use wackchatter_story::palette::{Choice, Treatment};
 use wackchatter_story::preset::Effort;
@@ -116,6 +117,17 @@ pub const SCENES: &[Scene] = &[
     ("creator notes", |app| {
         meet(app, sample::FORM);
         app.popup = app.view.chat.as_ref().map(|chat| Popup::Notes(Arc::clone(&chat.rows[0].id)));
+    }),
+    ("lorebooks", |app| {
+        shelved(app, sample::LAMP_ROOM, None, None);
+        app.unfold_lore(&["Scan settings"]);
+    }),
+    ("lorebook", |app| shelved(app, sample::LAMP_ROOM, Some(Tome::Shelf(sample::CAUSEWAY.into())), None)),
+    ("lorebook in a card", |app| shelved(app, sample::FORM, Some(Tome::Card), None)),
+    ("lore entry", |app| shelved(app, sample::LAMP_ROOM, Some(Tome::Shelf(sample::CAUSEWAY.into())), Some(0))),
+    ("lore entry unfolded", |app| {
+        shelved(app, sample::LAMP_ROOM, Some(Tome::Shelf(sample::CAUSEWAY.into())), Some(1));
+        app.unfold_lore(&["Matching", "Chance and groups", "Recursion and budget"]);
     }),
     ("persona list", |app| {
         app.margin.tool = Some(Tool::Personas);
@@ -452,6 +464,58 @@ fn meet(app: &mut App, chat: &str) {
     let all = all.map(Command::Characters).chain([Command::Study(Some(ARCHIVIST.into()))]);
     let (view, pictures) = read_with(chat, false, all, true);
     app.pictures = Some(pictures);
+    app.show(view);
+}
+
+/// Somebody who reads the lorebooks, after a reply that drew on them.
+fn shelved(app: &mut App, chat: &str, book: Option<Tome>, entry: Option<u64>) {
+    let card = "Mira Vale.png";
+    let gives = Command::Persona { id: "wren".into(), what: Recast::Book(Some(sample::CAUSEWAY.into())) };
+    let put = |entry: u64, field: &'static str, value: serde_json::Value| Shelve::Put {
+        book: sample::CAUSEWAY.into(),
+        entry,
+        field,
+        value,
+    };
+    let told = [
+        put(1, "probability", 40.into()),
+        put(1, "group", "The sea, the village".into()),
+        Shelve::New,
+        Shelve::Look(Some(Leaf { book, entry })),
+    ];
+    let mut view = read_after(chat, false, [gives].into_iter().chain(told.map(Command::Lore)));
+    let which = |uid: u64, label: &str| Which {
+        owner: Owner::Persona,
+        book: sample::CAUSEWAY.into(),
+        uid,
+        label: label.into(),
+    };
+    let fired = |entry: Which, reason: Reason| Fired {
+        entry,
+        text: String::new(),
+        tokens: 14,
+        weight: 100.0,
+        placement: Placement::Before,
+        moved_from: None,
+        reason,
+        round: 0,
+    };
+    let said = Reason::Said { key: "causeway".into(), by: Some((0, "Wren".into(), true)) };
+    let lore = Lore {
+        fired: vec![fired(which(0, "The causeway"), said), fired(which(2, "What everyone knows"), Reason::Always)],
+        skipped: vec![Skipped { entry: which(1, "Tide tables"), why: Why::Chance }],
+        ..Lore::default()
+    };
+    open(&mut view).lore = Some(Arc::new(lore));
+    let linked = view.people.iter().map(|person| {
+        let mut person = Arc::clone(person);
+        if *person.card == *card {
+            Arc::make_mut(&mut Arc::make_mut(&mut person).facts).linked = Some(sample::CAUSEWAY.into());
+        }
+        person
+    });
+    view.people = linked.collect();
+    app.margin.tool = Some(Tool::Lorebooks);
     app.show(view);
 }
 

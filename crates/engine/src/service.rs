@@ -3,6 +3,7 @@
 //! One thing happens at a time here, in the order it was asked for. Only replies are written
 //! elsewhere, and what comes of them comes in through the same queue.
 
+mod books;
 mod characters;
 mod chats;
 mod errands;
@@ -31,6 +32,8 @@ use wackchatter_story::snippets::{self, Edit, Of, Snippet};
 use wackchatter_story::tokens::{Counter, Encoding};
 use wackcore::catalog::Level;
 
+use self::books::Lectern;
+pub use self::books::{Leaf, Shelve};
 pub use self::characters::Arrange;
 pub(crate) use self::chats::blocked;
 use self::chats::{Kept, Stocked};
@@ -45,6 +48,7 @@ pub use self::presets::Tune;
 use crate::almanac::Almanac;
 use crate::background::{self, Background};
 use crate::bench::{Bench, Working};
+use crate::books::Bookcase;
 use crate::cast::Shelf;
 use crate::inspect::{Inspection, Look};
 use crate::ledger::Ledger;
@@ -94,6 +98,8 @@ pub enum Command {
     Models(Choose),
     /// Work on the preset, or use another one.
     Preset(Tune),
+    /// Read the lorebooks, or work on one.
+    Lore(Shelve),
     /// Change something about the characters, or how they are listed.
     Characters(Arrange),
     /// Read this card closely, or close it.
@@ -184,6 +190,8 @@ pub struct View {
     pub desk: Arc<Desk>,
     /// The preset in use, and what isn't saved of it.
     pub bench: Arc<Bench>,
+    /// The lorebooks, while somebody reads them.
+    pub books: Arc<Bookcase>,
     /// The connections, and the models on them. Empty until somebody could want to see it.
     pub market: Arc<Market>,
     pub background: Background,
@@ -422,6 +430,7 @@ struct Service {
     nearby: Vec<(String, String)>,
     shop: Shop,
     scales: Scales,
+    lectern: Lectern,
     /// The model last asked, with its connection still open.
     model: Option<Kept>,
     stock: Option<Stocked>,
@@ -472,6 +481,7 @@ impl Service {
             nearby: folders.outside.nearby,
             shop: Shop::default(),
             scales: Scales::default(),
+            lectern: Lectern::default(),
             model: None,
             stock: None,
             open: Vec::new(),
@@ -544,6 +554,7 @@ impl Service {
             }
             self.follow();
             self.weigh();
+            self.show_books();
             if let Some(heard) = heard {
                 self.shared.show(|view| view.heard = heard);
             }
@@ -584,6 +595,7 @@ impl Service {
                 self.show_bench();
                 done?;
             }
+            Command::Lore(what) => self.shelve(what)?,
             Command::Characters(what) => self.arrange(what)?,
             Command::Study(card) => self.study(card),
             Command::Persona { id, what } => self.recast(&id, what)?,
@@ -719,6 +731,7 @@ impl Service {
             stock.save_personas();
             self.show_desk();
         }
+        self.save_books();
         let Some(stock) = &mut self.stock else { return };
         let now = now();
         let tried = self.open.iter_mut().filter(|open| !open.is_saved());
@@ -740,6 +753,7 @@ impl Service {
         self.open.clear();
         self.current = None;
         self.inspector.forget(None);
+        self.close_books();
         self.stock = None;
     }
 }

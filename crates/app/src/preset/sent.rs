@@ -1,10 +1,6 @@
 //! How it is sent: the model, the samplers, and what is written around a chat.
 
-use std::f32::consts::FRAC_PI_2;
-
-use rune::{
-    Align, Color, Curve, Effect, El, Key, KeyEvent, TextEdit, Transition, Tx, Vec2, col, el, row, text, text_input,
-};
+use rune::{El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
 use serde_json::Value;
 use wackchatter_engine::{Change, Command};
 use wackchatter_library::{Connection, Job, Kind as Provider};
@@ -14,10 +10,12 @@ use wackchatter_story::js;
 use super::{dot, value};
 use crate::app::App;
 use crate::choice::Choices;
-use crate::controls::{FIELD, QUICK, field, heading, hint, labelled, lines, select, slider, small_switch};
+use crate::controls::{
+    FIELD, digits, field, fold, heading, hint, in_a_number, labelled, lines, refill, select, slider, toggle,
+};
 use crate::icons::{self, icon};
 use crate::island::level;
-use crate::theme::{SETTLE, Theme, body, mono};
+use crate::theme::{Theme, body};
 
 /// A number that goes with every request, on a slider.
 struct Sampler {
@@ -96,11 +94,6 @@ fn named(key: &str) -> (&'static str, &'static str) {
     }
 }
 
-/// Whether these letters can be part of a number.
-pub fn in_a_number(typed: &str) -> bool {
-    typed.chars().all(|letter| letter.is_ascii_digit() || matches!(letter, '.' | '-' | '+'))
-}
-
 /// From the least to the most a setting takes, and how far one step goes.
 fn range(setting: &Setting) -> (f64, f64, f64) {
     match setting.kind {
@@ -135,7 +128,7 @@ impl App {
     /// The same, for somebody who isn't typing it.
     fn slide(&mut self, setting: &'static Setting, number: f64) {
         let number = self.set_number(setting, number);
-        self.preset.fields.insert(setting.key, TextEdit::new(js::number_to_string(number)));
+        refill(self.preset.fields.entry(setting.key).or_default(), js::number_to_string(number));
     }
 
     fn typed(&mut self, setting: &'static Setting) {
@@ -149,12 +142,6 @@ impl App {
         let slid = self.preset.slid.filter(|(key, _)| *key == setting.key).map(|(_, number)| number);
         slid.or_else(|| value(&self.view.bench.draft, setting).as_f64()).unwrap_or_default()
     }
-}
-
-/// The sign that something can be unfolded.
-pub fn chevron(open: bool, ink: Color) -> El {
-    let turn = if open { 0.0 } else { -FRAC_PI_2 };
-    icon(&icons::CHEVRON_DOWN, icons::TINY, ink).rotate(turn).rotate_motion(QUICK)
 }
 
 pub fn view(app: &App) -> El {
@@ -171,7 +158,7 @@ pub fn view(app: &App) -> El {
     let samplers = col().w_full().gap(4.0).children(samplers.map(|row| col().w_full().child(row)));
     let neutral = "At its neutral value (0, or 1 for repetition penalty) a sampler is left out of the request.";
     let request = ["stream_openai", "squash_system_messages"].map(|key| turned(app, key));
-    let folds = FOLDS.iter().map(|(name, about, keys)| fold(app, name, about, keys));
+    let folds = FOLDS.iter().map(|(name, about, keys)| folded(app, name, about, keys));
     col()
         .key("how it is sent")
         .w_full()
@@ -231,22 +218,8 @@ fn sampled(app: &App, one: &Sampler) -> El {
     let slider = slider(format!("slide {}", one.key), one.name, app.number(setting), least..=most, step, theme, {
         move |app, number| app.slide(setting, number)
     });
-    let number = app.preset.fields.get(one.key).map(|edit| {
-        text_input(edit, rune::TextStyle { line_height: 17.0, ..mono(11.5) })
-            .single_line()
-            .w(64.0)
-            .h(28.0)
-            .px(8.0)
-            .py(5.5)
-            .radius(8.0)
-            .fill(theme.raised)
-            .align(Align::End)
-            .color(theme.text)
-            .caret(theme.text, theme.selection)
-            .focus_ring(1.0, -1.0, theme.accent_line)
-            .focus_ring_always()
-            .label(format!("{} value", one.name))
-    });
+    let number =
+        app.preset.fields.get(one.key).map(|edit| digits(edit, 64.0, theme).label(format!("{} value", one.name)));
     let number = number.map(|field| numeric(field.key(one.key), setting));
     let name = text(one.name).font(body(13.0, 400.0)).color(theme.soft).truncate().grow(1.0).min_w(0.0);
     let row = row().w_full().items_center().gap(10.0).py(3.0).child(name);
@@ -311,19 +284,6 @@ fn effort(app: &App) -> El {
     col().w_full().gap(8.0).child(row).children(own)
 }
 
-/// Something that is on or off, with what that means.
-fn toggle(name: &'static str, about: &'static str, on: bool, theme: &Theme, turn: impl Fn(&mut App) + 'static) -> El {
-    let about = (!about.is_empty()).then(|| text(about).font(body(11.5, 400.0)).color(theme.faint).wrap().min_w(0.0));
-    let words = col()
-        .grow(1.0)
-        .min_w(0.0)
-        .gap(1.0)
-        .child(text(name).font(body(13.0, 400.0)).color(theme.soft).wrap())
-        .children(about);
-    let switch = small_switch(on, theme).label_static(name).on_press(move |app: &mut App, _: &mut Tx| turn(app));
-    row().w_full().items_center().justify_between().gap(12.0).py(6.0).child(words).child(switch)
-}
-
 /// One of the preset's own switches.
 fn turned(app: &App, key: &'static str) -> El {
     let Some(setting) = Setting::named(key) else { return el() };
@@ -366,42 +326,14 @@ fn of_connection(connection: &Connection, theme: &Theme) -> El {
         .child(col().w_full().gap(4.0).child(shows).child(reports))
 }
 
-fn fold(app: &App, name: &'static str, about: &'static str, keys: &'static [&'static str]) -> El {
+fn folded(app: &App, name: &'static str, about: &'static str, keys: &'static [&'static str]) -> El {
     let theme = &app.look.theme;
-    let open = app.preset.unfolded.contains(name);
     let changed = keys.iter().filter(|key| app.view.bench.changes.settings.contains(key)).count();
     let changed =
         (changed > 0).then(|| el().w(6.0).h(6.0).radius(3.0).fill(theme.accent).help(format!("{changed} changed")));
-    let head = row()
-        .w_full()
-        .items_center()
-        .gap(8.0)
-        .px(2.0)
-        .py(10.0)
-        .cursor(rune::Cursor::Pointer)
-        .hover_group()
-        .label_static(name)
-        .expanded(open)
-        .on_press(move |app: &mut App, _: &mut Tx| app.turn_fold(name))
-        .child(chevron(open, theme.faint))
-        .child(text(name).font(body(13.0, 400.0)).color(theme.soft).group_color(theme.text).nowrap())
-        .children(changed)
-        .child(el().grow(1.0))
-        .child(text(about).font(body(11.0, 400.0)).color(theme.faint).nowrap());
-    let inside = open.then(|| {
-        let comes = Effect { offset: Vec2::new(16.0, 0.0), ..Effect::opacity(0.0) };
-        col()
-            .key("inside")
-            .w_full()
-            .gap(10.0)
-            .pt(2.0)
-            .pb(14.0)
-            .children(keys.iter().map(|key| written(app, key)))
-            .transition(Transition { insertion: comes, ..Transition::none() })
-            .transition_motion(Curve::tween(0.3, SETTLE), rune::Anim::INSTANT)
-    });
-    let line = [0.0, 0.0, 1.0, 0.0];
-    col().key(name).w_full().border_sides(line, theme.line).child(head).children(inside)
+    let open = app.preset.unfolded.contains(name);
+    let inside = open.then(|| col().children(keys.iter().map(|key| written(app, key))));
+    fold(name, about, changed, inside, theme, move |app| app.turn_fold(name))
 }
 
 /// A setting that is folded away, whatever kind it is.

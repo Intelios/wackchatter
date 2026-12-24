@@ -7,6 +7,7 @@
 mod almanac;
 mod background;
 mod bench;
+mod books;
 pub mod cast;
 pub mod cocreator;
 pub mod inspect;
@@ -26,13 +27,14 @@ mod transcript;
 
 pub use background::Background;
 pub use bench::{Bench, Share, Weight};
+pub use books::{Bookcase, Drawn, OpenBook, Tome};
 pub use people::{CROP, Cabinet, Facts, Person, Somebody, Sought, by_use};
 pub use pictures::{Cut, Pictures};
 pub use pieces::Pieces;
 pub use portrait::Portrait;
 pub use service::{
-    Act, Arrange, Change, ChatLine, Choose, Command, Desk, Engine, Folders, Library, Outside, Picked, Recast,
-    Sketching, State, Tune, View,
+    Act, Arrange, Change, ChatLine, Choose, Command, Desk, Engine, Folders, Leaf, Library, Outside, Picked, Recast,
+    Shelve, Sketching, State, Tune, View,
 };
 pub use sheet::{Fold, Notes, Reading, Sheet, Text, Update};
 pub use transcript::{

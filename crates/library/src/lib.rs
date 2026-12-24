@@ -246,21 +246,68 @@ impl Library {
         }
     }
 
+    fn named_lorebooks(&self) -> Named {
+        Named { folder: self.root.join("lorebooks"), what: "lorebook" }
+    }
+
     /// The ids of all lorebooks, in the order people look for them.
     pub fn lorebooks(&self) -> Result<Vec<String>> {
-        Named { folder: self.root.join("lorebooks"), what: "lorebook" }.names()
+        self.named_lorebooks().names()
     }
 
-    /// A lorebook by its id. That is its name too, by which a card can ask for it.
-    pub fn lorebook(&self, id: &str) -> Result<Option<Book>> {
-        Ok(self.json("lorebooks", id)?.map(|(_, book)| Book::read(&book, id)))
+    /// The file of a lorebook, if there is one with this id.
+    pub fn lorebook_path(&self, id: &str) -> Option<PathBuf> {
+        file_in(&self.named_lorebooks().folder, &format!("{id}.json"))
     }
 
-    fn json(&self, folder: &str, id: &str) -> Result<Option<(PathBuf, serde_json::Value)>> {
-        let Some(path) = file_in(&self.root.join(folder), &format!("{id}.json")) else { return Ok(None) };
-        let text = std::fs::read_to_string(&path).map_err(Error::file(&path))?;
-        let json = js::parse(&text).map_err(|error| Error::damaged(&path, error))?;
-        Ok(Some((path, json)))
+    /// A lorebook by its id, together with what its file says, by which [`Self::save_lorebook`] can tell
+    /// whether it is still the same file. The id is its name too, by which a card can ask for it.
+    pub fn lorebook(&self, id: &str) -> Result<Option<(Book, String)>> {
+        let books = self.named_lorebooks();
+        let Some(text) = books.text(id)? else { return Ok(None) };
+        let json = js::parse(&text);
+        let json = json.map_err(|error| Error::damaged(&books.folder.join(format!("{id}.json")), error))?;
+        Ok(Some((Book::read(&json, id), text)))
+    }
+
+    /// Writes a lorebook over its file, which read `was`, and says what the file reads now. `None` when
+    /// somebody else has changed it since, and then nothing is written.
+    pub fn save_lorebook(&self, id: &str, book: &Book, was: &str) -> Result<Option<String>> {
+        let text = book.to_json(id);
+        Ok(self.named_lorebooks().save(id, &text, was)?.then_some(text))
+    }
+
+    /// Puts another lorebook into the library, under this name or one like it that is free.
+    pub fn add_lorebook(&self, name: &str, book: &Book) -> Result<String> {
+        let books = self.named_lorebooks();
+        let id = books.add(name, "New Lorebook", &book.to_json(name))?;
+        if id != name {
+            // The name in the file is its file's.
+            files::write(&books.folder.join(format!("{id}.json")), book.to_json(&id).as_bytes())?;
+        }
+        Ok(id)
+    }
+
+    /// Gives a lorebook another name, in its file as well. Whoever asks for it by the old one asks for
+    /// nothing from then on.
+    pub fn rename_lorebook(&self, id: &str, name: &str) -> Result<String> {
+        let books = self.named_lorebooks();
+        let book = self.lorebook(id)?;
+        let name = books.rename(id, name)?;
+        if let Some((book, _)) = book {
+            files::write(&books.folder.join(format!("{name}.json")), book.to_json(&name).as_bytes())?;
+        }
+        Ok(name)
+    }
+
+    pub fn remove_lorebook(&self, id: &str) -> Result<()> {
+        self.named_lorebooks().remove(id)
+    }
+
+    /// Has a character ask for this lorebook, or for none.
+    pub fn link_character(&self, avatar: &str, book: Option<&str>) -> Result<()> {
+        let Some(character) = self.character(avatar)? else { return Ok(()) };
+        self.characters().write(&character, &character.card.linked_to(book))
     }
 
     /// A background of the user's own, by the name in the settings.

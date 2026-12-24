@@ -13,7 +13,7 @@ use super::{Armed, Page, readable, version};
 use crate::app::App;
 use crate::choice::{Choices, deep, opens, word};
 use crate::colors;
-use crate::controls::{self, QUICK, back, heading, hint, solid};
+use crate::controls::{self, QUICK, back, heading, hint, refill, solid};
 use crate::faces::tile;
 use crate::icons::{self, icon};
 use crate::island::Notice;
@@ -69,15 +69,15 @@ impl Editor {
         }
         let name = self.name.text.trim();
         if name != one.who.name.trim() && !(self.naming && name.is_empty()) {
-            self.name = TextEdit::new(one.who.name.as_str());
+            refill(&mut self.name, one.who.name.as_str());
         }
         let label = one.label.as_deref().unwrap_or_default();
         if self.label.text.trim() != label {
-            self.label = TextEdit::new(label);
+            refill(&mut self.label, label);
         }
         let nothing = self.description.text.trim().is_empty() && one.description.is_empty();
         if *self.description.text != *one.description && !nothing {
-            self.description = TextEdit::new(&*one.description);
+            refill(&mut self.description, &*one.description);
         }
     }
 }

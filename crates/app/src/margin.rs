@@ -8,6 +8,7 @@ use crate::characters;
 use crate::controls::QUICK;
 use crate::icons::{self, icon};
 use crate::inspect;
+use crate::lorebooks;
 use crate::personas;
 use crate::preset;
 use crate::reader;
@@ -20,6 +21,7 @@ use wackchatter_engine::Library;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
     Characters,
+    Lorebooks,
     Personas,
     /// The card of whoever the chat is with. It has no button of its own: it is opened from them.
     Card,
@@ -39,12 +41,12 @@ pub enum Side {
 impl Tool {
     /// In the order the wings have them.
     pub fn all() -> impl Iterator<Item = Self> {
-        [Self::Characters, Self::Personas, Self::Preset, Self::Settings, Self::Inspect].into_iter()
+        [Self::Characters, Self::Lorebooks, Self::Personas, Self::Preset, Self::Settings, Self::Inspect].into_iter()
     }
 
     pub const fn side(self) -> Side {
         match self {
-            Self::Characters | Self::Personas => Side::Left,
+            Self::Characters | Self::Lorebooks | Self::Personas => Side::Left,
             Self::Card | Self::Preset | Self::Settings | Self::Inspect => Side::Right,
         }
     }
@@ -52,6 +54,7 @@ impl Tool {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Characters => "Characters",
+            Self::Lorebooks => "Lorebooks",
             Self::Personas => "Personas",
             Self::Card => "The card",
             Self::Preset => "Preset",
@@ -63,6 +66,7 @@ impl Tool {
     pub const fn sign(self) -> &'static Icon {
         match self {
             Self::Characters => &icons::USERS,
+            Self::Lorebooks => &icons::BOOK,
             Self::Personas => &icons::PERSONA,
             Self::Card => &icons::CARD,
             Self::Preset => &icons::SLIDERS,
@@ -132,7 +136,7 @@ impl App {
     /// Whether there is anything for a tool to show.
     pub fn has(&self, tool: Tool) -> bool {
         match tool {
-            Tool::Characters | Tool::Personas | Tool::Preset | Tool::Settings => {
+            Tool::Characters | Tool::Lorebooks | Tool::Personas | Tool::Preset | Tool::Settings => {
                 matches!(self.view.library, Library::Open(_))
             }
             Tool::Card => self.view.chat.as_ref().is_some_and(|chat| !chat.reading.sections.is_empty()),
@@ -158,14 +162,17 @@ impl App {
             Some(Tool::Settings) => self.leave_settings(),
             Some(Tool::Preset) => self.leave_preset(),
             Some(Tool::Characters) => self.leave_characters(),
+            Some(Tool::Lorebooks) => self.leave_lorebooks(),
             Some(Tool::Personas) => self.leave_personas(),
             Some(Tool::Card) => self.leave_card(),
             _ => {}
         }
         self.make_room(|margin| (margin.tool, margin.wide) = (tool, false));
         self.margin.line_down.snap(0.0);
-        if tool == Some(Tool::Preset) {
-            self.begin_preset();
+        match tool {
+            Some(Tool::Preset) => self.begin_preset(),
+            Some(Tool::Lorebooks) => self.begin_lorebooks(),
+            _ => {}
         }
         self.begin_inspect(tool == Some(Tool::Inspect));
     }
@@ -245,6 +252,7 @@ pub fn view(app: &App, cx: &Cx<App>) -> Option<El> {
     let shade = theme.character.at(0.11, 0.02, 0.82);
     let (about, content) = match tool {
         Tool::Characters => (characters::about(app), characters::view(app)),
+        Tool::Lorebooks => (lorebooks::about(app), lorebooks::view(app, cx.window_height())),
         Tool::Personas => (personas::about(app), personas::view(app)),
         Tool::Card => ("Esc closes · the chat stays live".into(), reader::view(app)),
         Tool::Preset => (preset::about(app), preset::view(app, cx)),
@@ -257,6 +265,7 @@ pub fn view(app: &App, cx: &Cx<App>) -> Option<El> {
             let font = TextStyle { tracking: -0.48, line_height: 33.6, ..display(32.0, 750.0) };
             let title = match tool {
                 Tool::Characters => characters::title(app),
+                Tool::Lorebooks => lorebooks::title(app),
                 Tool::Personas => personas::title(app),
                 _ => tool.name().to_owned(),
             };

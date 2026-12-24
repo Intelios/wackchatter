@@ -7,6 +7,7 @@ use std::sync::Arc;
 use serde_json::Value;
 use wackchatter_story::chat::Place;
 use wackchatter_story::js;
+use wackchatter_story::lore::Lore;
 use wackchatter_story::tokens::Counter;
 
 use crate::cast::Ready;
@@ -98,6 +99,11 @@ impl Inspector {
         self.sent.retain(|sent| chat.is_some_and(|chat| sent.chat != chat));
         self.version += 1;
         self.shown = None;
+    }
+
+    /// What the lorebooks had to say to the last reply in a chat, as long as that is kept.
+    pub fn lore(&self, chat: &str) -> Option<Arc<Lore>> {
+        self.sent.iter().rfind(|sent| sent.chat == chat).map(|sent| Arc::clone(&sent.ready.lore))
     }
 
     /// Everything there is to look at in this chat, if anybody is looking.
