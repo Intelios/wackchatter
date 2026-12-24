@@ -230,6 +230,29 @@ impl Real {
         self.window.key(KeyEvent { key, mods: Mods { cmd, ..Mods::default() } });
         self.draw(1);
     }
+
+    /// Picks something from a list.
+    pub fn choose(&mut self, list: &str, option: &str) {
+        self.window.click_by_role("combobox", list);
+        self.draw(2);
+        self.window.click_by_role("option", option);
+        self.draw(2);
+    }
+
+    /// What a field reads that is written into by hand.
+    pub fn reads(&self, field: &str) -> String {
+        let elements = self.window.elements();
+        let field = elements.iter().find(|one| one.path.rsplit('/').next() == Some(field)).expect("a field");
+        field.text.clone().unwrap_or_default()
+    }
+
+    /// Writes this in a field in place of whatever is in it.
+    pub fn retype(&mut self, field: &str, text: &str) {
+        self.window.click(field);
+        self.key(Key::Command('a'), true);
+        self.type_in(text);
+        self.draw(1);
+    }
 }
 
 #[test]

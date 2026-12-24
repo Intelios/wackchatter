@@ -37,7 +37,7 @@ impl Tint {
 
     /// The three lights in the backdrop. One colour turns a little for each, and a gradient brings
     /// its own.
-    fn lights(colors: &[Rgb]) -> [Self; 3] {
+    pub fn lights(colors: &[Rgb]) -> [Self; 3] {
         let first = Self::of(colors.first());
         match colors {
             [] | [_] => [first, Self { hue: first.hue + 34.0, ..first }, Self { hue: first.hue - 28.0, ..first }],

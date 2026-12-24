@@ -16,12 +16,14 @@ use wackchatter_story::prompt::Kind;
 use crate::backdrop::Backdrop;
 use crate::chat::{self, Edit, Part, Plan, Turn, Way};
 use crate::choice::Choosing;
+use crate::colors::Colors;
 use crate::dates::Dates;
 use crate::dots::Dots;
 use crate::inspect::Inspect;
 use crate::island::{Island, Notice};
 use crate::line::Line;
 use crate::margin::{Margin, Tool};
+use crate::personas::Personas;
 use crate::popup::Popup;
 use crate::preset::Preset;
 use crate::settings::Settings;
@@ -81,6 +83,8 @@ pub struct App {
     pub margin: Margin,
     pub inspect: Inspect,
     pub preset: Preset,
+    pub personas: Personas,
+    pub colors: Colors,
     pub settings: Settings,
     /// What is open over the page.
     pub popup: Option<Popup>,
@@ -136,6 +140,8 @@ impl App {
             margin: Margin::default(),
             inspect: Inspect::default(),
             preset: Preset::default(),
+            personas: Personas::default(),
+            colors: Colors::default(),
             settings: Settings::default(),
             popup: None,
             choosing: None,
@@ -168,9 +174,18 @@ impl App {
     }
 
     pub fn send(&self, command: Command) {
-        if let Some(engine) = &self.engine {
-            engine.send(command);
-        }
+        self.order(command);
+    }
+
+    /// Has the engine do something, for whoever has to know when it is done: [`Self::heard`] says so
+    /// by the number this returns.
+    pub fn order(&self, command: Command) -> u64 {
+        self.engine.as_ref().map_or(0, |engine| engine.send(command))
+    }
+
+    /// Whether what is on screen is what became of the command with this number.
+    pub fn heard(&self, number: u64) -> bool {
+        self.view.heard >= number
     }
 
     /// Does something in the chat on screen.
@@ -185,13 +200,13 @@ impl App {
         let mut changed = self.plan.poll();
         if let Some((number, view)) = self.engine.as_ref().and_then(|engine| engine.newer(self.seen)) {
             self.seen = number;
-            let (turns, bench) = (self.turns, Arc::clone(&self.view.bench));
+            let (turns, bench, persona) = (self.turns, Arc::clone(&self.view.bench), self.persona_shown());
             self.show_at(view, tx.clock());
             let changes = self.margin.tool == Some(Tool::Preset) && self.view.bench.changes != bench.changes;
-            if self.turns != turns || changes {
+            if self.turns != turns || changes || self.persona_shown() != persona {
                 // Rune moves nothing on its own for news from another thread. Asked for motion and
-                // then for none, it moves what enters even so: the new words, or the sign that
-                // something in the preset was changed.
+                // then for none, it moves what enters even so: the new words, the sign that
+                // something in the preset was changed, or who you are now.
                 tx.animated();
                 tx.instant();
             }
@@ -275,6 +290,7 @@ impl App {
         self.tend_margin();
         self.tend_inspect();
         self.tend_preset();
+        self.tend_personas();
         self.tend_connections();
         self.close_edits();
         self.plan.show(self.view.chat.as_ref());

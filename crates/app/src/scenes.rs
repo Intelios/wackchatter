@@ -10,18 +10,21 @@ use wackchatter_engine::inspect::{Block, Change, Gone, Inspection, Line, Look, M
 use wackchatter_engine::model::{Level, Own};
 use wackchatter_engine::models::sample::market;
 use wackchatter_engine::{
-    Cached, ChatLine, Command, Engine, Folders, Live, Picked, Prompt, Reasoning, Row, Stage, State, Transcript, Tune,
-    View,
+    Act, Cached, ChatLine, Command, Engine, Folders, Live, Picked, Prompt, Reasoning, Recast, Row, Sketching, Stage,
+    State, Transcript, Tune, View,
 };
 use wackchatter_library::{Job, sample};
 use wackchatter_story::markdown::read_arriving;
+use wackchatter_story::palette::{Choice, Treatment};
 use wackchatter_story::preset::Effort;
-use wackchatter_story::prompt::{Kind, Role};
+use wackchatter_story::prompt::{Kind, PersonaPlace, Role};
+use wackchatter_story::sketch::Sketch;
 use wackchatter_story::snippets::Snippet;
 
 use crate::app::App;
 use crate::chat::Part;
 use crate::margin::Tool;
+use crate::personas::Page;
 use crate::popup::{Pane, Popup};
 
 pub type Scene = (&'static str, fn(&mut App));
@@ -87,6 +90,59 @@ pub const SCENES: &[Scene] = &[
         app.show(read(sample::LAMP_ROOM, false));
         app.turn_prompt("chatHistory");
     }),
+    ("persona list", |app| {
+        app.margin.tool = Some(Tool::Personas);
+        app.show(read(sample::LONG, false));
+    }),
+    ("persona list with variants", |app| {
+        app.margin.tool = Some(Tool::Personas);
+        app.show(at_sea());
+    }),
+    ("new persona", |app| {
+        app.margin.tool = Some(Tool::Personas);
+        app.show(read(sample::LONG, false));
+        app.popup = Some(Popup::NewPersona);
+    }),
+    ("persona", |app| {
+        app.margin.tool = Some(Tool::Personas);
+        app.show(read(sample::LONG, false));
+        app.show_personas(Page::One("sam".into()));
+    }),
+    ("persona variant", |app| {
+        app.margin.tool = Some(Tool::Personas);
+        app.show(at_sea());
+        app.show_personas(Page::One("sam-at-sea".into()));
+    }),
+    ("persona colours", |app| {
+        app.margin.tool = Some(Tool::Personas);
+        app.show(at_sea());
+        app.show_personas(Page::One("sam-at-sea".into()));
+        app.open_picker(1);
+    }),
+    ("persona from a card", |app| {
+        app.margin.tool = Some(Tool::Personas);
+        app.show(read(sample::LONG, false));
+        app.begin_draft(&mut Tx::default());
+    }),
+    ("persona drafted", |app| {
+        app.margin.tool = Some(Tool::Personas);
+        app.show(read(sample::LONG, false));
+        app.begin_draft(&mut Tx::default());
+        app.draft_from(&"Mira Vale.png".into());
+        for (number, words) in [(1, "Keeps a lighthouse. Late thirties, tall, wind-burned."), (2, DRAFTED)] {
+            let drafted = Sketch { name: "Mira Vale".into(), description: words.into() };
+            let sketch = Sketching { number, card: "Mira Vale.png".into(), came: Some(Ok(Arc::new(drafted))) };
+            app.show(View { sketch: Some(Arc::new(sketch)), counted: 61, ..app.view.clone() });
+        }
+    }),
+    ("persona being drafted", |app| {
+        app.margin.tool = Some(Tool::Personas);
+        app.show(read(sample::LONG, false));
+        app.begin_draft(&mut Tx::default());
+        app.draft_from(&"Mira Vale.png".into());
+        let sketch = Sketching { number: 1, card: "Mira Vale.png".into(), came: None };
+        app.show(View { sketch: Some(Arc::new(sketch)), ..app.view.clone() });
+    }),
     ("no chat", |app| app.show(View { chat: None, ..read(sample::LAMP_ROOM, false) })),
     ("waiting", |app| app.show(arriving(Stage::Waiting))),
     ("thinking", |app| app.show(arriving(Stage::Thinking))),
@@ -124,6 +180,21 @@ pub const SCENES: &[Scene] = &[
     }),
     ("line", |app| {
         compose(app, "*He sets the {{random::mug::lamp}} down.* \"Who else has a key? `4`, you said.\"", |_| ())
+    }),
+    ("line in two colours", |app| {
+        let id = "sam-at-sea";
+        let play = Command::Chat { chat: sample::LONG.into(), act: Act::PlayAs(Some(id.into())) };
+        let colors = Choice {
+            aura: Treatment::Gradient,
+            speech: Treatment::Gradient,
+            colors: Some(vec![[46.0, 125.0, 196.0], [224.0, 150.0, 76.0]]),
+        };
+        let recasts = [Recast::Vary("sam".into()), Recast::Color(colors)];
+        let recasts = recasts.map(|what| Command::Persona { id: id.into(), what });
+        let mut view = read_after(sample::LONG, false, recasts.into_iter().chain([play]));
+        open(&mut view).blocked = None;
+        app.show(view);
+        app.line.begin("\"Then we go out tonight.\"");
     }),
     ("commands", |app| compose(app, "/r", |chat| chat.guides = Arc::default())),
     ("macros", |app| compose(app, "Good {{ti", |chat| chat.guides = Arc::default())),
@@ -328,6 +399,19 @@ fn open(view: &mut View) -> &mut Transcript {
     Arc::make_mut(view.chat.as_mut().expect("a chat"))
 }
 
+const DRAFTED: &str = "Keeps the light at the end of the causeway and has for eleven years. Late thirties, tall, \
+                       wind-burned, with a rope scar across the left palm.\n\nAnswers questions with questions.";
+
+/// With somebody who has a variant, and colours that were picked.
+fn at_sea() -> View {
+    let id = "sam-at-sea";
+    let colors = [[46.0, 125.0, 196.0], [224.0, 150.0, 76.0]];
+    let colors = Choice { speech: Treatment::Gradient, colors: Some(colors.into()), ..Choice::default() };
+    let recasts =
+        [Recast::Vary("sam".into()), Recast::Color(colors), Recast::Place(PersonaPlace::Depth(2, Role::System))];
+    read_after(sample::LONG, false, recasts.map(|what| Command::Persona { id: id.into(), what }))
+}
+
 /// With a few things about the preset changed, and not saved.
 fn tuned(chat: &str) -> View {
     let put = |place: &str, value: serde_json::Value| Tune::Put { place: place.into(), value };
@@ -345,7 +429,7 @@ fn tuned(chat: &str) -> View {
         put("prompt/main/on", false.into()),
         Tune::Move { prompt: "jailbreak".into(), to: 1 },
     ];
-    read_after(chat, false, tunes)
+    read_after(chat, false, tunes.map(Command::Preset))
 }
 
 /// With a few connections, and models on them.
@@ -426,8 +510,8 @@ fn read(chat: &str, endless: bool) -> View {
     read_after(chat, endless, [])
 }
 
-/// The same, once this was done to the preset.
-fn read_after(chat: &str, endless: bool, tunes: impl IntoIterator<Item = Tune>) -> View {
+/// The same, once all of this was done.
+fn read_after(chat: &str, endless: bool, before: impl IntoIterator<Item = Command>) -> View {
     // Tests draw several at once.
     static SCENES: AtomicU32 = AtomicU32::new(0);
     let name = format!("wackchatter-scene-{}-{}", std::process::id(), SCENES.fetch_add(1, Ordering::Relaxed));
@@ -439,16 +523,13 @@ fn read_after(chat: &str, endless: bool, tunes: impl IntoIterator<Item = Tune>) 
     engine.send(Command::OpenLibrary(root.clone()));
     engine.send(Command::Inspect(Some(Look::Newest)));
     engine.send(Command::OpenChat(chat.into()));
-    let mut told = 0;
-    for tune in tunes.into_iter().chain([Tune::Weigh(true)]) {
-        engine.send(Command::Preset(tune));
-        told += 1;
-    }
+    let before = before.into_iter().chain([Command::Preset(Tune::Weigh(true))]);
+    let told = before.map(|command| engine.send(command)).last().unwrap_or_default();
     let (mut seen, mut view) = (0, View::default());
     while !(view.background.picture.is_some()
         && !view.chats.is_empty()
         && view.inspection.is_some()
-        && view.bench.heard == told
+        && view.heard >= told
         && view.bench.weight.as_ref().is_some_and(|weight| weight.chat)
         && view.chat.as_ref().is_some_and(|open| *open.chat == *chat))
     {

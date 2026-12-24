@@ -11,7 +11,7 @@ use rune_kit::{ScrollBar, ScrollBarStyle};
 use crate::app::App;
 use crate::choice::{Choices, opens};
 use crate::icons::{self, icon};
-use crate::theme::{GLIDE, Theme, body};
+use crate::theme::{GLIDE, Theme, body, mono};
 
 /// How things that turn up or change under the pointer do it.
 pub const QUICK: Anim = Anim::new(Curve::tween(0.2, Easing::EASE));
@@ -99,6 +99,82 @@ pub fn field(edit: &TextEdit, key: impl Into<String>, font: TextStyle, hint: &'s
 /// One that has room for this many lines from the start.
 pub fn lines(field: El, font: TextStyle, count: f32) -> El {
     field.min_h(count * font.line_height + 16.0).spellcheck(true)
+}
+
+/// Has a button that asks for another press forget about it once somebody goes elsewhere, with the
+/// pointer or with the keyboard: they have thought better of it.
+pub fn disarms(button: El, disarm: fn(&mut App)) -> El {
+    let goes = move |app: &mut App, here: bool, _: &mut Tx| {
+        if !here {
+            disarm(app);
+        }
+    };
+    button.on_hover_change(goes).on_focus_change(goes)
+}
+
+/// Names what is under it in a tool, and runs on as a line to whatever else there is to say.
+pub fn heading(words: &str, aside: Option<String>, theme: &Theme) -> El {
+    let small = TextStyle { line_height: 13.0, ..mono(10.0) };
+    let words = text(words.to_uppercase()).font(TextStyle { tracking: 0.8, ..small }).color(theme.faint);
+    let aside = aside.map(|aside| text(aside).font(small).color(theme.faint).nowrap());
+    let line = el().grow(1.0).min_w(8.0).h(1.0).fill(theme.line);
+    row().w_full().items_center().gap(8.0).child(words.nowrap()).child(line).children(aside)
+}
+
+/// Small print.
+pub fn hint(words: impl Into<String>, theme: &Theme) -> El {
+    text(words.into()).font(body(12.5, 400.0)).color(theme.faint).wrap().shrink().min_w(0.0)
+}
+
+/// The way back to a list from one of the things in it.
+pub fn back(label: &'static str, theme: &Theme) -> El {
+    let link = row()
+        .items_center()
+        .gap(6.0)
+        .ml(-6.0)
+        .pt(4.0)
+        .pr(10.0)
+        .pb(4.0)
+        .pl(6.0)
+        .radius(14.0)
+        .hover_group()
+        .hover_fill(theme.hover)
+        .hover_motion(Anim::INSTANT, Anim::INSTANT)
+        .cursor(Cursor::Pointer)
+        .label_static(label)
+        .child(icon(&icons::CHEVRON_LEFT, icons::SMALL, theme.muted).group_color(theme.text))
+        .child(text(label).font(body(13.0, 400.0)).color(theme.muted).group_color(theme.text).nowrap());
+    row().child(link)
+}
+
+/// Where somebody types to find something in a tool. What comes of it is up to whoever has it.
+pub fn seek(edit: &TextEdit, key: &'static str, label: &'static str, hint: String, theme: &Theme) -> El {
+    text_input(edit, FIELD)
+        .key(key)
+        .single_line()
+        .grow(1.0)
+        .min_w(0.0)
+        .color(theme.text)
+        .placeholder(hint, theme.faint)
+        .caret(theme.text, theme.selection)
+        .no_focus_ring()
+        .label_static(label)
+}
+
+/// The box around that.
+pub fn sought(field: El, theme: &Theme) -> El {
+    row()
+        .grow(1.0)
+        .min_w(0.0)
+        .h(38.0)
+        .items_center()
+        .gap(8.0)
+        .px(13.0)
+        .radius(12.0)
+        .fill(theme.raised)
+        .focus_within_ring(1.0, -1.0, theme.accent_line)
+        .child(icon(&icons::SEARCH, icons::SMALL, theme.faint))
+        .child(field)
 }
 
 /// What a field is for, above it, and what else there is to say about it, below.

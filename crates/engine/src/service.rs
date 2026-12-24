@@ -4,13 +4,16 @@
 //! elsewhere, and what comes of them comes in through the same queue.
 
 mod chats;
+mod errands;
 mod inspect;
 mod models;
 mod people;
+mod personas;
 mod presets;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -18,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tokio::runtime::Runtime;
-use wackchatter_library::{self as library, ChatSummary, Pick};
+use wackchatter_library::{self as library, ChatSummary, Job, Pick};
 use wackchatter_story::dice::Formula;
 use wackchatter_story::preset::Effort;
 use wackchatter_story::prompt::{Guidance, Kind};
@@ -29,9 +32,12 @@ use wackcore::catalog::Level;
 
 pub(crate) use self::chats::blocked;
 use self::chats::{Kept, Stocked};
+pub use self::errands::Sketching;
+use self::errands::{Away, Sketched};
 use self::inspect::Inspector;
 pub use self::models::{Change, Choose};
 use self::models::{Described, NEARBY, Shop};
+pub use self::personas::Recast;
 use self::presets::Scales;
 pub use self::presets::Tune;
 use crate::almanac::Almanac;
@@ -40,7 +46,7 @@ use crate::bench::{Bench, Working};
 use crate::cast::Shelf;
 use crate::inspect::{Inspection, Look};
 use crate::ledger::Ledger;
-use crate::model::Own;
+use crate::model::{self, Own};
 use crate::models::{Market, Running};
 use crate::open::Open;
 use crate::people::{Person, Somebody};
@@ -84,6 +90,15 @@ pub enum Command {
     Models(Choose),
     /// Work on the preset, or use another one.
     Preset(Tune),
+    /// Do something with the persona with this id. Whoever makes one makes up its id as well.
+    Persona {
+        id: String,
+        what: Recast,
+    },
+    /// Have a model make a persona out of the character with this card. `None` is enough of that.
+    Sketch(Option<String>),
+    /// Count the tokens of a text that isn't written down anywhere.
+    Count(String),
     /// Do something to the connection with this id.
     Connection {
         id: String,
@@ -92,6 +107,8 @@ pub enum Command {
     /// Look back at the replies of the chat on screen, and at one of them closely. `None` is enough
     /// of that.
     Inspect(Option<Look>),
+    /// Try again to write down what couldn't be.
+    Save,
 }
 
 /// What can be done in a chat.
@@ -139,8 +156,6 @@ pub enum Act {
     Guides(Edit),
     /// Read it from the disk again.
     Reload,
-    /// Try again to write it down.
-    Save,
 }
 
 /// Everything there is to draw. Cheap to clone, and never changed once it is out.
@@ -160,8 +175,15 @@ pub struct View {
     /// The connections, and the models on them. Empty until somebody could want to see it.
     pub market: Arc<Market>,
     pub background: Background,
+    /// The persona a model is making, or has made.
+    pub sketch: Option<Arc<Sketching>>,
+    /// How many tokens the last text had that was to be counted.
+    pub counted: usize,
     /// Why the last thing asked for didn't happen, in words for the person who asked.
     pub problem: Option<Arc<str>>,
+    /// The number of the last command that was carried out ([`Engine::send`]). What is shown is
+    /// what became of it and of all before it.
+    pub heard: u64,
 }
 
 /// Where the library has got to.
@@ -209,6 +231,14 @@ pub struct Desk {
     pub recent: Vec<String>,
     /// Who you are in whatever is started next. They may be gone too.
     pub persona: Option<Arc<str>>,
+    /// Why something about the personas couldn't be written down. It is kept until it can.
+    pub refused: Option<Arc<str>>,
+    /// What every lorebook is called, in the order to list them in.
+    pub books: Arc<[String]>,
+    /// Whether speech has a colour of its own.
+    pub coloured: bool,
+    /// The tags of cards nobody wants to see.
+    pub hidden_tags: Arc<[String]>,
     /// The model chats are answered by.
     pub model: Option<Picked>,
 }
@@ -246,12 +276,15 @@ pub struct Outside {
     pub almanac: Option<String>,
     /// The servers this computer may be running, by name.
     pub nearby: Vec<(String, String)>,
+    /// Whether the network is set up at once, or only for the first who needs it. It takes a third
+    /// of a second.
+    pub early: bool,
 }
 
 impl Default for Outside {
     fn default() -> Self {
         let nearby = NEARBY.map(|(name, address)| (name.to_owned(), address.to_owned()));
-        Self { almanac: None, nearby: nearby.into() }
+        Self { almanac: None, nearby: nearby.into(), early: false }
     }
 }
 
@@ -260,11 +293,14 @@ pub struct Engine {
     steps: Sender<Step>,
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
+    /// How many commands it was sent.
+    sent: AtomicU64,
 }
 
 /// What the queue is made of.
 enum Step {
-    Do(Command),
+    /// A command, and which one it is.
+    Do(u64, Command),
     /// There is more of the reply with this number.
     More(u64),
     Ended(u64, End),
@@ -315,12 +351,16 @@ impl Engine {
         let (steps, queue) = channel();
         let service = Service::new(Arc::clone(&shared), steps.clone(), folders);
         let thread = std::thread::Builder::new().name("engine".into()).spawn(move || service.run(&queue));
-        Self { steps, shared, thread: thread.ok() }
+        Self { steps, shared, thread: thread.ok(), sent: AtomicU64::new(0) }
     }
 
-    pub fn send(&self, command: Command) {
+    /// Has something done, and says which command it is. Once [`View::heard`] has come to that,
+    /// everything asked for so far has been done.
+    pub fn send(&self, command: Command) -> u64 {
+        let number = self.sent.fetch_add(1, Ordering::Relaxed) + 1;
         // It only fails once the thread is gone, and then there is nobody left to tell.
-        let _ = self.steps.send(Step::Do(command));
+        let _ = self.steps.send(Step::Do(number, command));
+        number
     }
 
     /// The newest view, unless it is the one numbered `seen`.
@@ -368,6 +408,13 @@ struct Service {
     /// The id of the one on screen.
     current: Option<String>,
     inspector: Inspector,
+    /// What models were asked for beside replies.
+    away: Vec<Away>,
+    sketched: Option<Sketched>,
+    /// Something about a persona changed, which not everything that shows one knows of.
+    recast: bool,
+    /// You are called something else now.
+    renamed: bool,
     /// Something isn't on the disk yet, and has to be by then.
     due: Option<Instant>,
 }
@@ -383,17 +430,18 @@ impl Service {
             warm.0.get();
             warm.1.text("a");
         });
+        let runtime =
+            tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_name("replies").enable_all().build();
+        if let Some(runtime) = runtime.as_ref().ok().filter(|_| folders.outside.early) {
+            runtime.spawn_blocking(model::prepare);
+        }
         Self {
             shared,
             steps,
             portraits: Arc::new(Portraits::new(folders.cache.as_ref().map(|cache| cache.join("portraits")))),
             patterns: Patterns::default(),
             ledger: Ledger::new(folders.usage),
-            runtime: tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(2)
-                .thread_name("replies")
-                .enable_all()
-                .build(),
+            runtime,
             counters,
             almanac,
             cache: folders.cache,
@@ -405,6 +453,10 @@ impl Service {
             open: Vec::new(),
             current: None,
             inspector: Inspector::default(),
+            away: Vec::new(),
+            sketched: None,
+            recast: false,
+            renamed: false,
             due: None,
         }
     }
@@ -423,10 +475,14 @@ impl Service {
                 }
                 Err(RecvTimeoutError::Disconnected) => break,
             };
+            let mut heard = None;
             for step in worth_doing(std::iter::once(first).chain(queue.try_iter()).collect()) {
                 self.scales.stale |= !matches!(step, Step::More(_) | Step::Faces(_));
                 let done = match step {
-                    Step::Do(command) => self.carry_out(command),
+                    Step::Do(number, command) => {
+                        heard = Some(number);
+                        self.carry_out(command)
+                    }
                     Step::More(number) => {
                         self.more(number);
                         Ok(())
@@ -461,7 +517,11 @@ impl Service {
                     self.refuse(&error.to_string());
                 }
             }
+            self.follow();
             self.weigh();
+            if let Some(heard) = heard {
+                self.shared.show(|view| view.heard = heard);
+            }
             if self.due.is_some_and(|due| due <= Instant::now()) {
                 self.save();
             }
@@ -496,15 +556,22 @@ impl Service {
             Command::Models(choose) => self.choose(choose),
             Command::Preset(tune) => {
                 let done = self.tune(tune);
-                self.scales.heard += 1;
                 self.show_bench();
                 done?;
+            }
+            Command::Persona { id, what } => self.recast(&id, what)?,
+            Command::Sketch(card) => self.sketch(card.as_deref())?,
+            Command::Count(text) => {
+                let model = self.stock.as_ref().and_then(|stock| stock.shelf.settings.pick(Job::Chat));
+                let tokens = self.counter(model.as_ref().map_or("", |pick| &pick.model)).text(&text);
+                self.shared.show(|view| view.counted = tokens);
             }
             Command::Connection { id, change } => self.change_connection(&id, change)?,
             Command::Inspect(look) => {
                 self.inspector.look(look);
                 self.show();
             }
+            Command::Save => self.save(),
         }
         Ok(())
     }
@@ -529,7 +596,7 @@ impl Service {
 
     fn open_library(&mut self, root: PathBuf) -> library::Result<()> {
         self.close();
-        let mut stock = match Stocked::new(root.clone()) {
+        let stock = match Stocked::new(root.clone()) {
             Ok(stock) => stock,
             Err(library::Error::NoLibrary(_)) => {
                 let from_3x = library::Library::from_3x();
@@ -542,14 +609,14 @@ impl Service {
             }
         };
         let background = Background::new(&stock.shelf.settings);
-        let desk = Arc::new(stock.desk(&self.portraits, &self.almanac));
-        self.shared.show(|view| {
-            *view = View { library: Library::Open(root), background, desk, ..View::default() };
-        });
-        self.fetch_background(&stock.shelf);
         // The chat first: its words are what everybody is waiting for, and the list can follow.
         let last = stock.chats.list()?.first().map(|chat| chat.id.clone());
         self.stock = Some(stock);
+        let desk = self.desk();
+        self.shared.show(|view| {
+            *view = View { library: Library::Open(root), background, desk, heard: view.heard, ..View::default() };
+        });
+        self.fetch_background();
         self.unpack_presets()?;
         if let Some(last) = last {
             self.open_chat(&last)?;
@@ -565,8 +632,9 @@ impl Service {
     }
 
     /// Reads the picture behind everything, on a thread of its own so that no chat waits for it.
-    fn fetch_background(&self, shelf: &Shelf) {
-        let (shared, library, settings) = (Arc::clone(&self.shared), shelf.library.clone(), shelf.settings.clone());
+    fn fetch_background(&self) {
+        let Some(Shelf { library, settings, .. }) = self.stock.as_ref().map(|stock| &stock.shelf) else { return };
+        let (shared, library, settings) = (Arc::clone(&self.shared), library.clone(), settings.clone());
         let fetch = move || {
             let Some(picture) = background::picture(&library, &settings) else { return };
             let open = Library::Open(library.root().to_owned());
@@ -620,6 +688,11 @@ impl Service {
                 Err(error) => self.shared.show(|view| view.problem = Some(error.to_string().into())),
             }
         }
+        if !stock.altered.is_empty() || stock.refused.is_some() {
+            stock.save_personas();
+            self.show_desk();
+        }
+        let Some(stock) = &mut self.stock else { return };
         let now = now();
         let tried = self.open.iter_mut().filter(|open| !open.is_saved());
         // Every one of them, whatever becomes of the others.
@@ -634,6 +707,8 @@ impl Service {
         for at in 0..self.open.len() {
             self.settle(at, End::Stopped);
         }
+        self.call_everybody_off();
+        self.sketched = None;
         self.save();
         self.open.clear();
         self.current = None;
@@ -650,7 +725,7 @@ fn worth_doing(steps: Vec<Step>) -> Vec<Step> {
         .into_iter()
         .rev()
         .filter(|step| match step {
-            Step::Do(Command::OpenChat(_) | Command::GoTo(_)) => later.insert(None),
+            Step::Do(_, Command::OpenChat(_) | Command::GoTo(_)) => later.insert(None),
             Step::More(number) => later.insert(Some(*number)),
             _ => true,
         })

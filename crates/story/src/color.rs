@@ -37,6 +37,12 @@ pub fn from_hex(hex: &str) -> Option<Rgb> {
     }
 }
 
+/// `#rrggbb`.
+pub fn to_hex(rgb: Rgb) -> String {
+    let [r, g, b] = rounded(rgb).map(|n| n as u8);
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
 /// To whole numbers, which is what a colour is once it is written down.
 pub fn rounded(rgb: Rgb) -> Rgb {
     rgb.map(|n| n.clamp(0.0, 255.0).round())

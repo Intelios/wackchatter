@@ -15,7 +15,7 @@ use wackchatter_story::prompt::Kind;
 use wackchatter_story::random::Random;
 use wackchatter_story::tokens::Counter;
 use wackcore::providers::{Arrivals, MAX_ATTEMPTS, RetryNotice, answer_with_retry};
-use wackcore::{Answer, Block, Delta, Details, StopReason, Usage};
+use wackcore::{Answer, Block, Delta, Details, Response, StopReason, Usage};
 
 use crate::cast::Ready;
 use crate::ledger::Used;
@@ -192,13 +192,114 @@ struct Verdict {
     outcome: &'static str,
 }
 
+/// What came of a request, by the time that there will be no more of it.
+struct Came {
+    text: String,
+    verdict: Verdict,
+    /// Why it isn't what was asked for, when neither the person nor the model wanted that.
+    trouble: Option<String>,
+    others: Vec<Response>,
+    details: Details,
+}
+
+impl Came {
+    fn of(end: End, arrived: &Arrived) -> Self {
+        let seen = arrived.details.clone().unwrap_or_default();
+        let broken_off = |outcome, trouble| Self {
+            text: arrived.text.clone(),
+            verdict: Verdict::broken_off(outcome),
+            trouble,
+            others: Vec::new(),
+            details: seen,
+        };
+        let mut came = match end {
+            End::Whole(answer) => {
+                let Answer { response, others, details } = *answer;
+                let verdict = Verdict::of(&response.stop, details.stop.as_deref());
+                Self { text: response.message.text(), verdict, trouble: None, others, details }
+            }
+            End::Stopped => broken_off("stopped", None),
+            End::Failed(why) => broken_off("failed", Some(why)),
+        };
+        if js::trim(&came.text).is_empty() && js::trim(&arrived.thoughts).is_empty() {
+            let why = match came.verdict.outcome {
+                "finished" | "length" => Some("The model sent an empty reply."),
+                "filtered" => Some("The provider's safety filter stopped this reply before it began."),
+                _ => None,
+            };
+            came.trouble = came.trouble.or_else(|| why.map(Into::into));
+        }
+        came
+    }
+}
+
+/// A request, as far as the usage log is concerned.
+struct Sent<'a> {
+    id: &'a str,
+    feature: &'static str,
+    model: &'a Model,
+    outgoing: &'a Outgoing,
+    at: Instant,
+}
+
+/// Something a model is asked for that is no reply in a chat, while nobody has the answer yet.
+pub(crate) struct Errand {
+    pub id: String,
+    /// One of the same row of numbers as [`Writing::number`].
+    pub number: u64,
+    /// What the usage log calls it.
+    pub feature: &'static str,
+    pub model: Arc<Model>,
+    pub outgoing: Arc<Outgoing>,
+    pub sent: Instant,
+    pub arriving: Arc<Arriving>,
+    pub stop: CancellationToken,
+}
+
+impl Errand {
+    pub fn new(feature: &'static str, model: Arc<Model>, outgoing: Outgoing) -> Self {
+        Self {
+            id: Random::new().uuid(),
+            number: next(),
+            feature,
+            model,
+            outgoing: Arc::new(outgoing),
+            sent: Instant::now(),
+            arriving: Arc::default(),
+            stop: CancellationToken::new(),
+        }
+    }
+
+    /// What the model answered, or why there is no answer, and what it used.
+    pub fn settle(&self, end: End, now: i64, counter: &Counter) -> (Result<String, String>, Option<Used>) {
+        let ended_at = Instant::now();
+        let arrived = self.arriving.so_far();
+        let came = Came::of(end, &arrived);
+        let Self { id, feature, model, outgoing, sent, .. } = self;
+        let sent = Sent { id, feature, model, outgoing, at: *sent };
+        let used = sent.used(&arrived, &came.text, &came.details, &came.verdict, (ended_at, now), counter);
+        // Half of an answer to a question is none.
+        let cut = || came.verdict.cut.then(|| "The reply was cut short by the provider.".to_owned());
+        let answer = match came.trouble.or_else(cut) {
+            Some(why) => Err(why),
+            None => Ok(came.text),
+        };
+        (answer, used)
+    }
+}
+
+/// A number nothing else a model was asked for has, since the app was started.
+fn next() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 impl Writing {
     /// `before` is what it goes on from. Any other reply starts with nothing.
     pub fn new(kind: Kind, place: Option<Place>, before: String, now: i64) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
         Self {
             id: Random::new().uuid(),
-            number: NEXT.fetch_add(1, Ordering::Relaxed),
+            number: next(),
             kind,
             place,
             before,
@@ -226,25 +327,9 @@ impl Writing {
     pub fn settle(&self, end: End, now: i64, counter: &Counter) -> Settled {
         let ended_at = Instant::now();
         let arrived = self.arriving.so_far();
-        let seen = arrived.details.clone().unwrap_or_default();
-        let (text, verdict, trouble, others, details) = match end {
-            End::Whole(answer) => {
-                let Answer { response, others, details } = *answer;
-                let verdict = Verdict::of(&response.stop, details.stop.as_deref());
-                (response.message.text(), verdict, None, others, details)
-            }
-            End::Stopped => (arrived.text.clone(), Verdict::broken_off("stopped"), None, Vec::new(), seen),
-            End::Failed(why) => (arrived.text.clone(), Verdict::broken_off("failed"), Some(why), Vec::new(), seen),
-        };
+        let Came { text, verdict, trouble, others, details } = Came::of(end, &arrived);
         let (said, thought) = (!js::trim(&text).is_empty(), !js::trim(&arrived.thoughts).is_empty());
         let nothing = !said && !thought;
-        let trouble = trouble.or_else(|| {
-            let silent = nothing && matches!(verdict.outcome, "finished" | "length");
-            let filtered = nothing && verdict.outcome == "filtered";
-            silent
-                .then(|| "The model sent an empty reply.".into())
-                .or_else(|| filtered.then(|| "The provider's safety filter stopped this reply before it began.".into()))
-        });
 
         let trace = self.trace(&arrived, &details, ended_at, verdict.outcome);
         let others: Vec<_> = others
@@ -297,7 +382,12 @@ impl Writing {
             others: others.collect(),
             extra,
         };
-        let used = self.used(&arrived, &text, &details, &verdict, (ended_at, now), counter);
+        let feature = if self.kind == Kind::Impersonate { "impersonate" } else { "chat" };
+        let used = self.asked.as_ref().and_then(|asked| {
+            let (model, outgoing) = (&asked.model, &asked.ready.outgoing);
+            let sent = Sent { id: &self.id, feature, model, outgoing, at: asked.sent };
+            sent.used(&arrived, &text, &details, &verdict, (ended_at, now), counter)
+        });
         Settled { reply, trouble, used }
     }
 
@@ -343,7 +433,9 @@ impl Writing {
         note("cachedTokens", cached.map(Value::from));
         Value::Object(trace)
     }
+}
 
+impl Sent<'_> {
     /// What goes in the usage log. What the provider didn't count is counted here, and marked.
     fn used(
         &self,
@@ -354,7 +446,6 @@ impl Writing {
         (end, now): (Instant, i64),
         counter: &Counter,
     ) -> Option<Used> {
-        let asked = self.asked.as_ref()?;
         let reported = details.usage.filter(|usage| *usage != Usage::default());
         if reported.is_none() && js::trim(text).is_empty() && js::trim(&arrived.thoughts).is_empty() {
             return None;
@@ -366,13 +457,13 @@ impl Writing {
         let read = (usage.context_tokens() > 0).then_some(usage.input);
         let first = arrived.thinking.into_iter().chain(arrived.writing).min();
         // The tries that came to nothing were requests of their own.
-        let sent = arrived.again.as_ref().map_or(asked.sent, |again| again.at);
+        let sent = arrived.again.as_ref().map_or(self.at, |again| again.at);
         let since = |moment: Instant| milliseconds(moment.saturating_duration_since(sent));
-        let connection = asked.model.connection();
+        let connection = self.model.connection();
         Some(Used {
-            id: self.id.clone(),
+            id: self.id.to_owned(),
             ts: js::date(now),
-            feature: if self.kind == Kind::Impersonate { "impersonate" } else { "chat" },
+            feature: self.feature,
             outcome: match verdict.outcome {
                 "stopped" => "cancelled",
                 "failed" => "failed",
@@ -381,9 +472,9 @@ impl Writing {
             provider: connection.kind.word(),
             provider_name: connection.name.clone(),
             connection_id: connection.id.clone(),
-            model: details.model.clone().unwrap_or_else(|| asked.model.id().to_owned()),
+            model: details.model.clone().unwrap_or_else(|| self.model.id().to_owned()),
             input_tokens: read.unwrap_or_else(|| {
-                let body = asked.model.body(&asked.ready.outgoing);
+                let body = self.model.body(self.outgoing);
                 counter.text(&js::stringify(body.get("messages").unwrap_or(&Value::Null))) as u64
             }),
             output_tokens: written.unwrap_or_else(|| (counter.text(text) + counter.text(&arrived.thoughts)) as u64),

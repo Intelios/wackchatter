@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use wackchatter_library::{self as library, CharacterFile, Connection, Job, Pick};
 use wackchatter_story::snippets::Snippet;
+use wackchatter_story::tokens::Counter;
 
 use super::chats::{Named, Stocked};
 use super::{Desk, Picked, Service, Step};
@@ -53,15 +54,18 @@ impl Stocked {
         self.people = people.collect();
     }
 
-    /// What somebody writes with, as things are now.
-    pub fn desk(&mut self, portraits: &Portraits, almanac: &Almanac) -> Desk {
+    fn desk(&mut self, portraits: &Portraits, almanac: &Almanac, counter: &Counter) -> Desk {
         let settings = &self.shelf.settings;
         Desk {
             commands: Snippet::list(settings.get("quickCommands")),
             guidance: settings.guidance(),
-            personas: personas(&self.shelf.personas, portraits, settings),
+            personas: personas(&self.shelf.personas, portraits, settings, counter),
             recent: settings.recent_personas(),
             persona: settings.persona().map(Into::into),
+            refused: self.refused.clone(),
+            books: Arc::clone(&self.books),
+            coloured: settings.dialogue_colors(),
+            hidden_tags: settings.hidden_tags().map(str::to_owned).collect(),
             model: settings.pick(Job::Chat).map(|pick| self.picked(pick, almanac)),
         }
     }
@@ -99,10 +103,17 @@ impl Stocked {
 }
 
 impl Service {
+    /// What somebody writes with, as things are now.
+    pub(super) fn desk(&mut self) -> Arc<Desk> {
+        let model = self.stock.as_ref().and_then(|stock| stock.shelf.settings.pick(Job::Chat));
+        let counter = self.counter(model.as_ref().map_or("", |pick| &pick.model));
+        let stock = self.stock.as_mut();
+        stock.map(|stock| Arc::new(stock.desk(&self.portraits, &self.almanac, &counter))).unwrap_or_default()
+    }
+
     /// Shows what somebody writes with as it is now.
     pub(super) fn show_desk(&mut self) {
-        let Some(stock) = &mut self.stock else { return };
-        let desk = Arc::new(stock.desk(&self.portraits, &self.almanac));
+        let desk = self.desk();
         self.shared.show(|view| view.desk = desk);
     }
 
@@ -137,9 +148,9 @@ impl Service {
 
     /// Shows everybody as they are now, wherever they are listed.
     pub(super) fn show_people(&mut self) {
+        let desk = self.desk();
         let Some(stock) = &mut self.stock else { return };
         stock.look_again(&self.portraits);
-        let desk = Arc::new(stock.desk(&self.portraits, &self.almanac));
         let people = Arc::clone(&stock.people);
         match self.lines() {
             Ok(chats) => self.shared.show(|view| (view.people, view.desk, view.chats) = (people, desk, chats)),

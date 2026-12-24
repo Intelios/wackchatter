@@ -51,21 +51,6 @@ impl Real {
         Draft::of_preset(&library.preset(name).unwrap().expect("a preset"))
     }
 
-    /// Picks something from a list.
-    fn choose(&mut self, list: &str, option: &str) {
-        self.window.click_by_role("combobox", list);
-        self.draw(2);
-        self.window.click_by_role("option", option);
-        self.draw(2);
-    }
-
-    /// What a field reads that is written into by hand.
-    fn reads(&self, field: &str) -> String {
-        let elements = self.window.elements();
-        let field = elements.iter().find(|one| one.path.rsplit('/').next() == Some(field)).expect("a field");
-        field.text.clone().unwrap_or_default()
-    }
-
     fn names(&self) -> Vec<String> {
         self.draft().prompts().map(|prompt| prompt.name.to_owned()).collect()
     }

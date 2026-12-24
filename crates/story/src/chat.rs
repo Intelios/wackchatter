@@ -218,7 +218,7 @@ impl Swipe {
 }
 
 /// A whole chat.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Chat {
     pub id: String,
     /// The character's file name, which is who they are.

@@ -10,7 +10,7 @@ use wackchatter_story::js;
 
 use super::{Armed, disarms, follow, ghost};
 use crate::app::App;
-use crate::choice::{Choices, opens};
+use crate::choice::{Choices, deep, word};
 use crate::controls::{QUICK, small_switch};
 use crate::icons::{self, icon};
 use crate::inspect::grouped;
@@ -79,15 +79,6 @@ impl Editor {
     }
 }
 
-/// How far from the end of the chat that is.
-fn words(depth: u64) -> String {
-    match depth {
-        0 => "after the last message".into(),
-        1 => "1 message from the end".into(),
-        _ => format!("{depth} messages from the end"),
-    }
-}
-
 /// Where what the app fills in comes from.
 fn source(id: &str) -> &'static str {
     match id {
@@ -142,32 +133,6 @@ impl App {
     }
 }
 
-/// Something in the sentence that can be chosen, and the list to choose from.
-fn word(
-    key: &'static str,
-    label: &'static str,
-    chosen: String,
-    app: &App,
-    choices: impl Fn(&App) -> Choices + 'static,
-) -> El {
-    let theme = &app.look.theme;
-    let lit = theme.character.at(0.77, 0.15, 0.26);
-    let chevron = icon(&icons::CHEVRON_DOWN, 11.0, theme.text).opacity(0.7);
-    let word = row()
-        .items_center()
-        .gap(3.0)
-        .h(23.6)
-        .pr(7.0)
-        .pl(8.0)
-        .radius(8.0)
-        .fill(if app.is_choosing(key) { lit } else { theme.accent_soft })
-        .hover_fill(lit)
-        .hover_motion(Anim::INSTANT, Anim::INSTANT)
-        .child(text(chosen.as_str()).font(body(13.5, 600.0)).color(theme.text).nowrap())
-        .child(chevron);
-    opens(word, key, label, &chosen, app, move |app| choices(app).in_order().at_least(230.0))
-}
-
 /// How it is sent, in a sentence whose words can be changed.
 fn how(app: &App, editor: &Editor, prompt: &Prompt<'_>) -> El {
     let theme = &app.look.theme;
@@ -184,7 +149,7 @@ fn how(app: &App, editor: &Editor, prompt: &Prompt<'_>) -> El {
     let role = {
         let role = prompt.role.to_owned();
         let filled = prompt.is_filled();
-        word("prompt role", "Role", role.clone(), app, move |_| {
+        word("prompt role", "Role", role.clone(), 13.5, app, move |_| {
             // What the app fills in is always sent.
             let roles = &ROLES[..if filled { 3 } else { 4 }];
             let chosen = roles.iter().position(|one| *one == role);
@@ -196,7 +161,7 @@ fn how(app: &App, editor: &Editor, prompt: &Prompt<'_>) -> El {
         return line.child(say("Kept as").nowrap().mr(4.0)).child(role).child(rest);
     }
     let depth = prompt.depth;
-    let place = word("prompt place", "Position", PLACES[usize::from(depth.is_some())].into(), app, move |_| {
+    let place = word("prompt place", "Position", PLACES[usize::from(depth.is_some())].into(), 13.5, app, move |_| {
         Choices::new(PLACES, Some(usize::from(depth.is_some())), move |app, n, _| {
             if n == usize::from(depth.is_some()) {
                 return;
@@ -206,10 +171,10 @@ fn how(app: &App, editor: &Editor, prompt: &Prompt<'_>) -> El {
     });
     let line = line.child(say("Sent as a").nowrap().mr(4.0)).child(role).child(say("message,").nowrap().mx(4.0));
     let Some(depth) = depth else { return line.child(ends("where", place, ".")) };
-    let deep = word("prompt depth", "Depth", words(depth), app, move |_| {
+    let depth_word = word("prompt depth", "Depth", deep(depth), 13.5, app, move |_| {
         // Somebody may have gone deeper than anybody is offered to.
         let depths = 0..=depth.max(20);
-        Choices::new(depths.map(words), usize::try_from(depth).ok(), |app, n, _| app.change_prompt("depth", n))
+        Choices::new(depths.map(deep), usize::try_from(depth).ok(), |app, n, _| app.change_prompt("depth", n))
     });
     let order = text_input(&editor.order, TextStyle { line_height: 22.0, ..body(13.5, 600.0) })
         .key(ORDER)
@@ -246,7 +211,7 @@ fn how(app: &App, editor: &Editor, prompt: &Prompt<'_>) -> El {
             }
         });
     let order = row().items_center().gap(4.0).child(say("order").nowrap()).child(order);
-    line.child(ends("where", place, ",")).child(ends("how deep", deep, ",")).child(ends("in order", order, "."))
+    line.child(ends("where", place, ",")).child(ends("how deep", depth_word, ",")).child(ends("in order", order, "."))
 }
 
 /// Everything about it, in this place.

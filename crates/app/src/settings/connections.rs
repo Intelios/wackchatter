@@ -14,7 +14,7 @@ use super::adding::{self, Adding};
 use super::{hint, lede};
 use crate::app::App;
 use crate::brands::logo;
-use crate::controls::{FIELD, QUICK, field, labelled, off, plain, segments, solid};
+use crate::controls::{self, FIELD, QUICK, field, labelled, off, plain, segments, solid};
 use crate::icons::{self, icon};
 use crate::island::{armed, count, ring};
 use crate::margin::Tool;
@@ -557,8 +557,8 @@ fn fields(source: &Source, editor: &Editor, theme: &Theme) -> El {
 
 /// Whoever goes elsewhere has thought better of it.
 fn disarms(button: El) -> El {
-    button.on_focus_change(|app: &mut App, on, _: &mut Tx| {
-        if let Some(editor) = app.settings.connections.open.as_mut().filter(|_| !on) {
+    controls::disarms(button, |app| {
+        if let Some(editor) = &mut app.settings.connections.open {
             editor.armed = None;
         }
     })

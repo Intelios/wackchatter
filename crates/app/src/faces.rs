@@ -1,7 +1,7 @@
 //! Portraits: the round picture of whoever is speaking, or their initial on a soft orb.
 
 use rune::{Color, El, Shadow, SurfaceFit, el, oklcha, text};
-use wackchatter_engine::Portrait;
+use wackchatter_engine::{Portrait, Speaker};
 
 use crate::theme::{Theme, display};
 
@@ -26,6 +26,18 @@ pub fn face(theme: &Theme, portrait: Option<&Portrait>, name: &str, yours: bool,
     match portrait {
         Some(portrait) => round.pixels_fit(&portrait.picture, SurfaceFit::Fill),
         None => orb(round, theme, name, yours, size),
+    }
+}
+
+/// A tile with somebody's picture, or with their initial on the app's own colour.
+pub fn tile(theme: &Theme, who: &Speaker, across: f32, radius: f32, letter: f32) -> El {
+    let tile = el().size(across, across).radius(radius);
+    match who.portrait.as_deref() {
+        Some(portrait) => tile.pixels_fit(&portrait.picture, SurfaceFit::Fill),
+        None => {
+            let letter = text(initial(&who.name)).font(display(letter, 700.0)).color(theme.accent);
+            tile.center().fill(theme.accent_soft).child(letter)
+        }
     }
 }
 

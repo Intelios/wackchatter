@@ -3,10 +3,11 @@
 use rune::{El, Tx};
 use wackchatter_engine::{Act, Command, Somebody, by_use};
 
-use super::options::{face_of, head, hovers, list, note, option, sign, tick};
+use super::options::{face_of, feet, foot, head, hovers, list, note, option, pill, sign, tick};
 use super::pane;
 use crate::app::App;
 use crate::icons;
+use crate::margin::Tool;
 
 impl App {
     /// The persona you are here: the chat's, or whichever the next one begins with.
@@ -53,7 +54,12 @@ pub fn view(app: &App) -> El {
     });
     let nobody = option(sign(&icons::CLOSE, theme), "No persona", "", you.is_none().then(|| tick(theme)), theme);
     let nobody = pick(nobody.key("persona").label_static("No persona"), None, you.is_none());
+    let manage = pill(&icons::PERSONA, "Manage personas", theme).on_press(|app: &mut App, _: &mut Tx| {
+        app.popup = None;
+        app.open_tool(Some(Tool::Personas));
+    });
     pane(440.0)
         .child(head("You are", Some(note("Each chat remembers who you were", theme)), theme))
         .child(list(300.0).children(personas).child(nobody))
+        .child(feet([foot("Variants and editing live in Personas.", theme), manage]))
 }

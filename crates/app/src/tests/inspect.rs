@@ -121,7 +121,7 @@ fn the_keyboard_gets_to_every_button() {
     real.window.click(&field);
     // On from the composer, and around to the island, which brings its wings out.
     let island = ["Chats", "Model: up. Change it", "Switch persona", "Search everything"];
-    for name in ["Send"].into_iter().chain(island).chain(["Preset", "Settings", "Inspect"]) {
+    for name in ["Send"].into_iter().chain(island).chain(["Personas", "Preset", "Settings", "Inspect"]) {
         real.key(Key::Tab, false);
         real.draw(40);
         assert_eq!(focused(&real), name);
@@ -204,18 +204,22 @@ fn the_chat_is_the_same_one_beside_a_tool() {
 fn the_island_stays_clear_of_the_buttons_that_close_the_window() {
     let mut real = Real::inspecting_in((1280.0, 860.0));
     let left = |real: &Real, key: &str| real.place(key).expect("it is there")[0];
-    // There is no room for it in the middle of what is left of the chat.
-    assert!((left(&real, "island at rest") - 93.0).abs() < 1.5, "{}", left(&real, "island at rest"));
+    // There is no room for it in the middle of what is left of the chat, and the left wing comes before it.
+    let clear = |real: &Real, key: &str| {
+        let (wing, island) = (left(real, "Personas") - 8.0, left(real, key));
+        assert!((wing - 92.0).abs() < 1.5 && island > wing + 50.0, "{wing} {island}");
+    };
+    clear(&real, "island at rest");
     real.window.click("chats");
     real.draw(60);
-    assert!((left(&real, "island of chats") - 93.0).abs() < 1.5, "{}", left(&real, "island of chats"));
+    clear(&real, "island of chats");
     real.key(Key::Escape, false);
     real.send("Go on.");
     let _asked = real.home.provider.asked();
     real.until_chat(|chat| chat.live.is_some());
     real.draw(60);
+    clear(&real, "island writing");
     let writing = left(&real, "island writing");
-    assert!((writing - 93.0).abs() < 1.5, "{writing}");
     // It only ever glides from where it was.
     real.open(None);
     real.draw(1);

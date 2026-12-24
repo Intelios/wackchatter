@@ -12,8 +12,8 @@ use std::f32::consts::FRAC_PI_4;
 use std::sync::Arc;
 
 use rune::{
-    Align, Anim, Color, Cursor, Curve, Cx, Easing, El, Icon, KeyEvent, Live as Bound, ScrollSpec, Side, TextEdit,
-    TextStyle, Tx, col, el, icon as sign, oklcha, row, text, text_input,
+    Align, Anim, Color, Cursor, Curve, Cx, Easing, El, Icon, KeyEvent, Live as Bound, ScrollSpec, Shape, Side,
+    TextEdit, TextStyle, Tx, col, el, icon as sign, oklcha, row, text, text_input,
 };
 use wackchatter_engine::{Act, Row, Transcript};
 use wackchatter_library::Job;
@@ -27,9 +27,10 @@ pub use self::offers::Offers;
 use self::sheets::Sheet;
 use crate::app::{App, timers};
 use crate::chat::{Voice, inked, name as name_of};
+use crate::colors::light;
 use crate::controls::{QUICK, words};
 use crate::icons::{self, icon};
-use crate::margin::{BESIDE, column};
+use crate::margin::{BESIDE, Tool, column};
 use crate::popup::{self, Popup};
 use crate::theme::{GLIDE, Theme, body};
 
@@ -325,6 +326,7 @@ impl App {
             Command::Rename(title) => self.act(Act::Rename(title)),
             Command::Reload => self.act(Act::Reload),
             Command::Card(_) => return Err("Reading the card isn't in this version yet.".into()),
+            Command::Persona(who) if who.is_empty() => self.open_tool(Some(Tool::Personas)),
             Command::Persona(who) => self.act(Act::PlayAs(self.whom(&who)?)),
             Command::Roll(formula) => {
                 self.to_the_end(tx);
@@ -338,9 +340,6 @@ impl App {
     /// The persona somebody asked for by name, or nobody. A wrong guess would be written down with
     /// every message from then on, so there is none.
     fn whom(&self, who: &str) -> Result<Option<String>, String> {
-        if who.is_empty() {
-            return Err("The persona panel isn't in this version yet. /persona <name> switches to one.".into());
-        }
         if who.eq_ignore_ascii_case("none") {
             return Ok(None);
         }
@@ -754,17 +753,13 @@ fn trouble(line: &Line, theme: &Theme) -> Option<El> {
 /// Somebody with several colours has them behind what they write.
 fn atmosphere(whole: El, theme: &Theme) -> El {
     let Some([first, second, third]) = theme.your_lights else { return whole };
-    whole.radial_gradient([0.5, 1.0], [0.5, 1.0], [(0.0, third), (0.7, Color::TRANSPARENT)]).child(
-        el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).inert().children([(0.0, first), (1.0, second)].map(
-            |(x, light)| {
-                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).radial_gradient(
-                    [x, 1.0],
-                    [1.0, 1.0],
-                    [(0.0, light), (0.7, Color::TRANSPARENT)],
-                )
-            },
-        )),
-    )
+    whole.shape_with(move |[w, h], _| {
+        [([0.5, 1.0], third), ([1.0, 1.0], second), ([0.0, 1.0], first)]
+            .iter()
+            .fold(Shape::new(), |shape, (at, color)| {
+                shape.rect_gradient([0.0, 0.0, w, h], light([w, h], *at, *color, 0.7))
+            })
+    })
 }
 
 /// What lies over everything else: what is on offer while somebody writes, and what was opened.

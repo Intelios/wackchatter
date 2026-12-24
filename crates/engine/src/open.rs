@@ -27,6 +27,8 @@ pub(crate) type Rows = Arc<[Arc<Row>]>;
 
 pub(crate) struct Open {
     pub chat: Chat,
+    /// Everybody in it, as they were when their files were last read.
+    cast: Cast,
     pub scene: Scene,
     speakers: Speakers,
     intro: Arc<str>,
@@ -82,6 +84,7 @@ impl Open {
         let mut open = Self {
             scene: cast.scene(&chat, &shelf.settings),
             chat,
+            cast: Cast::default(),
             speakers: Speakers::default(),
             intro: Arc::default(),
             rows: Arc::default(),
@@ -97,20 +100,38 @@ impl Open {
             problem: None,
             unseen: false,
         };
-        open.meet(&cast, shelf, portraits);
+        open.meet(cast, shelf, portraits);
         open.draw(&shelf.scripts, patterns);
         open
     }
 
-    /// Takes note of who is in it, as their files have them now.
-    pub fn meet(&mut self, cast: &Cast, shelf: &Shelf, portraits: &Portraits) {
+    /// Reads everybody in it from their files, and draws it with them.
+    pub fn read_again(&mut self, shelf: &Shelf, portraits: &Portraits, patterns: &mut Patterns) {
+        self.meet(Cast::read(&self.chat, shelf), shelf, portraits);
+        self.draw(&shelf.scripts, patterns);
+    }
+
+    /// The same when only a persona or somebody's colours changed, and no file has to be read.
+    pub fn recast(&mut self, shelf: &Shelf, portraits: &Portraits, patterns: &mut Patterns) {
+        let mut cast = std::mem::take(&mut self.cast);
+        cast.recast(&self.chat, shelf);
+        self.meet(cast, shelf, portraits);
+        self.draw(&shelf.scripts, patterns);
+        if self.reply.is_some() {
+            self.hear();
+        }
+    }
+
+    /// Takes note of who is in it.
+    fn meet(&mut self, cast: Cast, shelf: &Shelf, portraits: &Portraits) {
         self.scene = cast.scene(&self.chat, &shelf.settings);
         self.lacks = cast.lacks;
         self.check(shelf);
         let problems = cast.problems.iter().map(ToString::to_string);
         self.problem = problems.reduce(|all, one| format!("{all} {one}")).map(Into::into);
-        self.speakers = speakers(&self.chat, cast, shelf, portraits);
+        self.speakers = speakers(&self.chat, &cast, shelf, portraits);
         self.intro = intro(&self.scene.fill(&self.scene.environment.description, "description")).into();
+        self.cast = cast;
     }
 
     /// Works out whether anything can be sent.

@@ -79,6 +79,7 @@ The whole chat is one list, and it has to stay as fast as it is. Run `scroll_cos
 - Nothing in a row shrinks unless it says `shrink()`. Text that should wrap there needs it, and `wrap_anywhere()` where somebody can write a link.
 - A list to choose from is `choice.rs`, wherever it hangs. It asks for what is in it when it opens.
 - The keyboard gets to every button, as on a web page. One beside a field says `preserve_focus_on_press`, and the caret stays where it is.
+- A button that asks for another press goes through `controls::disarms`, and forgets about it once somebody goes elsewhere.
 - A window in a test isn't in front until `window_focus(true)`, `frame` takes the length of a step, and what a test changes from outside goes through `window.update`. Tests can't see that something looks wrong: take a picture, and try the real window.
 
 ## The service (`engine::service`)
@@ -87,7 +88,10 @@ The whole chat is one list, and it has to stay as fast as it is. Run `scroll_cos
 - **A reply is no part of the chat until it has ended.** Until then it is `Open::live`, drawn as the last row. Stopping, quitting and changing the library end it with what there is of it.
 - **A provider that fails before any of its reply came is asked again,** six times in about a minute. Once anything of it is there, a failure is told instead, because asking again would throw that away.
 - A chat is written down as soon as something in it changed, only the messages that did, and only over the revision it was read at. If that fails, it says so and keeps everything until the next try.
-- **The preset in use is worked on in memory** (`engine::bench`). What isn't saved counts for the next reply, waits in `unsaved.json` over a restart, and goes on top of whatever else was written to the file meanwhile. The window's fields follow it only once the engine has heard everything the window sent (`Bench::heard`), or they would undo what somebody is typing.
+- **The preset in use is worked on in memory** (`engine::bench`). What isn't saved counts for the next reply, waits in `unsaved.json` over a restart, and goes on top of whatever else was written to the file meanwhile.
+- **A persona is worked on in memory too,** and written down a moment later. A name, a description or a colour counts from the first letter, in every open chat.
+- **Fields follow the engine only once it has heard everything the window sent** (`App::order`, `App::heard`), or they would undo what somebody is typing.
+- What a model is asked that isn't a reply is an errand (`service/errands.rs`). It is stopped once nobody waits for it, and its tokens are written down like a reply's.
 - Presets and lorebooks are known by the name of their file: `library::named`.
 - **`library::backup::renew` makes the copy of a 3.x library again** and keeps what was done here since. Any new kind of file 4.0 writes has to be added to its `keep`.
 - What couldn't be read of a chat's cast is told when it opens (`Cast::problems`, `Cast::lacks`).

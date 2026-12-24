@@ -7,6 +7,7 @@ mod inspect;
 mod island;
 mod line;
 mod models;
+mod personas;
 mod preset;
 mod replies;
 

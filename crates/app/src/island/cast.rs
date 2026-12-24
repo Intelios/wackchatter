@@ -9,7 +9,7 @@ use wackchatter_engine::{Act, ChatLine, Command, Person, State, Transcript};
 use super::options::{armed, armed_pill, count, end, feet, foot, head, hovers, list, note, option, pill, sign};
 use super::{others, over, pane};
 use crate::app::App;
-use crate::controls::{QUICK, off};
+use crate::controls::{self, QUICK, off};
 use crate::faces::{Size, face};
 use crate::icons::{self, icon};
 use crate::theme::{Theme, body, display};
@@ -240,11 +240,7 @@ fn acts(app: &App, chat: &Transcript) -> El {
 
 /// Whoever goes elsewhere has thought better of it.
 fn disarms(button: El) -> El {
-    button.on_focus_change(|app: &mut App, on, _: &mut Tx| {
-        if !on {
-            app.island.cast.armed = None;
-        }
-    })
+    controls::disarms(button, |app| app.island.cast.armed = None)
 }
 
 /// Every other chat with the same character.

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+use serde_json::{Map, Value};
 use wackchatter_library::{self as library, Chats, Connection, Job, Key, Persona, Pick};
 use wackchatter_story::card::named;
 use wackchatter_story::chat::{Chat, Place, Sender};
@@ -39,6 +40,12 @@ pub(super) struct Stocked {
     pub settled: bool,
     /// What isn't saved of the preset isn't on the disk either.
     pub unsaved: bool,
+    /// What was changed about personas and isn't on the disk, by their ids.
+    pub altered: HashMap<String, Map<String, Value>>,
+    /// Why it couldn't be put there.
+    pub refused: Option<Arc<str>>,
+    /// The ids of all lorebooks.
+    pub books: Arc<[String]>,
 }
 
 /// The model picked for chats, as it was last looked up.
@@ -62,13 +69,21 @@ impl Stocked {
         let library = library::Library::open(root)?;
         Ok(Self {
             chats: library.chats()?,
+            books: library.lorebooks()?.into(),
             identity: library.identity(),
             shelf: Shelf::new(library)?,
             people: Arc::default(),
             named: None,
             settled: true,
             unsaved: false,
+            altered: HashMap::new(),
+            refused: None,
         })
+    }
+
+    /// Whether requests go into the usage log.
+    pub fn logs(&self) -> bool {
+        self.shelf.settings.get("usageLog") != Some(&false.into())
     }
 
     fn persona(&self, id: &str) -> Option<&Persona> {
@@ -213,7 +228,7 @@ impl Service {
         };
         let settings = &stock.shelf.settings;
         let persona = settings.persona().filter(|id| stock.persona(id).is_some());
-        let memory = settings.get("memoryMode").and_then(serde_json::Value::as_str).unwrap_or("classic");
+        let memory = settings.get("memoryMode").and_then(Value::as_str).unwrap_or("classic");
         let now = now();
         self.add(Chat::start(card, &character.card, persona, memory, (now, &js::date(now))))
     }
@@ -276,7 +291,6 @@ impl Service {
                 self.show();
             }
             Act::Reload => self.reload(at)?,
-            Act::Save => self.save(),
         }
         Ok(())
     }
@@ -338,10 +352,7 @@ impl Service {
     /// Reads everybody in a chat from their files, and draws it with them.
     pub(super) fn read_again(&mut self, at: usize) {
         let Some(stock) = &self.stock else { return };
-        let open = &mut self.open[at];
-        let cast = Cast::read(&open.chat, &stock.shelf);
-        open.meet(&cast, &stock.shelf, &self.portraits);
-        open.draw(&stock.shelf.scripts, &mut self.patterns);
+        self.open[at].read_again(&stock.shelf, &self.portraits, &mut self.patterns);
     }
 
     /// Has a chat as it is on the disk, with everything it is played with.
@@ -361,6 +372,7 @@ impl Service {
         if let Some(working) = working.filter(|working| !working.is_saved() && preset == Some(&*working.id)) {
             stock.shelf.working = Some(working);
         }
+        stock.remember_personas();
         self.open.remove(at);
         if chat.is_some() {
             self.open_chat(&id)?;
@@ -478,7 +490,7 @@ impl Service {
             return Err(blocked(cast.lacks, &stock.shelf).unwrap_or_else(|| "There is nothing to reply to.".into()));
         };
         let ready = Arc::new(ready);
-        let shown = stock.shelf.settings.get("revealReplies").and_then(serde_json::Value::as_str) != Some("finished");
+        let shown = stock.shelf.settings.get("revealReplies").and_then(Value::as_str) != Some("finished");
         let (streams, join) = cast.preset.as_ref().map_or((true, " "), |preset| (preset.streams(), preset.join()));
         let (join, preset) = (join.to_owned(), stock.shelf.settings.preset().map(str::to_owned));
 
@@ -545,8 +557,9 @@ impl Service {
 
     pub(super) fn ended(&mut self, number: u64, end: End) {
         // It may have been stopped, and dealt with, before its last word got here.
-        if let Some(at) = self.writing(number) {
-            self.settle(at, end);
+        match self.writing(number) {
+            Some(at) => self.settle(at, end),
+            None => self.came_back(number, end),
         }
     }
 
@@ -562,7 +575,7 @@ impl Service {
         let settled = writing.settle(end, now(), &counter);
         let open = &mut self.open[at];
         if let (Some(used), Some(stock)) = (&settled.used, &self.stock)
-            && stock.shelf.settings.get("usageLog") != Some(&false.into())
+            && stock.logs()
         {
             let whose =
                 Whose { library_id: &stock.identity, session_id: &open.chat.id, character: &open.chat.character };

@@ -11,10 +11,10 @@ use wackchatter_library::{Connection, Job, Kind as Provider};
 use wackchatter_story::draft::{Kind, Part, Setting};
 use wackchatter_story::js;
 
-use super::{dot, hint, label, value};
+use super::{dot, value};
 use crate::app::App;
 use crate::choice::Choices;
-use crate::controls::{FIELD, QUICK, field, labelled, lines, select, slider, small_switch};
+use crate::controls::{FIELD, QUICK, field, heading, hint, labelled, lines, select, slider, small_switch};
 use crate::icons::{self, icon};
 use crate::island::level;
 use crate::theme::{SETTLE, Theme, body, mono};
@@ -176,13 +176,13 @@ pub fn view(app: &App) -> El {
         .key("how it is sent")
         .w_full()
         .gap(8.0)
-        .child(label("How it’s sent", None, theme))
+        .child(heading("How it’s sent", None, theme))
         .child(model(app))
         .child(samplers)
         .child(hint(neutral, theme))
         .child(effort(app))
         .child(el().h(2.0))
-        .child(label("The request", None, theme))
+        .child(heading("The request", None, theme))
         .child(col().w_full().gap(4.0).children(request))
         .children(connection.map(|connection| of_connection(connection, theme)))
         .child(col().w_full().children(folds))
@@ -362,7 +362,7 @@ fn of_connection(connection: &Connection, theme: &Theme) -> El {
         .w_full()
         .gap(8.0)
         .mt(10.0)
-        .child(label(&connection.name, Some(aside), theme))
+        .child(heading(&connection.name, Some(aside), theme))
         .child(col().w_full().gap(4.0).child(shows).child(reports))
 }
 

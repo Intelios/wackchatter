@@ -33,6 +33,7 @@ use files::{file_in, is_junk};
 pub use journal::Journal;
 use named::Named;
 pub use personas::Persona;
+use personas::Personas;
 pub use settings::{Job, Pick, Settings};
 use wackchatter_story::js;
 use wackchatter_story::lore::Book;
@@ -144,6 +145,38 @@ impl Library {
         personas::list(&self.root.join("personas"))
     }
 
+    fn all_personas(&self) -> Personas {
+        Personas(self.root.join("personas"))
+    }
+
+    /// Writes down what changed about a persona, by what its file calls each thing. Nothing else in
+    /// the file is touched.
+    pub fn change_persona(
+        &self,
+        persona: &Persona,
+        changes: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<Persona> {
+        self.all_personas().change(persona, changes)
+    }
+
+    /// Makes a persona. The id is made up by whoever asks, and has nothing to do with the name.
+    pub fn add_persona(&self, id: &str, name: &str) -> Result<Persona> {
+        self.all_personas().add(id, name)
+    }
+
+    /// Makes another version of somebody.
+    pub fn vary_persona(&self, id: &str, of: &Persona) -> Result<Persona> {
+        self.all_personas().vary(id, of)
+    }
+
+    pub fn set_face(&self, persona: &Persona, picture: &Path) -> Result<Persona> {
+        self.all_personas().set_face(persona, picture)
+    }
+
+    pub fn remove_persona(&self, persona: &Persona) -> Result<()> {
+        self.all_personas().remove(persona)
+    }
+
     /// A preset by its id, which is its file's name without the ending.
     pub fn preset(&self, id: &str) -> Result<Option<Preset>> {
         Ok(self.preset_file(id)?.map(|(preset, _)| preset))
@@ -210,6 +243,11 @@ impl Library {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(Error::file(&path)(error)),
             _ => Ok(()),
         }
+    }
+
+    /// The ids of all lorebooks, in the order people look for them.
+    pub fn lorebooks(&self) -> Result<Vec<String>> {
+        Named { folder: self.root.join("lorebooks"), what: "lorebook" }.names()
     }
 
     /// A lorebook by its id. That is its name too, by which a card can ask for it.

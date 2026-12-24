@@ -387,6 +387,8 @@ impl Service {
             let connection = Connection { address: address.clone(), ..Connection::default() };
             let steps = self.steps.clone();
             runtime.spawn(async move {
+                // Setting up the network doesn't count, and can take longer than the server does.
+                model::prepare();
                 let asked = async { model::provider(&connection, None)?.list_offers().await };
                 let running = match tokio::time::timeout(NEAR, asked).await {
                     Ok(Ok(models)) => Running::Yes(models.len()),

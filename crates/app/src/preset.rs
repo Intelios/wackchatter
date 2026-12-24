@@ -20,10 +20,10 @@ use self::prompt::Editor;
 pub use self::prompt::over;
 use crate::app::App;
 use crate::choice::{Choices, opens};
-use crate::controls::{QUICK, scrolls};
+use crate::controls::{self, QUICK, hint, scrolls};
 use crate::icons::{self, icon};
-use crate::margin::Tool;
-use crate::theme::{GLIDE, Theme, body, display, mono};
+use crate::margin::{AFTER, BEFORE, Tool};
+use crate::theme::{GLIDE, Theme, body, display};
 
 /// What somebody is doing with it.
 ///
@@ -32,7 +32,7 @@ use crate::theme::{GLIDE, Theme, body, display, mono};
 /// the fields as well.
 #[derive(Default)]
 pub struct Preset {
-    /// How many times the engine was told to do something.
+    /// The last thing the engine was told to do with it ([`App::heard`]).
     sent: u64,
     /// What is in the field of each setting that has one.
     fields: HashMap<&'static str, TextEdit>,
@@ -65,10 +65,6 @@ enum Armed {
 const PROMPTS: &str = "prompts";
 const PAGE: &str = "preset page";
 
-/// Room beside what is in the margin, on the chat's side of it and on the window's.
-const BEFORE: f32 = 40.0;
-const AFTER: f32 = 18.0;
-
 /// What a setting is, wherever the preset doesn't say so itself.
 fn value<'a>(draft: &'a Draft, setting: &Setting) -> &'a Value {
     match draft.get(setting.key) {
@@ -91,8 +87,7 @@ fn follow(field: &mut TextEdit, number: f64, typing: bool, nearest: impl Fn(f64)
 impl App {
     /// Has the engine do something with the preset.
     fn tune(&mut self, tune: Tune) {
-        self.preset.sent += 1;
-        self.send(Command::Preset(tune));
+        self.preset.sent = self.order(Command::Preset(tune));
     }
 
     fn put(&mut self, place: impl Into<String>, value: impl Into<Value>) {
@@ -112,7 +107,7 @@ impl App {
 
     /// Takes in what became of the preset.
     pub fn tend_preset(&mut self) {
-        if self.margin.tool == Some(Tool::Preset) && self.view.bench.heard >= self.preset.sent {
+        if self.margin.tool == Some(Tool::Preset) && self.heard(self.preset.sent) {
             self.follow_preset();
         }
     }
@@ -166,11 +161,7 @@ impl App {
 
 /// Whoever goes elsewhere has thought better of it.
 fn disarms(button: El) -> El {
-    button.on_focus_change(|app: &mut App, on, _: &mut Tx| {
-        if !on {
-            app.preset.armed = None;
-        }
-    })
+    controls::disarms(button, |app| app.preset.armed = None)
 }
 
 /// The name of the preset, which is also where another one is picked.
@@ -245,19 +236,6 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
     let page = col().key(PAGE).w_full().grow(1.0).min_h(0.0).pt(16.0).pr(AFTER).pb(68.0).pl(BEFORE).gap(16.0);
     let page = page.child(prompts::context(app, width)).child(prompts::view(app)).child(sent::view(app));
     whole.child(watch_scroll_viewport(scrolls(page, theme), PROMPTS))
-}
-
-/// Names what is under it, and runs on as a line to whatever else there is to say.
-fn label(words: &str, aside: Option<String>, theme: &Theme) -> El {
-    let words = text(words.to_uppercase()).font(TextStyle { tracking: 0.8, ..mono(10.0) }).color(theme.faint);
-    let aside = aside.map(|aside| text(aside).font(mono(10.0)).color(theme.faint).nowrap());
-    let line = el().grow(1.0).min_w(8.0).h(1.0).fill(theme.line);
-    row().w_full().items_center().gap(8.0).child(words.nowrap()).child(line).children(aside)
-}
-
-/// Small print.
-fn hint(words: impl Into<String>, theme: &Theme) -> El {
-    text(words.into()).font(body(12.5, 400.0)).color(theme.faint).wrap().shrink().min_w(0.0)
 }
 
 /// A pill with only a line around it.

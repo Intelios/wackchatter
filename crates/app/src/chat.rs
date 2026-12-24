@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use rune::{Align, Cx, El, GrowthSpec, ScrollSpec, Shadow, Side, TextStyle, Tx, VirtualFill, col, el, memo, row, text};
 use rune_kit::{ScrollBar, ScrollBarStyle};
-use wackchatter_engine::{Act, Row, Transcript};
+use wackchatter_engine::{Act, Command, Row, Transcript};
 use wackchatter_story::prompt::Kind;
 
 pub use self::editor::{Edit, name as field_of};
@@ -28,9 +28,9 @@ use self::message::{Edits, Sight, Stance, Wait, piece};
 pub use self::message::{FADES, Part, Turn, Way, more_of};
 use self::plan::Place;
 pub use self::plan::Plan;
-pub use self::words::Voice;
 #[cfg(test)]
 pub use self::words::balanced;
+pub use self::words::{Voice, along_letters};
 use crate::app::App;
 use crate::controls::{off, words};
 use crate::faces::{Size, face};
@@ -203,7 +203,7 @@ fn troubles(chat: &Transcript, theme: &Theme, width: f32) -> El {
     }
     if let Some(why) = &chat.unsaved {
         let again = words("Try saving again", body(13.5, 600.0), theme.accent);
-        let again = if busy { off(again) } else { again.on_press(|app: &mut App, _: &mut Tx| app.act(Act::Save)) };
+        let again = if busy { off(again) } else { again.on_press(|app: &mut App, _: &mut Tx| app.send(Command::Save)) };
         troubles = troubles.child(trouble("This chat couldn't be saved.", why, Some(again), theme, width));
     }
     troubles

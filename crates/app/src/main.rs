@@ -7,6 +7,7 @@ mod backdrop;
 mod brands;
 mod chat;
 mod choice;
+mod colors;
 mod controls;
 mod dates;
 mod dots;
@@ -17,6 +18,7 @@ mod inspect;
 mod island;
 mod line;
 mod margin;
+mod personas;
 mod popup;
 mod preset;
 mod scenes;
@@ -29,7 +31,7 @@ mod welcome;
 use std::time::Duration;
 
 use rune::{AppSpec, Chrome, Cursor, Cx, El, FontSmoothing, col, el};
-use wackchatter_engine::Folders;
+use wackchatter_engine::{Folders, Outside};
 use wackchatter_library::Library;
 
 use crate::app::App;
@@ -53,7 +55,8 @@ fn main() {
     let mut spec = spec();
     if !headless {
         spec.setup = Some(|app, wake| {
-            let folders = Folders { cache: Library::cache_root(), usage: Library::usage_root(), ..Folders::default() };
+            let outside = Outside { early: true, ..Outside::default() };
+            let folders = Folders { cache: Library::cache_root(), usage: Library::usage_root(), outside };
             app.start(Library::default_root(), folders, wake);
         });
     }
@@ -119,6 +122,7 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
     let open = matches!(app.popup, Some(popup::Popup::Island(_)));
     let under_island = open.then(|| popup::beneath(app)).flatten();
     let menus = chat::more(app).into_iter().chain(line::over(app, cx)).chain(preset::over(app, cx));
+    let menus = menus.chain(personas::over(app)).chain(colors::over(app));
     el().w_full()
         .h_full()
         .child(backdrop::view(app, cx))

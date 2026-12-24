@@ -68,8 +68,6 @@ pub(super) struct Scales {
     /// Something was done since it was last weighed.
     pub stale: bool,
     weight: Option<Arc<Weight>>,
-    /// How many times it was told to do something, whichever library that was in.
-    pub heard: u64,
 }
 
 /// What a file that somebody picked is called, without its ending.
@@ -87,7 +85,7 @@ impl Stocked {
 impl Service {
     /// Sees which presets there are when a library is opened. There is always one to write with.
     pub(super) fn unpack_presets(&mut self) -> library::Result<()> {
-        self.scales = Scales { out: self.scales.out, heard: self.scales.heard, ..Scales::default() };
+        self.scales = Scales { out: self.scales.out, ..Scales::default() };
         let Some(stock) = &mut self.stock else { return Ok(()) };
         let library = &stock.shelf.library;
         let mut names = library.presets()?;
@@ -299,7 +297,6 @@ impl Service {
             changes: working.map(Working::changes).unwrap_or_default(),
             said: self.scales.said.clone(),
             weight: self.scales.weight.clone(),
-            heard: self.scales.heard,
         };
         self.shared.show(|view| {
             if matches!(view.library, Library::Open(_)) {

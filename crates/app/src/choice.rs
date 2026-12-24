@@ -3,7 +3,9 @@
 
 use std::rc::Rc;
 
-use rune::{Align, Cursor, Cx, El, Key, KeyEvent, ScrollSpec, Side, TextEdit, Tx, col, el, row, text, text_input};
+use rune::{
+    Align, Anim, Cursor, Cx, El, Key, KeyEvent, ScrollSpec, Side, TextEdit, Tx, col, el, row, text, text_input,
+};
 
 use crate::app::App;
 use crate::controls::FIELD;
@@ -158,6 +160,42 @@ pub fn opens(
         .on_press(move |app: &mut App, tx: &mut Tx| turn(app, tx))
 }
 
+/// A word in a sentence that can be another one, in letters this large.
+pub fn word(
+    key: &'static str,
+    label: &'static str,
+    chosen: String,
+    size: f32,
+    app: &App,
+    choices: impl Fn(&App) -> Choices + 'static,
+) -> El {
+    let theme = &app.look.theme;
+    let lit = theme.character.at(0.77, 0.15, 0.26);
+    let chevron = icon(&icons::CHEVRON_DOWN, 11.0, theme.text).opacity(0.7);
+    let word = row()
+        .items_center()
+        .gap(3.0)
+        .h(1.75 * size)
+        .pr(7.0)
+        .pl(8.0)
+        .radius(8.0)
+        .fill(if app.is_choosing(key) { lit } else { theme.accent_soft })
+        .hover_fill(lit)
+        .hover_motion(Anim::INSTANT, Anim::INSTANT)
+        .child(text(chosen.as_str()).font(body(size, 600.0)).color(theme.text).nowrap())
+        .child(chevron);
+    opens(word, key, label, &chosen, app, move |app| choices(app).in_order().at_least(230.0))
+}
+
+/// How far from the end of a chat something goes in, in words.
+pub fn deep(depth: u64) -> String {
+    match depth {
+        0 => "after the last message".into(),
+        1 => "1 message from the end".into(),
+        _ => format!("{depth} messages from the end"),
+    }
+}
+
 /// The list that is open, and what lies under it for the press beside it.
 pub fn view(app: &App, cx: &Cx<App>) -> Vec<El> {
     let Some(open) = &app.choosing else { return Vec::new() };
@@ -189,7 +227,7 @@ pub fn view(app: &App, cx: &Cx<App>) -> Vec<El> {
         if chosen {
             choice.fill(theme.accent_soft).border(1.0, theme.accent_line)
         } else {
-            choice.hover_fill(theme.hover).hover_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
+            choice.hover_fill(theme.hover).hover_motion(Anim::INSTANT, Anim::INSTANT)
         }
     });
     let list = col()

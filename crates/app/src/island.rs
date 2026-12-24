@@ -39,7 +39,7 @@ use crate::app::{App, timers};
 use crate::controls::QUICK;
 use crate::faces::{Size, face};
 use crate::icons::{self, icon};
-use crate::margin::glides;
+use crate::margin::{Tool, glides};
 use crate::popup::{Pane, Popup};
 use crate::theme::{GLIDE, Theme, body, display};
 
@@ -564,6 +564,10 @@ fn opener(key: &'static str, pane: Pane) -> El {
         .cursor(Cursor::Pointer)
         .on_focus_change(|app: &mut App, on, tx| app.visit(Place::Keyboard, on, tx))
         .on_press(move |app: &mut App, tx: &mut Tx| {
+            if pane == Pane::Persona && app.view.desk.personas.is_empty() {
+                // There is nobody to pick yet, and that is where one is made.
+                return app.open_tool(Some(Tool::Personas));
+            }
             app.open_island(pane, tx);
             // Whoever came by the keyboard goes on with it.
             if tx.press_point().is_none() {

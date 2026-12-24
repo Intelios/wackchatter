@@ -7,7 +7,10 @@ use std::time::UNIX_EPOCH;
 use serde_json::Value;
 use wackchatter_library::{Character, Persona, Settings};
 use wackchatter_story::card::{intro, named};
+use wackchatter_story::palette::Choice;
+use wackchatter_story::prompt::{PersonaPlace, Role};
 use wackchatter_story::scene::SOMEBODY;
+use wackchatter_story::tokens::Counter;
 
 use crate::open::{character, speaker};
 use crate::portrait::Portraits;
@@ -58,6 +61,16 @@ pub struct Somebody {
     pub intro: Arc<str>,
     /// The persona this is another version of, while there is one.
     pub base: Option<Arc<str>>,
+    pub description: Arc<str>,
+    /// What the description takes of every request.
+    pub tokens: usize,
+    pub place: PersonaPlace,
+    /// How deep in the chat it goes and as whose words, for when that is where it goes.
+    pub deep: (i64, Role),
+    /// The lorebook that is on with it. There may be no such book.
+    pub book: Option<Arc<str>>,
+    /// The colours that were chosen for it.
+    pub colors: Choice,
 }
 
 impl Somebody {
@@ -111,7 +124,12 @@ impl Person {
 }
 
 /// Every persona, by name.
-pub(crate) fn personas(personas: &[Persona], portraits: &Portraits, settings: &Settings) -> Vec<Somebody> {
+pub(crate) fn personas(
+    personas: &[Persona],
+    portraits: &Portraits,
+    settings: &Settings,
+    counter: &Counter,
+) -> Vec<Somebody> {
     let base = |id: &str| personas.iter().any(|one| one.id == id && one.variant_of.is_none());
     let somebody = |persona: &Persona| {
         let portrait = persona.face.as_ref().and_then(|face| portraits.known(face));
@@ -119,7 +137,13 @@ pub(crate) fn personas(personas: &[Persona], portraits: &Portraits, settings: &S
         Somebody {
             id: persona.id.as_str().into(),
             who: speaker(&persona.name, portrait, &choice, settings.dialogue_colors()),
+            colors: choice,
             label: persona.variant_label.clone(),
+            description: persona.description.as_str().into(),
+            tokens: counter.text(&persona.description),
+            place: persona.place(),
+            deep: persona.deep(),
+            book: persona.lorebook().map(Into::into),
             intro: intro(&named(beginning(&persona.description), "{{char}}", &persona.name)).into(),
             // One level deep: whoever belongs to somebody's version stands alone.
             base: persona.variant_of.as_deref().filter(|id| base(id)).map(Into::into),
@@ -147,19 +171,51 @@ pub(crate) fn with_recent(recent: &[String], personas: &[Persona], id: &str) -> 
 }
 
 /// The list with those used last at its head, in that order.
-pub fn by_use<'a>(personas: &'a [Somebody], recent: &[String]) -> Vec<&'a Somebody> {
-    let mut first: Vec<&Somebody> = Vec::new();
+pub fn by_use<'a>(personas: impl IntoIterator<Item = &'a Somebody>, recent: &[String]) -> Vec<&'a Somebody> {
+    let mut rest: Vec<&Somebody> = personas.into_iter().collect();
+    let mut first = Vec::new();
     for id in recent {
-        let found = personas.iter().find(|one| *one.id == **id);
         // One that was deleted is still on the list of recent ones.
-        first.extend(found.filter(|one| !first.iter().any(|other| other.id == one.id)));
+        if let Some(at) = rest.iter().position(|one| *one.id == **id) {
+            first.push(rest.remove(at));
+        }
     }
-    let rest = personas.iter().filter(|one| !first.iter().any(|other| other.id == one.id)).collect::<Vec<_>>();
-    first.into_iter().chain(rest).collect()
+    first.extend(rest);
+    first
+}
+
+/// What somebody looks for among the characters: words, and tags after a `#`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Sought {
+    words: String,
+    tags: Vec<String>,
+}
+
+impl Sought {
+    /// `#vampire seraph` is a seraph who is tagged as a vampire. A `#` on its own, or inside a word,
+    /// is only a letter.
+    pub fn read(query: &str) -> Self {
+        let query = query.to_lowercase();
+        let (tags, words): (Vec<&str>, Vec<&str>) =
+            query.split_whitespace().partition(|word| word.len() > 1 && word.starts_with('#'));
+        Self { words: words.join(" "), tags: tags.into_iter().map(|tag| tag[1..].to_owned()).collect() }
+    }
+
+    /// Whether this is somebody who is looked for. Whoever looks for nothing finds everybody.
+    pub fn finds(&self, person: &Person) -> bool {
+        let tags: Vec<String> = person.facts.tags.iter().map(|tag| tag.to_lowercase()).collect();
+        let tagged = |wanted: &str| tags.iter().any(|tag| tag.contains(wanted));
+        self.tags.iter().all(|tag| tagged(tag))
+            && (person.who.name.to_lowercase().contains(&self.words)
+                || person.facts.creator.to_lowercase().contains(&self.words)
+                || tagged(&self.words))
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use wackchatter_story::tokens::Encoding;
+
     use super::*;
 
     fn persona(id: &str, name: &str, of: Option<&str>, label: Option<&str>) -> Persona {
@@ -188,7 +244,7 @@ mod tests {
         let many: Vec<String> = (0..RECENT).map(|n| n.to_string()).collect();
         assert_eq!(with_recent(&many, &all, "ada").len(), RECENT);
 
-        let all = personas(&all, &Portraits::new(None), &Settings::default());
+        let all = personas(&all, &Portraits::new(None), &Settings::default(), &Counter::new(Encoding::Cl100k));
         assert_eq!(all.iter().map(Somebody::title).collect::<Vec<_>>(), ["Ada", "Ada (At sea)", "Bo", "Cy (Lost)"]);
         assert_eq!((all[1].base.as_deref(), all[3].base.as_deref()), (Some("ada"), None));
         let ids = |recent: &[&str]| {
@@ -197,5 +253,17 @@ mod tests {
         };
         assert_eq!(ids(&["bo", "deleted", "bo"]), ["bo", "ada", "sea", "lost"]);
         assert_eq!(ids(&[]), ["ada", "sea", "bo", "lost"]);
+    }
+
+    #[test]
+    fn a_character_is_found_by_name_maker_and_tag() {
+        let facts = Facts { creator: "Ink & Co".into(), tags: vec!["Vampire".into(), "C#".into()], ..Facts::default() };
+        let who = Arc::new(Speaker { name: "Seraph Vale".into(), ..Speaker::default() });
+        let person = Person { card: "a.png".into(), who, intro: "".into(), facts: Arc::new(facts) };
+        let finds = |query: &str| Sought::read(query).finds(&person);
+        assert!(
+            ["", "  ", "seraph", "RAPH v", "ink", "vamp", "#vampire", "#VAMP seraph", "c#", "#"].into_iter().all(finds)
+        );
+        assert!(!["#ink", "#vampire bo", "#elf", "seraph  #x"].into_iter().any(finds));
     }
 }

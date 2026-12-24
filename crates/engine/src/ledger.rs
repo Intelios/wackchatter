@@ -15,9 +15,10 @@ use wackchatter_story::random::Random;
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub(crate) struct Whose<'a> {
     pub library_id: &'a str,
-    /// The chat.
+    /// The chat, or whatever else a few requests belong to together.
     pub session_id: &'a str,
-    /// The name of the card's file.
+    /// The name of the card's file, in a chat with somebody.
+    #[serde(skip_serializing_if = "str::is_empty")]
     pub character: &'a str,
 }
 

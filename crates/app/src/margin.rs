@@ -7,6 +7,7 @@ use crate::app::{App, timers};
 use crate::controls::QUICK;
 use crate::icons::{self, icon};
 use crate::inspect;
+use crate::personas;
 use crate::preset;
 use crate::settings;
 use crate::theme::{COLUMN, GLIDE, SETTLE, body, display};
@@ -16,6 +17,7 @@ use wackchatter_engine::Library;
 /// What can stand there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
+    Personas,
     Preset,
     Settings,
     Inspect,
@@ -32,17 +34,19 @@ pub enum Side {
 impl Tool {
     /// In the order the wings have them.
     pub fn all() -> impl Iterator<Item = Self> {
-        [Self::Preset, Self::Settings, Self::Inspect].into_iter()
+        [Self::Personas, Self::Preset, Self::Settings, Self::Inspect].into_iter()
     }
 
     pub const fn side(self) -> Side {
         match self {
+            Self::Personas => Side::Left,
             Self::Preset | Self::Settings | Self::Inspect => Side::Right,
         }
     }
 
     pub const fn name(self) -> &'static str {
         match self {
+            Self::Personas => "Personas",
             Self::Preset => "Preset",
             Self::Settings => "Settings",
             Self::Inspect => "Inspect",
@@ -51,6 +55,7 @@ impl Tool {
 
     pub const fn sign(self) -> &'static Icon {
         match self {
+            Self::Personas => &icons::PERSONA,
             Self::Preset => &icons::SLIDERS,
             Self::Settings => &icons::GEAR,
             Self::Inspect => &icons::INSPECT,
@@ -118,7 +123,7 @@ impl App {
     /// Whether there is anything for a tool to show.
     pub fn has(&self, tool: Tool) -> bool {
         match tool {
-            Tool::Preset | Tool::Settings => matches!(self.view.library, Library::Open(_)),
+            Tool::Personas | Tool::Preset | Tool::Settings => matches!(self.view.library, Library::Open(_)),
             Tool::Inspect => self.view.chat.is_some(),
         }
     }
@@ -133,6 +138,7 @@ impl App {
         match self.margin.tool {
             Some(Tool::Settings) => self.leave_settings(),
             Some(Tool::Preset) => self.leave_preset(),
+            Some(Tool::Personas) => self.leave_personas(),
             _ => {}
         }
         self.make_room(|margin| (margin.tool, margin.wide) = (tool, false));
@@ -202,6 +208,9 @@ pub fn glides(what: El, from: &Live<[f32; 2]>) -> El {
 
 /// Room beside the chat's columns.
 pub const BESIDE: f32 = 32.0;
+/// Room beside what is in the margin, on the chat's side of it and on the window's.
+pub const BEFORE: f32 = 40.0;
+pub const AFTER: f32 = 18.0;
 
 /// Where a column in the middle of this much room begins, and how wide it is.
 pub fn column(room: f32, widest: f32) -> (f32, f32) {
@@ -214,6 +223,7 @@ pub fn view(app: &App, cx: &Cx<App>) -> Option<El> {
     let theme = &app.look.theme;
     let shade = theme.character.at(0.11, 0.02, 0.82);
     let (about, content) = match tool {
+        Tool::Personas => (personas::about(app), personas::view(app)),
         Tool::Preset => (preset::about(app), preset::view(app, cx)),
         Tool::Settings => (settings::about(app), settings::view(app)),
         Tool::Inspect => (inspect::about(app), inspect::view(app, cx)),
@@ -222,7 +232,8 @@ pub fn view(app: &App, cx: &Cx<App>) -> Option<El> {
         Tool::Preset => preset::title(app),
         _ => {
             let font = TextStyle { tracking: -0.48, line_height: 33.6, ..display(32.0, 750.0) };
-            text(tool.name()).font(font).color(theme.text).truncate()
+            let title = if tool == Tool::Personas { personas::title(app) } else { tool.name().to_owned() };
+            text(title).font(font).color(theme.text).truncate()
         }
     };
     let title = col()

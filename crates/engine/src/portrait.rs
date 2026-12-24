@@ -13,7 +13,7 @@ use wackchatter_story::color::Rgb;
 use wackchatter_story::palette::Palette;
 
 /// Enough for the largest circle there is, on a Retina screen.
-const SIDE: u32 = 160;
+const SIDE: u32 = 184;
 /// Colours are read from a copy this long on its longer side, as in 3.x.
 const COLOURS: u32 = 96;
 
@@ -139,7 +139,7 @@ struct Kept {
 }
 
 /// Counted up when a square is made differently, so that old ones aren't used.
-const MADE: u32 = 2;
+const MADE: u32 = 3;
 
 impl Kept {
     /// One file for each picture, whichever version of it that is.
@@ -209,8 +209,8 @@ mod tests {
     #[test]
     fn a_tall_picture_keeps_its_top() {
         let portrait = Portrait::decode(&picture(320, 640)).unwrap().picture;
-        assert_eq!(portrait.size(), (160, 160));
-        // Scaled to 160 by 320, so the last row is half the way down.
+        assert_eq!(portrait.size(), (SIDE, SIDE));
+        // Scaled to be twice as tall as that, so the last row is half the way down.
         let greys = portrait.rgba();
         let (first, last) = (greys[0], greys[greys.len() - 4]);
         assert!(first <= 1 && (125..=128).contains(&last), "{first} to {last}");
@@ -219,7 +219,7 @@ mod tests {
     #[test]
     fn a_small_or_wide_picture_isnt_stretched() {
         assert_eq!(Portrait::decode(&picture(50, 80)).unwrap().picture.size(), (50, 50));
-        assert_eq!(Portrait::decode(&picture(800, 200)).unwrap().picture.size(), (160, 160));
+        assert_eq!(Portrait::decode(&picture(800, 200)).unwrap().picture.size(), (SIDE, SIDE));
         assert!(Portrait::decode(b"not a picture").is_err());
     }
 

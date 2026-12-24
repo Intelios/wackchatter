@@ -100,7 +100,7 @@ impl Home {
     pub fn folders(&self) -> Folders {
         // Nobody outside the test is ever asked anything.
         let nearby = vec![("Next door".to_owned(), self.provider.address.clone())];
-        let outside = Outside { almanac: Some(self.provider.address.clone()), nearby };
+        let outside = Outside { almanac: Some(self.provider.address.clone()), nearby, ..Outside::default() };
         Folders { cache: Some(self.folder.path().join("cache")), usage: Some(self.folder.path().join("home")), outside }
     }
 
@@ -222,6 +222,7 @@ impl Provider {
         Self { address, requests }
     }
 
+    #[track_caller]
     pub fn asked(&self) -> Asked {
         self.requests.recv_timeout(PATIENCE).expect("nothing was asked")
     }

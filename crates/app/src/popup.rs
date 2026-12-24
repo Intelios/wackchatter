@@ -28,6 +28,8 @@ pub enum Popup {
     EditCommands,
     /// What goes with every reply of the chat.
     Guides,
+    /// The ways to make a persona.
+    NewPersona,
 }
 
 /// What the island opens on.

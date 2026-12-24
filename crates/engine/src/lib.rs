@@ -23,11 +23,12 @@ mod transcript;
 
 pub use background::Background;
 pub use bench::{Bench, Share, Weight};
-pub use people::{Facts, Person, Somebody, by_use};
+pub use people::{Facts, Person, Somebody, Sought, by_use};
 pub use pieces::Pieces;
 pub use portrait::Portrait;
 pub use service::{
-    Act, Change, ChatLine, Choose, Command, Desk, Engine, Folders, Library, Outside, Picked, State, Tune, View,
+    Act, Change, ChatLine, Choose, Command, Desk, Engine, Folders, Library, Outside, Picked, Recast, Sketching, State,
+    Tune, View,
 };
 pub use transcript::{
     Again, Cached, Drafted, Ending, HiddenBy, Live, Prompt, Reasoning, Row, Speaker, Stage, Transcript,

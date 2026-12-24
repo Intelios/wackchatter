@@ -30,8 +30,6 @@ pub struct Bench {
     pub said: Option<Arc<str>>,
     /// What the next request would take, while somebody wants to know.
     pub weight: Option<Arc<Weight>>,
-    /// How many times it was told to do something. Whoever told it knows by this whether all of that is in here.
-    pub heard: u64,
 }
 
 /// What a request takes, in tokens.

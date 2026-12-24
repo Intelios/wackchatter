@@ -77,11 +77,22 @@ impl Cast {
             _ => None,
         };
         (cast.character, cast.preset) = (cast.found(character), cast.found(preset));
-        if let Sender::Persona(id) = chat.persona() {
-            cast.persona = shelf.personas.iter().find(|persona| persona.id == id).cloned();
-        }
+        cast.recast(chat, shelf);
         cast.books = cast.lorebooks(shelf);
         cast
+    }
+
+    /// A character with nobody across from them, for whatever isn't a chat.
+    pub(crate) fn alone(character: Character, preset: Option<Arc<Preset>>) -> Self {
+        Self { character: Some(character), preset, ..Self::default() }
+    }
+
+    /// Takes in what has become of your persona. The files stay closed.
+    pub(crate) fn recast(&mut self, chat: &Chat, shelf: &Shelf) {
+        self.persona = match chat.persona() {
+            Sender::Persona(id) => shelf.personas.iter().find(|persona| persona.id == id).cloned(),
+            _ => None,
+        };
     }
 
     fn found<T>(&mut self, read: Result<Option<T>>) -> Option<T> {

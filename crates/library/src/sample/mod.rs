@@ -25,6 +25,8 @@ pub const LAMP_ROOM: &str = "lamp-room";
 pub const FERRY_LOG: &str = "ferry-log";
 /// As long as a long chat gets: 600 messages.
 pub const LONG: &str = "long-watch";
+/// A lorebook of its own, which nothing in the library uses.
+pub const CAUSEWAY: &str = "The causeway";
 /// Longer than any chat gets: 10,000 messages.
 pub const ENDLESS: &str = "endless-watch";
 
@@ -79,6 +81,8 @@ pub fn write(root: &Path, endless: bool) -> Result<Library> {
         }
     }
 
+    let causeway = serde_json::to_string_pretty(&causeway()).unwrap_or_default();
+    save(&folder("lorebooks")?.join(format!("{CAUSEWAY}.json")), causeway.as_bytes())?;
     save(&folder("backgrounds")?.join("harbour.png"), &harbour(640, 360))?;
     let long_evenings = Preset::read(preset()).unwrap_or_default();
     save(&folder("presets")?.join(format!("{LONG_EVENINGS}.json")), long_evenings.to_json().as_bytes())?;
@@ -130,6 +134,57 @@ fn settings() -> Value {
         ],
         "variables": {}
     })
+}
+
+/// A lorebook as SillyTavern writes one, with an entry of every kind.
+fn causeway() -> Value {
+    let entry = |uid: u32, comment: &str, key: &[&str], content: &str, more: Value| {
+        let mut entry = json!({
+            "uid": uid, "key": key, "keysecondary": [], "comment": comment, "content": content, "constant": false,
+            "vectorized": false, "selective": true, "selectiveLogic": 0, "addMemo": true, "order": 100,
+            "position": 0, "disable": false, "excludeRecursion": false, "preventRecursion": false,
+            "delayUntilRecursion": false, "probability": 100, "useProbability": true, "depth": 4, "group": "",
+            "groupOverride": false, "groupWeight": 100, "scanDepth": null, "caseSensitive": null,
+            "matchWholeWords": null, "useGroupScoring": null, "automationId": "", "role": null, "sticky": 0,
+            "cooldown": 0, "delay": 0, "displayIndex": uid
+        });
+        for (key, value) in more.as_object().into_iter().flatten() {
+            entry[key] = value.clone();
+        }
+        entry
+    };
+    let entries = [
+        entry(
+            0,
+            "The causeway",
+            &["causeway", "/cross(es|ing)?/i"],
+            "It is dry for three hours, twice a day. Nobody runs on it.",
+            json!({}),
+        ),
+        entry(
+            1,
+            "Tide tables",
+            &["tide", "tides"],
+            "They hang by every door in the village, and are wrong by ten minutes.",
+            json!({ "keysecondary": ["high", "spring"], "order": 40 }),
+        ),
+        entry(
+            2,
+            "What everyone knows",
+            &[],
+            "The light has never once gone out.",
+            json!({ "constant": true, "position": 4, "depth": 2, "role": 0 }),
+        ),
+        entry(
+            3,
+            "The old ferry",
+            &["old ferry"],
+            "It lies under the third marker. On a clear day you can see the rail.",
+            json!({ "disable": true }),
+        ),
+    ];
+    let entries: serde_json::Map<_, _> = entries.into_iter().map(|entry| (entry["uid"].to_string(), entry)).collect();
+    json!({ "entries": entries })
 }
 
 /// Her greetings are the takes on the first message of [`LAMP_ROOM`].

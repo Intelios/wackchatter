@@ -2,7 +2,7 @@
 //! memory, notes and guidance. Those belong to a chat or to the app, and say themselves where they
 //! go.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use super::Role;
 use crate::chat;
@@ -82,10 +82,35 @@ impl PersonaPlace {
         match text(persona, "position") {
             Some("topAuthorNote") => Self::NoteTop,
             Some("bottomAuthorNote") => Self::NoteBottom,
-            Some("atDepth") => Self::Depth(depth(persona, "depth", 2), role(persona, "role")),
+            Some("atDepth") => {
+                let (depth, role) = Self::deep(persona);
+                Self::Depth(depth, role)
+            }
             Some("none") => Self::Nowhere,
             _ => Self::Prompt,
         }
+    }
+
+    /// How deep in the chat a saved persona goes, and as whose words. It stays written down while
+    /// the persona goes somewhere else.
+    pub fn deep(persona: &Value) -> (i64, Role) {
+        (depth(persona, "depth", 2), role(persona, "role"))
+    }
+
+    /// What a saved persona says of it.
+    pub fn write(self) -> Map<String, Value> {
+        let position = match self {
+            Self::Prompt => "inPrompt",
+            Self::NoteTop => "topAuthorNote",
+            Self::NoteBottom => "bottomAuthorNote",
+            Self::Depth(..) => "atDepth",
+            Self::Nowhere => "none",
+        };
+        let mut persona = Map::from_iter([("position".to_owned(), position.into())]);
+        if let Self::Depth(depth, role) = self {
+            persona.extend([("depth".to_owned(), depth.into()), ("role".to_owned(), role.name().into())]);
+        }
+        persona
     }
 }
 

@@ -396,6 +396,13 @@ fn preset_level(effort: Effort, listing: Option<&Listing>) -> Option<Level> {
     Some(nearest(&levels, wanted).unwrap_or(wanted))
 }
 
+/// Sets up the network, so that nobody's first message waits for it. All connections share it.
+pub(crate) fn prepare() {
+    let nobody = Connection { address: "http://localhost".into(), ..Connection::default() };
+    // Whoever needs it will hear why it can't be done.
+    let _ = provider(&nobody, None).and_then(|nobody| nobody.prepare());
+}
+
 /// What a connection is reached through.
 pub(crate) fn provider(connection: &Connection, key: Option<&Key>) -> Result<HttpProvider, String> {
     let Connection { kind, address, routing, headers, .. } = connection;

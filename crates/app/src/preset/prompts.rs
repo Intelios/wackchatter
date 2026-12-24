@@ -9,9 +9,9 @@ use wackchatter_engine::inspect::Source;
 use wackchatter_story::draft::{Part, Prompt};
 use wackchatter_story::random::Random;
 
-use super::{PAGE, PROMPTS, dot, end, ghost, label};
+use super::{PAGE, PROMPTS, dot, end, ghost};
 use crate::app::App;
-use crate::controls::{QUICK, small_switch};
+use crate::controls::{QUICK, heading, small_switch};
 use crate::icons::{self, icon};
 use crate::inspect::{grouped, tone};
 use crate::popup::shadow;
@@ -171,7 +171,7 @@ pub fn view(app: &App) -> El {
         .key("what is sent")
         .w_full()
         .gap(8.0)
-        .child(label("What’s sent", Some(format!("{on} of {} on", sent.count())), theme))
+        .child(heading("What’s sent", Some(format!("{on} of {} on", sent.count())), theme))
         .child(list)
         .child(row().w_full().flex_wrap().gap(6.0).child(add("Prompt", false)).child(notes))
 }

@@ -6,6 +6,7 @@
 //! It also says which settings were made here, and not in the 3.x it was copied from. Those stay
 //! when the copy is renewed.
 
+mod colors;
 mod models;
 
 use std::fs;
@@ -13,10 +14,9 @@ use std::path::Path;
 
 use serde_json::{Map, Value};
 use wackchatter_story::macros::{Variables, read_variables};
-use wackchatter_story::palette::{Choice, Treatment};
 use wackchatter_story::prompt::Guidance;
 use wackchatter_story::regex::Script;
-use wackchatter_story::{color, js, lore};
+use wackchatter_story::{js, lore};
 
 pub use self::models::{Job, Pick};
 use crate::{Error, Result, files};
@@ -77,7 +77,7 @@ impl Settings {
     /// Takes over everything that was changed here in `other`.
     pub(crate) fn keep(&mut self, other: &Self) {
         for name in other.noted() {
-            if self.keep_connection(name, other) {
+            if self.keep_connection(name, other) || self.keep_color(name, other) {
                 continue;
             }
             if let Some(value) = other.get(name) {
@@ -123,6 +123,11 @@ impl Settings {
         self.texts("recentPersonaIds").map(str::to_owned).collect()
     }
 
+    /// The tags of cards nobody wants to see.
+    pub fn hidden_tags(&self) -> impl Iterator<Item = &str> {
+        self.texts("hiddenTags")
+    }
+
     pub fn preset(&self) -> Option<&str> {
         self.text("presetId")
     }
@@ -154,45 +159,5 @@ impl Settings {
     pub fn regex_scripts(&self) -> Vec<Script> {
         let scripts = self.get("regexScripts").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
         scripts.iter().map(|raw| Script::read(raw, raw.get("id").and_then(Value::as_str).unwrap_or_default())).collect()
-    }
-
-    /// Whether speech is coloured at all.
-    pub fn dialogue_colors(&self) -> bool {
-        let on = self.get("dialogueColors").and_then(|colors| colors.get("enabled"));
-        on.and_then(Value::as_bool).unwrap_or(true)
-    }
-
-    /// How a character's speech is coloured, and their light in the background.
-    pub fn character_color(&self, avatar: &str) -> Choice {
-        self.color("characters", avatar)
-    }
-
-    pub fn persona_color(&self, id: &str) -> Choice {
-        self.color("personas", id)
-    }
-
-    fn color(&self, group: &str, key: &str) -> Choice {
-        let color = |hex: &Value| hex.as_str().and_then(color::from_hex);
-        let treatment = |raw: &Value, key: &str| match raw.get(key).and_then(Value::as_str) {
-            Some("gradient") => Treatment::Gradient,
-            Some("off") => Treatment::Off,
-            _ => Treatment::Solid,
-        };
-        match self.get("dialogueColors").and_then(|colors| colors.get(group)?.get(key)) {
-            // Before there were palettes: one colour for both, or none for speech.
-            Some(hex @ Value::String(_)) => Choice { colors: color(hex).map(|color| vec![color]), ..Choice::default() },
-            Some(Value::Null) => Choice { speech: Treatment::Off, ..Choice::default() },
-            Some(raw @ Value::Object(_)) => {
-                let colors = raw.get("colors").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
-                let colors: Vec<_> = colors.iter().filter_map(color).collect();
-                let picked = raw.get("source").and_then(Value::as_str) == Some("custom") && !colors.is_empty();
-                Choice {
-                    aura: treatment(raw, "aura"),
-                    speech: treatment(raw, "dialogue"),
-                    colors: picked.then_some(colors),
-                }
-            }
-            _ => Choice::default(),
-        }
     }
 }
