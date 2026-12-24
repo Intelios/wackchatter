@@ -1,4 +1,4 @@
-//! A message's blocks, spaced the way 3.x's page spaced them.
+//! A text's blocks, spaced the way 3.x's page spaced them: a message's, and what is on a card.
 //!
 //! In a page the room between two blocks isn't added up: it is the larger of what each asks for,
 //! and what the first thing in a quote or a list asks for above it counts for the whole of it.
@@ -15,31 +15,33 @@ use crate::theme::Theme;
 
 /// What a message is written in.
 pub const PROSE: TextStyle = TextStyle { line_height: 26.88, ..TextStyle::new(16.0, 400.0) };
-const TABLE: TextStyle = TextStyle { line_height: 21.84, ..TextStyle::new(13.0, 400.0) };
-const PREFORMATTED: TextStyle =
-    TextStyle { family: Family::Mono, line_height: PROSE.line_height, ..TextStyle::new(13.0, 400.0) };
+/// How large a table and code are beside what is around them.
+const SMALLER: f32 = 13.0 / PROSE.size;
 
-/// Under a paragraph, even the last.
-const PARAGRAPH: f32 = 11.2;
-/// Under a quote, and beside it: its bar and the room after that.
+/// Beside a quote: its bar and the room after that.
 const QUOTE: f32 = 12.0;
 const QUOTE_BAR: f32 = 2.0;
-const CODE: f32 = 16.0;
 const CODE_PAD: f32 = 12.0;
-const RULE: f32 = 8.0;
 /// Room in a table's cell, beside the text and above and below it.
 const CELL: [f32; 2] = [8.0, 4.0];
 
 /// What the name of each of a message's texts starts with.
 pub const MESSAGE: char = 't';
 
-/// How lists are set.
+/// How much room blocks ask for above them and below.
 #[derive(Clone, Copy, Debug)]
-pub struct Lists {
+struct Rooms {
+    /// Under a paragraph, and whether that is so under the last one too.
+    paragraph: f32,
+    always: bool,
+    /// For a list on its own, and for one inside another.
+    list: [f32; 2],
+    inner: [f32; 2],
+    quote: [f32; 2],
+    /// How far in a list's text begins.
     indent: f32,
-    /// Room above and below, for one on its own and for one inside another.
-    around: [f32; 2],
-    inside: [f32; 2],
+    /// In place of all that, there is this much between any two, and nothing between what is in them.
+    even: Option<f32>,
 }
 
 /// What some blocks come after.
@@ -54,8 +56,9 @@ pub enum After<'b> {
 #[derive(Clone, Copy)]
 pub struct Setting<'a> {
     pub pen: Pen<'a>,
-    pub lists: Lists,
+    rooms: Rooms,
     /// What text is in unless it is something special.
+    prose: TextStyle,
     pub color: Color,
     /// More is still coming at the end of it.
     pub growing: bool,
@@ -68,7 +71,17 @@ impl<'a> Setting<'a> {
     pub fn message(theme: &'a Theme, voice: &'a Voice, texts: &'a Cell<usize>) -> Self {
         Self {
             pen: Pen { theme, voice, strong: 700.0 },
-            lists: Lists { indent: 40.0, around: [16.0, 16.0], inside: [0.0, 0.0] },
+            rooms: Rooms {
+                // The rule that takes it from the last one was the weaker of two.
+                paragraph: 11.2,
+                always: true,
+                list: [16.0, 16.0],
+                inner: [0.0, 0.0],
+                quote: [0.0, QUOTE],
+                indent: 40.0,
+                even: None,
+            },
+            prose: PROSE,
             color: theme.soft,
             growing: false,
             texts,
@@ -78,14 +91,29 @@ impl<'a> Setting<'a> {
 
     /// Reasoning takes up less room.
     pub fn reasoning(theme: &'a Theme, voice: &'a Voice, texts: &'a Cell<usize>) -> Self {
-        Self {
-            pen: Pen { theme, voice, strong: 600.0 },
-            lists: Lists { indent: 18.0, around: [0.0, 8.0], inside: [0.0, 8.0] },
-            color: theme.soft,
-            growing: false,
-            texts,
-            name: 'r',
-        }
+        let message = Self::message(theme, voice, texts);
+        let rooms = Rooms { indent: 18.0, list: [0.0, 8.0], inner: [0.0, 8.0], ..message.rooms };
+        Self { pen: Pen { strong: 600.0, ..message.pen }, rooms, name: 'r', ..message }
+    }
+
+    /// Something off a card, in letters this large with lines this far apart.
+    pub fn card(theme: &'a Theme, size: f32, leading: f32, texts: &'a Cell<usize>) -> Self {
+        let message = Self::message(theme, &Voice::Plain, texts);
+        let rooms = Rooms {
+            paragraph: 8.0,
+            always: false,
+            list: [0.0, 8.0],
+            inner: [0.0, 8.0],
+            quote: [size, size],
+            ..message.rooms
+        };
+        let prose = TextStyle { line_height: size * leading, ..TextStyle::new(size, 400.0) };
+        Self { rooms, prose, name: 'c', ..message }
+    }
+
+    /// The same with this much between any two blocks, whatever they are.
+    pub fn even(self, room: f32) -> Self {
+        Self { rooms: Rooms { even: Some(room), ..self.rooms }, ..self }
     }
 
     /// For one of several blocks. Only the last of them grows.
@@ -102,21 +130,25 @@ impl<'a> Setting<'a> {
     /// message asks for none above it, and the last for none below: whatever `own` room it has is
     /// left out.
     fn room(&self, block: &Block, deep: usize, own: [bool; 2]) -> [f32; 2] {
+        let (rooms, size) = (&self.rooms, self.prose.size);
+        if rooms.even.is_some() {
+            return [0.0; 2];
+        }
         let of = |blocks: &[Block], deep: usize| {
             let room = |block: Option<&Block>| block.map_or([0.0; 2], |block| self.room(block, deep, [true; 2]));
             [room(blocks.first())[0], room(blocks.last())[1]]
         };
         let (asks, within) = match block {
-            // A last paragraph keeps its room: 3.x's rule for it was the stronger one.
-            Block::Paragraph(_) => return [0.0, PARAGRAPH],
+            Block::Paragraph(_) if rooms.always => return [0.0, rooms.paragraph],
+            Block::Paragraph(_) => ([0.0, rooms.paragraph], [0.0; 2]),
             Block::Line(_) | Block::Table(_) | Block::Heading(..=4, _) => ([0.0; 2], [0.0; 2]),
-            Block::Heading(5, _) => ([22.18; 2], [0.0; 2]),
-            Block::Heading(..) => ([24.98; 2], [0.0; 2]),
-            Block::Code(_) => ([CODE; 2], [0.0; 2]),
-            Block::Rule => ([RULE; 2], [0.0; 2]),
-            Block::Quote(blocks) => ([0.0, QUOTE], of(blocks, deep)),
+            Block::Heading(5, _) => ([1.3861 * size; 2], [0.0; 2]),
+            Block::Heading(..) => ([1.5611 * size; 2], [0.0; 2]),
+            Block::Code(_) => ([size; 2], [0.0; 2]),
+            Block::Rule => ([size / 2.0; 2], [0.0; 2]),
+            Block::Quote(blocks) => (rooms.quote, of(blocks, deep)),
             Block::List(list) => {
-                let asks = if deep == 0 { self.lists.around } else { self.lists.inside };
+                let asks = if deep == 0 { rooms.list } else { rooms.inner };
                 let item = |item: Option<&Item>| item.map_or([0.0; 2], |item| of(&item.blocks, deep + 1));
                 (asks, [item(list.items.first())[0], item(list.items.last())[1]])
             }
@@ -140,10 +172,10 @@ impl<'a> Setting<'a> {
             let last = last && n + 1 == blocks.len();
             let [asks, below] = self.room(block, 0, [!top, !last]);
             drawn.push(self.part(last).block(block, 0, width).mt(asks.max(above)));
-            (above, top) = (below, false);
+            (above, top) = (self.rooms.even.unwrap_or(below), false);
         }
         if last && self.growing && blocks.is_empty() {
-            drawn.push(self.text(&Words::default(), PROSE).mt(above));
+            drawn.push(self.text(&Words::default(), self.prose).mt(above));
         }
         drawn
     }
@@ -163,9 +195,9 @@ impl<'a> Setting<'a> {
 
     fn block(&self, block: &Block, deep: usize, width: f32) -> El {
         match block {
-            Block::Paragraph(words) => self.text(words, PROSE).copy_breaks(2, 2),
-            Block::Line(words) => self.text(words, PROSE),
-            Block::Heading(depth, words) => self.text(words, heading(*depth)).copy_breaks(2, 2),
+            Block::Paragraph(words) => self.text(words, self.prose).copy_breaks(2, 2),
+            Block::Line(words) => self.text(words, self.prose),
+            Block::Heading(depth, words) => self.text(words, heading(*depth, self.prose)).copy_breaks(2, 2),
             Block::Code(code) => self.code(code),
             Block::Quote(blocks) => {
                 let quote = Self { color: self.pen.theme.muted, ..*self };
@@ -207,8 +239,9 @@ impl<'a> Setting<'a> {
     fn code(&self, code: &str) -> El {
         let theme = self.pen.theme;
         let length = code.len();
-        let code = text(code).font(PREFORMATTED).color(self.color).nowrap().by_line();
-        let code = self.end(code, length, PREFORMATTED);
+        let style = TextStyle { family: Family::Mono, size: self.prose.size * SMALLER, ..self.prose };
+        let code = text(code).font(style).color(self.color).nowrap().by_line();
+        let code = self.end(code, length, style);
         col()
             .w_full()
             .radius(10.0)
@@ -235,16 +268,17 @@ impl<'a> Setting<'a> {
     }
 
     fn item(&self, item: &Item, number: Option<u32>, deep: usize, width: f32) -> El {
-        /// How far left of the text a mark's middle is, and how far down the line.
-        const MARK: [f32; 2] = [14.5, 14.9];
+        // How far left of the text a mark's middle is, and how far down the line.
+        let (size, leading) = (self.prose.size, self.prose.line_height);
+        let place = [0.906 * size, leading / 2.0 + 0.091 * size];
         // The hollow one has its line around it, not in it.
         let across = if deep == 1 { 6.0 } else { 5.0 };
-        let indent = self.lists.indent;
+        let indent = self.rooms.indent;
         let mark = match number {
             Some(number) => {
                 // The space after it is part of it, and a long one runs out to the left.
                 const SPARE: f32 = 80.0;
-                let number = text(format!("{number}.\u{a0}")).font(tabular(PROSE)).color(self.color).nowrap();
+                let number = text(format!("{number}.\u{a0}")).font(tabular(self.prose)).color(self.color).nowrap();
                 row().absolute(-SPARE, 0.0).w(SPARE + indent).justify_end().child(number)
             }
             None => {
@@ -254,13 +288,13 @@ impl<'a> Setting<'a> {
                     1 => mark.radius(across / 2.0).border(1.0, self.color),
                     _ => mark.fill(self.color),
                 };
-                mark.absolute(indent - MARK[0] - across / 2.0, MARK[1] - across / 2.0)
+                mark.absolute(indent - place[0] - across / 2.0, place[1] - across / 2.0)
             }
         };
         let mut blocks = self.inside(&item.blocks, deep + 1, width - indent);
         let mut boxed = None;
         if let Some(ticked) = item.ticked {
-            boxed = Some(tick(ticked).absolute(indent + 4.0, 6.0));
+            boxed = Some(tick(ticked).absolute(indent + 4.0, (leading - 14.88) / 2.0));
             if let Some(Block::Line(_) | Block::Paragraph(_)) = item.blocks.first()
                 && let Some(first) = blocks.first_mut()
             {
@@ -268,12 +302,14 @@ impl<'a> Setting<'a> {
                 first.set_text_indent(24.2);
             }
         }
-        col().w_full().min_h(PROSE.line_height).pl(indent).child(mark).children(boxed).children(blocks)
+        col().w_full().min_h(leading).pl(indent).child(mark).children(boxed).children(blocks)
     }
 
     fn table(&self, rows: &[Vec<Words>], width: f32) -> El {
         let theme = self.pen.theme;
-        let style = |row: usize| if row == 0 { TextStyle { weight: 700.0, ..TABLE } } else { TABLE };
+        let [size, line_height] = [self.prose.size, self.prose.line_height].map(|full| full * SMALLER);
+        let plain = TextStyle { line_height, ..TextStyle::new(size, 400.0) };
+        let style = |row: usize| if row == 0 { TextStyle { weight: 700.0, ..plain } } else { plain };
         let columns = rows.first().map_or(0, Vec::len);
         let wanted: Vec<(f32, f32)> = (0..columns)
             .map(|column| {
@@ -309,16 +345,18 @@ impl<'a> Setting<'a> {
     }
 }
 
-/// A web page's headings, as far as 3.x left them alone.
-const fn heading(depth: u8) -> TextStyle {
+/// A web page's headings over text like this, as far as 3.x left them alone.
+fn heading(depth: u8, prose: TextStyle) -> TextStyle {
+    let leading = prose.line_height / prose.size;
     let (size, weight, leading) = match depth {
-        1 => (32.0, 600.0, 1.3),
-        2 => (24.0, 600.0, 1.3),
-        3 => (18.72, 600.0, 1.3),
-        4 => (16.0, 600.0, 1.3),
-        5 => (13.28, 700.0, 1.68),
-        _ => (10.72, 700.0, 1.68),
+        1 => (2.0, 600.0, 1.3),
+        2 => (1.5, 600.0, 1.3),
+        3 => (1.17, 600.0, 1.3),
+        4 => (1.0, 600.0, 1.3),
+        5 => (0.83, 700.0, leading),
+        _ => (0.67, 700.0, leading),
     };
+    let size = size * prose.size;
     TextStyle { line_height: size * leading, ..TextStyle::new(size, weight) }
 }
 

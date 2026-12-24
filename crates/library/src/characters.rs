@@ -3,14 +3,15 @@
 //! The file's name is who a character is. Chats, colours and backups all key on it, so folders are
 //! only for people, and moving a card into one changes nothing else.
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use wackchatter_story::card::Card;
+use wackchatter_story::js;
 
-use crate::{Error, Result, is_junk, png};
+use crate::{Error, Result, files, is_junk, png};
 
 /// A character's file, unopened.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,31 +53,288 @@ impl Character {
     }
 }
 
-/// Every PNG, the shallowest first. When two share a name, the first is the one everything uses.
-pub(crate) fn files(root: &Path) -> Result<Vec<CharacterFile>> {
-    let mut found = Vec::new();
-    let mut seen = HashSet::new();
-    let mut folders = std::collections::VecDeque::from([(root.to_owned(), String::new())]);
-    while let Some((path, folder)) = folders.pop_front() {
-        let entries = match fs::read_dir(&path) {
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            other => other.map_err(Error::file(&path))?,
-        };
-        let mut entries: Vec<_> = entries.flatten().collect();
-        entries.sort_by_key(fs::DirEntry::file_name);
-        for entry in entries {
-            let (name, path) = (entry.file_name(), entry.path());
-            // A name that isn't text can't be in a chat, so nothing can refer to it.
-            let Some(name) = name.to_str().filter(|_| !is_junk(&name)) else { continue };
-            if path.is_dir() {
-                let inside = if folder.is_empty() { name.to_owned() } else { format!("{folder}/{name}") };
-                folders.push_back((path, inside));
-            } else if Path::new(name).extension().is_some_and(|end| end.eq_ignore_ascii_case("png"))
-                && seen.insert(name.to_owned())
-            {
-                found.push(CharacterFile { avatar: name.to_owned(), folder: folder.clone(), path });
+/// The folder they are all below.
+pub(crate) struct Characters(pub PathBuf);
+
+/// The name of a card that says nothing a file could be called.
+const NAMELESS: &str = "Character";
+
+impl Characters {
+    /// Every PNG, the shallowest first, and every folder. When two cards share a name, the first is the
+    /// one everything uses.
+    fn walk(&self) -> Result<(Vec<CharacterFile>, Vec<String>)> {
+        let (mut files, mut folders) = (Vec::new(), Vec::new());
+        let mut seen = HashSet::new();
+        let mut next = VecDeque::from([(self.0.clone(), String::new())]);
+        while let Some((path, folder)) = next.pop_front() {
+            let entries = match fs::read_dir(&path) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                other => other.map_err(Error::file(&path))?,
+            };
+            let mut entries: Vec<_> = entries.flatten().collect();
+            entries.sort_by_key(fs::DirEntry::file_name);
+            for entry in entries {
+                let (name, path) = (entry.file_name(), entry.path());
+                // A name that isn't text can't be in a chat, so nothing can refer to it. What is hidden
+                // is hidden from people, too.
+                let Some(name) = name.to_str().filter(|_| !is_junk(&name)) else { continue };
+                if name.starts_with('.') {
+                    continue;
+                }
+                // A link to a folder is left alone: one that leads back up would never end.
+                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    let inside = inside(&folder, name);
+                    folders.push(inside.clone());
+                    next.push_back((path, inside));
+                } else if Path::new(name).extension().is_some_and(|end| end.eq_ignore_ascii_case("png"))
+                    && path.is_file()
+                    && seen.insert(name.to_owned())
+                {
+                    files.push(CharacterFile { avatar: name.to_owned(), folder: folder.clone(), path });
+                }
             }
         }
+        Ok((files, folders))
     }
-    Ok(found)
+
+    pub fn files(&self) -> Result<Vec<CharacterFile>> {
+        Ok(self.walk()?.0)
+    }
+
+    /// Every folder, `/` between its parts. An empty one is there as well: it is there as soon as
+    /// somebody makes it.
+    pub fn folders(&self) -> Result<Vec<String>> {
+        Ok(self.walk()?.1)
+    }
+
+    /// Puts the card in a file into a folder of the library, as a PNG or as JSON. It gets a name of its
+    /// own, whichever folder the others are in, because the name is who it is.
+    pub fn import(&self, from: &Path, folder: &str) -> Result<Character> {
+        let bytes = fs::read(from).map_err(Error::file(from))?;
+        let is_picture = png::is_png(&bytes);
+        let text = if is_picture {
+            png::read_card(&mut std::io::Cursor::new(&bytes))
+                .map_err(|error| Error::damaged(from, error))?
+                .ok_or_else(|| Error::damaged(from, "there is no character in this picture"))?
+        } else {
+            String::from_utf8(bytes.clone()).unwrap_or_default()
+        };
+        let json = js::parse(js::trim(&text));
+        let json = json.map_err(|_| Error::damaged(from, "it is neither a PNG with a card in it nor JSON"))?;
+        let card = Card::read(json).map_err(|why| Error::damaged(from, why))?;
+
+        let name = files::name(card.name()).unwrap_or_else(|| NAMELESS.to_owned());
+        let taken = self.files()?.into_iter().map(|file| file.avatar.to_lowercase()).collect::<HashSet<_>>();
+        // The way SillyTavern does it.
+        let more = (1..).map(|n| format!("{name}{n}.png"));
+        let mut names = std::iter::once(format!("{name}.png")).chain(more);
+        let avatar = names.find(|name| !taken.contains(&name.to_lowercase())).unwrap_or_default();
+
+        // A card without a picture still is one.
+        let picture = if is_picture { bytes } else { png::dot() };
+        let path = self.path(folder)?.join(&avatar);
+        let written = png::write_card(&picture, &card.to_json(false), &card.to_json(true));
+        files::write(&path, &written.map_err(|error| Error::damaged(from, error))?)?;
+        CharacterFile { avatar, folder: tidy(folder)?, path }.read()
+    }
+
+    /// Moves a card into a folder, or to the top for an empty one.
+    pub fn place(&self, avatar: &str, folder: &str) -> Result<()> {
+        let Some(file) = self.files()?.into_iter().find(|file| file.avatar == avatar) else { return Ok(()) };
+        let into = self.path(folder)?;
+        let to = into.join(avatar);
+        if to == file.path {
+            return Ok(());
+        }
+        if to.exists() {
+            return Err(Error::Taken { what: "card", name: avatar.to_owned() });
+        }
+        fs::create_dir_all(&into).map_err(Error::file(&into))?;
+        fs::rename(&file.path, &to).map_err(Error::file(&file.path))
+    }
+
+    pub fn add_folder(&self, folder: &str) -> Result<()> {
+        let path = self.path(folder)?;
+        fs::create_dir_all(&path).map_err(Error::file(&path))
+    }
+
+    /// Gives a folder another path, and says which: that is another name, another place, or both.
+    pub fn rename_folder(&self, from: &str, to: &str) -> Result<String> {
+        let (from, to) = (tidy(from)?, tidy(to)?);
+        if from.is_empty() || to.is_empty() {
+            return Err(Error::NoName(to));
+        }
+        if from == to {
+            return Ok(to);
+        }
+        if to.starts_with(&format!("{from}/")) {
+            return Err(Error::IntoItself(from));
+        }
+        let (old, new) = (self.path(&from)?, self.path(&to)?);
+        // A Mac takes two names for one when only the capitals differ, and then it is the same folder.
+        if to.to_lowercase() != from.to_lowercase() && new.exists() {
+            return Err(Error::Taken { what: "folder", name: to });
+        }
+        if let Some(parent) = new.parent() {
+            fs::create_dir_all(parent).map_err(Error::file(parent))?;
+        }
+        fs::rename(&old, &new).map_err(Error::file(&old))?;
+        Ok(to)
+    }
+
+    /// Takes a folder away, and moves every card in it to the top. Only what is empty then goes: says
+    /// whether that was all of it.
+    pub fn remove_folder(&self, folder: &str) -> Result<bool> {
+        let folder = tidy(folder)?;
+        if folder.is_empty() {
+            return Ok(true);
+        }
+        let below = format!("{folder}/");
+        for file in self.files()?.into_iter().filter(|file| file.folder == folder || file.folder.starts_with(&below)) {
+            let to = self.0.join(&file.avatar);
+            // Two cards of one name can only have been made outside of the app, and neither is to go.
+            if !to.exists() {
+                fs::rename(&file.path, &to).map_err(Error::file(&file.path))?;
+            }
+        }
+        Ok(remove_if_empty(&self.path(&folder)?))
+    }
+
+    fn path(&self, folder: &str) -> Result<PathBuf> {
+        let folder = tidy(folder)?;
+        Ok(if folder.is_empty() { self.0.clone() } else { self.0.join(folder) })
+    }
+}
+
+fn inside(folder: &str, name: &str) -> String {
+    if folder.is_empty() { name.to_owned() } else { format!("{folder}/{name}") }
+}
+
+/// A folder's path as a disk can have it, with nothing in it that leads out of the library.
+fn tidy(folder: &str) -> Result<String> {
+    let parts: Vec<String> = folder.split(['/', '\\']).filter_map(files::name).collect();
+    if parts.is_empty() && !js::trim(folder).is_empty() {
+        return Err(Error::NoName(folder.to_owned()));
+    }
+    Ok(parts.join("/"))
+}
+
+/// Removes a folder and those in it, from the innermost out, as long as there is nothing else in them:
+/// somebody may keep notes or pictures beside their cards.
+fn remove_if_empty(folder: &Path) -> bool {
+    let Ok(entries) = fs::read_dir(folder) else { return !folder.exists() };
+    let mut empty = true;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        // Finder leaves one of these in every folder it has ever shown.
+        empty &= if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+            remove_if_empty(&path)
+        } else {
+            is_junk(&entry.file_name()) && fs::remove_file(&path).is_ok()
+        };
+    }
+    empty && fs::remove_dir(folder).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn folder() -> (tempfile::TempDir, Characters) {
+        let folder = tempfile::tempdir().unwrap();
+        let characters = Characters(folder.path().join("characters"));
+        (folder, characters)
+    }
+
+    /// A card in a file outside of the library.
+    fn card(folder: &tempfile::TempDir, file: &str, name: &str) -> PathBuf {
+        let path = folder.path().join(file);
+        let card = Card::read(json!({ "spec": "chara_card_v2", "data": { "name": name, "odd": 1 } })).unwrap();
+        let bytes = if file.ends_with(".json") {
+            card.to_json(false).into_bytes()
+        } else {
+            let picture = png::picture(4, 6, |x, y| [x as u8, y as u8, 0]);
+            png::write_card(&picture, &card.to_json(false), &card.to_json(true)).unwrap()
+        };
+        fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    fn places(characters: &Characters) -> Vec<String> {
+        let mut places: Vec<String> =
+            characters.files().unwrap().into_iter().map(|file| inside(&file.folder, &file.avatar)).collect();
+        places.sort();
+        places
+    }
+
+    #[test]
+    fn a_card_gets_a_name_nobody_has() {
+        let (folder, characters) = folder();
+        let mira = card(&folder, "one.png", "Mira: Vale");
+        assert_eq!(characters.import(&mira, "").unwrap().file.avatar, "Mira Vale.png");
+        assert_eq!(characters.import(&mira, "Harbour/Night").unwrap().file.avatar, "Mira Vale1.png");
+        let small = characters.import(&card(&folder, "two.json", "mira vale"), "").unwrap();
+        assert_eq!((&*small.file.avatar, small.name()), ("mira vale2.png", "mira vale"));
+        assert_eq!(small.card.data()["odd"], json!(1));
+        assert_eq!(characters.import(&card(&folder, "three.json", "???"), "").unwrap().file.avatar, "Character.png");
+        assert_eq!(
+            places(&characters),
+            ["Character.png", "Harbour/Night/Mira Vale1.png", "Mira Vale.png", "mira vale2.png"]
+        );
+        assert_eq!(characters.folders().unwrap(), ["Harbour", "Harbour/Night"]);
+
+        let picture = folder.path().join("picture.png");
+        fs::write(&picture, png::dot()).unwrap();
+        let why = characters.import(&picture, "").unwrap_err().to_string();
+        assert!(why.ends_with("there is no character in this picture"), "{why}");
+        fs::write(&picture, "neither").unwrap();
+        assert!(characters.import(&picture, "").is_err());
+        assert_eq!(places(&characters).len(), 4);
+    }
+
+    #[test]
+    fn a_folder_can_be_made_renamed_and_taken_away() {
+        let (folder, characters) = folder();
+        let mira = card(&folder, "one.png", "Mira");
+        characters.import(&mira, "").unwrap();
+        characters.import(&mira, "").unwrap();
+        characters.add_folder("Harbour/ Night: shift ").unwrap();
+        assert_eq!(characters.folders().unwrap(), ["Harbour", "Harbour/Night shift"]);
+        characters.place("Mira.png", "Harbour/Night shift").unwrap();
+        characters.place("Mira1.png", "New").unwrap();
+        assert_eq!(places(&characters), ["Harbour/Night shift/Mira.png", "New/Mira1.png"]);
+
+        assert_eq!(characters.rename_folder("Harbour", "HARBOUR").unwrap(), "HARBOUR");
+        assert_eq!(characters.rename_folder("New", "HARBOUR/Old").unwrap(), "HARBOUR/Old");
+        let refused = |from: &str, to: &str| characters.rename_folder(from, to).unwrap_err().to_string();
+        assert_eq!(
+            refused("HARBOUR/Old", "HARBOUR/Night shift"),
+            "There is a folder called “HARBOUR/Night shift” already."
+        );
+        assert_eq!(refused("HARBOUR", "HARBOUR/Old/New"), "“HARBOUR” can't go into itself.");
+        assert_eq!(refused("HARBOUR", " ../.. "), "“ ../.. ” can't be the name of a file.");
+
+        let kept = characters.0.join("HARBOUR/Old/notes.txt");
+        fs::write(&kept, "x").unwrap();
+        fs::write(characters.0.join("HARBOUR/.DS_Store"), "x").unwrap();
+        assert!(!characters.remove_folder("HARBOUR").unwrap());
+        assert_eq!(places(&characters), ["Mira.png", "Mira1.png"], "the cards are out of it");
+        assert_eq!(characters.folders().unwrap(), ["HARBOUR", "HARBOUR/Old"], "the notes aren't lost");
+        fs::remove_file(&kept).unwrap();
+        assert!(characters.remove_folder("HARBOUR").unwrap());
+        assert_eq!(characters.folders().unwrap(), [""; 0]);
+        assert!(characters.remove_folder("").unwrap() && characters.0.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_leads_in_a_circle_is_left_alone() {
+        let (folder, characters) = folder();
+        characters.import(&card(&folder, "one.png", "Mira"), "Harbour").unwrap();
+        std::os::unix::fs::symlink(&characters.0, characters.0.join("Harbour/again")).unwrap();
+        fs::create_dir(characters.0.join(".hidden")).unwrap();
+        assert_eq!((places(&characters).len(), characters.folders().unwrap().len()), (1, 1));
+    }
 }

@@ -6,6 +6,11 @@
 //! and an edit is laid over that. Rebuilding one from a list of known fields would quietly delete
 //! whatever its author's other tools had stored.
 
+pub mod openings;
+mod outline;
+pub mod reading;
+pub mod sheet;
+
 use std::sync::LazyLock;
 
 use regress::Regex;
@@ -140,6 +145,13 @@ impl Card {
     /// A list of text, such as `tags` or `alternate_greetings`.
     pub fn texts(&self, field: &str) -> impl Iterator<Item = &str> {
         self.data().get(field).and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str)
+    }
+
+    /// Every greeting, in the order they are offered. Some cards only have the alternate ones.
+    pub fn greetings(&self) -> Vec<&str> {
+        let first = self.text("first_mes");
+        let others: Vec<&str> = self.texts("alternate_greetings").collect();
+        if first.is_empty() && !others.is_empty() { others } else { std::iter::once(first).chain(others).collect() }
     }
 
     /// The card as it goes into a PNG's `chara` chunk, or its `ccv3` one.

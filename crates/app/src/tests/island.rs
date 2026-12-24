@@ -119,7 +119,7 @@ fn a_long_notice_stays_inside_its_pill() {
     let why = format!("/Users/somebody/{}/Rumours.json is damaged: {}", "folder/".repeat(12), "and so on ".repeat(12));
     for tool in [None, Some(Tool::Inspect)] {
         real.window.update(|app, tx| {
-            app.open_tool(tool);
+            app.open_tool(tool, tx);
             app.tell(Notice::problem(&why.as_str().into()), tx.clock());
         });
         real.draw(90);

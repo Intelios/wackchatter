@@ -566,7 +566,7 @@ fn opener(key: &'static str, pane: Pane) -> El {
         .on_press(move |app: &mut App, tx: &mut Tx| {
             if pane == Pane::Persona && app.view.desk.personas.is_empty() {
                 // There is nobody to pick yet, and that is where one is made.
-                return app.open_tool(Some(Tool::Personas));
+                return app.open_tool(Some(Tool::Personas), tx);
             }
             app.open_island(pane, tx);
             // Whoever came by the keyboard goes on with it.

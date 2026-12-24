@@ -1,9 +1,11 @@
 //! Who there is: everybody in the library, what they look like, and who you are.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use wackchatter_library::{self as library, CharacterFile, Connection, Job, Pick};
+use wackchatter_story::alphabet::Alphabetical;
 use wackchatter_story::snippets::Snippet;
 use wackchatter_story::tokens::Counter;
 
@@ -12,7 +14,7 @@ use super::{Desk, Picked, Service, Step};
 use crate::almanac::Almanac;
 use crate::model::{Model, Own};
 use crate::models::offer;
-use crate::people::{Eyes, Facts, Person, personas, with_recent, you};
+use crate::people::{Eyes, Person, personas, with_recent, you};
 use crate::portrait::Portraits;
 
 impl Stocked {
@@ -21,31 +23,30 @@ impl Stocked {
         Eyes { portraits, settings, you: you(&self.shelf.personas, settings) }
     }
 
-    /// Reads everybody's card. One that can't be read is nobody.
+    /// Looks who there is, and reads the cards that are new or were changed. One that can't be read is
+    /// nobody.
     pub fn meet_everybody(&mut self, portraits: &Portraits) -> library::Result<()> {
+        self.folders = self.shelf.library.character_folders()?.into();
         let cards = self.shelf.library.character_files()?;
         let workers = std::thread::available_parallelism().map_or(4, usize::from);
         let eyes = self.eyes(portraits);
+        let known: HashMap<&str, &Arc<Person>> = self.people.iter().map(|person| (&*person.card, person)).collect();
         let mut people: Vec<Arc<Person>> = std::thread::scope(|threads| {
             let read = |files: &[CharacterFile]| -> Vec<Arc<Person>> {
-                let read = files.iter().filter_map(|file| file.clone().read().ok());
-                let person = |read: library::Character| {
-                    let facts = Arc::new(Facts::of(&read));
-                    Arc::new(Person::new(read.file.avatar.as_str().into(), read.name(), facts, &eyes))
-                };
-                read.map(person).collect()
+                let meet = |file: &CharacterFile| Person::meet(file, known.get(&*file.avatar).copied(), &eyes);
+                files.iter().filter_map(meet).collect()
             };
             let share = cards.len().div_ceil(workers).max(1);
             let reading: Vec<_> = cards.chunks(share).map(|files| threads.spawn(move || read(files))).collect();
             reading.into_iter().flat_map(|thread| thread.join().unwrap_or_default()).collect()
         });
-        people.sort_by_cached_key(|person| (person.who.name.to_lowercase(), Arc::clone(&person.card)));
+        people.sort_by_cached_key(|person| (Alphabetical::of(&person.who.name), Arc::clone(&person.card)));
         self.people = people.into();
         Ok(())
     }
 
     /// Works out who everybody is again, keeping those who came out the same.
-    fn look_again(&mut self, portraits: &Portraits) {
+    pub(super) fn look_again(&mut self, portraits: &Portraits) {
         let eyes = self.eyes(portraits);
         let people = self.people.iter().map(|old| {
             let person = Person::new(Arc::clone(&old.card), &old.who.name, Arc::clone(&old.facts), &eyes);
@@ -151,10 +152,15 @@ impl Service {
         let desk = self.desk();
         let Some(stock) = &mut self.stock else { return };
         stock.look_again(&self.portraits);
-        let people = Arc::clone(&stock.people);
+        let (people, cabinet) = (Arc::clone(&stock.people), Arc::new(stock.cabinet()));
         match self.lines() {
-            Ok(chats) => self.shared.show(|view| (view.people, view.desk, view.chats) = (people, desk, chats)),
+            Ok(chats) => self.shared.show(|view| {
+                (view.people, view.cabinet, view.desk, view.chats) = (people, cabinet, desk, chats);
+            }),
             Err(error) => self.refuse(&error.to_string()),
+        }
+        if self.studied.is_some() {
+            self.show_sheet();
         }
     }
 

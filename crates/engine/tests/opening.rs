@@ -70,10 +70,10 @@ fn everybody_is_listed_with_a_line_about_them() {
     assert_eq!(names[..2], [("Mira Vale.png", "Mira Vale"), ("Orsolya Reed.png", "Orsolya Reed")]);
     assert_eq!(&*orsolya.intro, "Orsolya Reed captains the night ferry and has never once been early.");
     assert_eq!((&*mira.facts.creator, &*mira.facts.version, mira.facts.tags.len()), ("WackChatter", "1.2", 3));
-    assert_eq!((&*archivist.facts.folder, archivist.facts.book), ("Small hours", false));
+    assert_eq!((&*archivist.facts.folder, archivist.facts.book), ("Small hours", true));
     assert!(mira.facts.modified.is_some_and(|at| at > 1_700_000_000_000));
 
-    let line = view.chats.iter().find(|line| line.chat.id == "the-form").unwrap();
+    let line = view.chats.iter().find(|line| line.chat.id == sample::FORM).unwrap();
     assert_eq!(line.chat.last, "The form is already on the desk. It has your name on it, Sam.");
     assert!(std::sync::Arc::ptr_eq(&line.character, &archivist.who));
 
@@ -102,7 +102,7 @@ fn a_character_is_gone_to_where_they_were_left() {
     window.until(|view| view.chat.is_none());
     window.engine.send(Command::PlayAs(Some("sam".into())));
     window.until(|view| view.desk.persona.as_deref() == Some("sam") && *view.desk.recent == ["sam"]);
-    window.engine.send(Command::DeleteChat("the-form".into()));
+    window.engine.send(Command::DeleteChat(sample::FORM.into()));
     window.engine.send(Command::GoTo("The Archivist.png".into()));
     let chat = window.until_chat(|chat| &*chat.card == "The Archivist.png");
     assert_eq!((chat.you.as_deref(), chat.persona.as_ref().unwrap().name.as_str()), (Some("sam"), "Sam"));

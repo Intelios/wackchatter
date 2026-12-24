@@ -109,7 +109,7 @@ impl App {
     pub fn add_connection(&mut self, tx: &mut Tx) {
         self.popup = None;
         if self.margin.tool != Some(Tool::Settings) {
-            self.open_tool(Some(Tool::Settings));
+            self.open_tool(Some(Tool::Settings), tx);
         }
         self.keep_connection();
         self.settings.connections.open = None;
@@ -119,7 +119,7 @@ impl App {
     /// Opens the settings on a connection.
     pub fn show_connection(&mut self, id: &str, tx: &mut Tx) {
         if self.margin.tool != Some(Tool::Settings) {
-            self.open_tool(Some(Tool::Settings));
+            self.open_tool(Some(Tool::Settings), tx);
         }
         if self.settings.connections.open.as_ref().is_none_or(|editor| editor.id != id) {
             self.turn_connection(id);

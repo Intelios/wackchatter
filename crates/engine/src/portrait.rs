@@ -3,19 +3,30 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::SystemTime;
 
-use rune_image::{
-    ImageError, ImageLimits, Pixels, downsample_rgba, encode_webp_lossless, probe_raster, raster_rgba_contain,
-};
-use serde_json::{Value, json};
+use rune_image::{ImageError, ImageLimits, Pixels, downsample_rgba, probe_raster, raster_rgba_contain};
+use serde_json::{Map, json};
 use wackchatter_story::color::Rgb;
 use wackchatter_story::palette::Palette;
+
+use crate::kept::{Kept, Stamp};
 
 /// Enough for the largest circle there is, on a Retina screen.
 const SIDE: u32 = 184;
 /// Colours are read from a copy this long on its longer side, as in 3.x.
 const COLOURS: u32 = 96;
+/// Whatever is smaller than this is there because a card has to be a picture, and shows nothing.
+const LEAST: u32 = 8;
+
+/// How wide and high a picture is, if there is anything to see on it.
+pub(crate) fn size(bytes: &[u8]) -> Result<[u32; 2], ImageError> {
+    let info = probe_raster(bytes, ImageLimits::new())?;
+    let [width, height] = info.upright_size.unwrap_or(info.encoded_size);
+    if width.min(height) < LEAST {
+        return Err(ImageError("there is nothing to see in this picture".into()));
+    }
+    Ok([width, height])
+}
 
 /// Somebody's picture, ready to draw.
 #[derive(Clone, Debug)]
@@ -28,8 +39,7 @@ pub struct Portrait {
 impl Portrait {
     pub(crate) fn decode(bytes: &[u8]) -> Result<Self, ImageError> {
         let limits = ImageLimits::new();
-        let info = probe_raster(bytes, limits)?;
-        let [width, height] = info.upright_size.unwrap_or(info.encoded_size);
+        let [width, height] = size(bytes)?;
         // The shorter side becomes the square's, and nothing is ever made larger.
         let (across, down) = if width <= height { (SIDE, u32::MAX) } else { (u32::MAX, SIDE) };
         let (width, height, pixels) = raster_rgba_contain(bytes, across, down, limits)?;
@@ -62,29 +72,23 @@ pub(crate) struct Portraits {
     kept: Option<Kept>,
 }
 
-/// What tells one version of a file from the next.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Stamp {
-    changed: SystemTime,
-    size: u64,
-}
-
-impl Stamp {
-    fn of(path: &Path) -> Option<Self> {
-        let file = std::fs::metadata(path).ok()?;
-        Some(Self { changed: file.modified().ok()?, size: file.len() })
-    }
-}
-
 impl Portraits {
     /// `folder` is where to keep squares between runs.
     pub(crate) fn new(folder: Option<PathBuf>) -> Self {
-        Self { read: Mutex::default(), kept: folder.map(|folder| Kept { folder }) }
+        Self { read: Mutex::default(), kept: folder.map(Kept) }
     }
 
     /// The portrait in this file, if it has been read already. It doesn't look at the disk.
     pub(crate) fn known(&self, path: &Path) -> Option<Arc<Portrait>> {
         self.read.lock().unwrap_or_else(PoisonError::into_inner).get(path)?.1.clone()
+    }
+
+    /// The picture in one file is in another now, and still the same.
+    pub(crate) fn moved(&self, from: &Path, to: &Path) {
+        let mut known = self.read.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(read) = known.remove(from) {
+            known.insert(to.to_owned(), read);
+        }
     }
 
     /// The portraits in these files, in the same order. A missing or broken one is `None`: a chat
@@ -117,81 +121,37 @@ impl Portraits {
 }
 
 fn read(path: &Path, at: Stamp, kept: Option<&Kept>) -> Option<Portrait> {
-    if let Some(portrait) = kept.and_then(|kept| kept.get(path, at)) {
+    if let Some(portrait) = kept.and_then(|kept| remembered(kept, path, at)) {
         return Some(portrait);
     }
     let portrait = Portrait::decode(&std::fs::read(path).ok()?).ok()?;
     if let Some(kept) = kept {
+        let palette = portrait.palette.as_ref();
+        let about = [
+            ("colors", json!(palette.map(|palette| &palette.colors))),
+            ("candidates", json!(palette.map(|palette| &palette.candidates))),
+        ];
+        let about = about.map(|(key, colors)| (key.to_owned(), colors));
         // Without it the next run is a little slower, and that is all.
-        let _ = kept.put(path, at, &portrait);
+        let _ = kept.put(path, at, Map::from_iter(about), &portrait.picture);
     }
     Some(portrait)
 }
 
-/// Squares kept on disk. Decoding a card takes 50 milliseconds or more, and opening a chat waits for
-/// it.
-///
-/// A file is its colours as a line of JSON, then the square as a WebP. Anything odd about one counts
-/// as not having it.
-#[derive(Debug)]
-struct Kept {
-    folder: PathBuf,
-}
-
-/// Counted up when a square is made differently, so that old ones aren't used.
-const MADE: u32 = 3;
-
-impl Kept {
-    /// One file for each picture, whichever version of it that is.
-    fn file(&self, path: &Path) -> PathBuf {
-        // FNV-1a: the same in every version of the app, which the standard library's isn't.
-        let hash = path
-            .as_os_str()
-            .as_encoded_bytes()
-            .iter()
-            .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3));
-        self.folder.join(format!("{hash:016x}"))
-    }
-
-    fn stamp(path: &Path, at: Stamp) -> Value {
-        let changed = at.changed.duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_nanos();
-        json!([MADE, path.to_string_lossy(), changed.to_string(), at.size])
-    }
-
-    fn get(&self, path: &Path, at: Stamp) -> Option<Portrait> {
-        let bytes = std::fs::read(self.file(path)).ok()?;
-        let end = bytes.iter().position(|byte| *byte == b'\n')?;
-        let about: Value = serde_json::from_slice(&bytes[..end]).ok()?;
-        if about.get("of")? != &Self::stamp(path, at) {
-            return None;
-        }
-        let (side, height, pixels) = raster_rgba_contain(&bytes[end + 1..], SIDE, SIDE, ImageLimits::new()).ok()?;
-        let colors = |key: &str| -> Option<Vec<Rgb>> { serde_json::from_value(about.get(key)?.clone()).ok() };
-        let palette = colors("colors")
-            .map(|found| Palette { candidates: colors("candidates").unwrap_or_default(), colors: found });
-        (side == height).then(|| Portrait { picture: Pixels::from_rgba(side, side, pixels), palette })
-    }
-
-    fn put(&self, path: &Path, at: Stamp, portrait: &Portrait) -> std::io::Result<()> {
-        let picture = portrait.picture.with_rgba(encode_webp_lossless).ok_or(std::io::ErrorKind::InvalidData)?;
-        let picture = picture.map_err(|error| std::io::Error::other(error.to_string()))?;
-        let palette = portrait.palette.as_ref();
-        let about = json!({
-            "of": Self::stamp(path, at),
-            "colors": palette.map(|palette| &palette.colors),
-            "candidates": palette.map(|palette| &palette.candidates),
-        });
-        std::fs::create_dir_all(&self.folder)?;
-        let file = self.file(path);
-        // Whole or not at all, whoever else is writing it.
-        let half = file.with_extension(format!("{}-{:?}", std::process::id(), std::thread::current().id()));
-        std::fs::write(&half, [about.to_string().as_bytes(), b"\n", &picture].concat())?;
-        std::fs::rename(&half, &file)
-    }
+/// A square made in an earlier run. Opening a chat waits for the portraits in it.
+fn remembered(kept: &Kept, path: &Path, at: Stamp) -> Option<Portrait> {
+    let (about, picture) = kept.get(path, at)?;
+    let colors = |key: &str| -> Option<Vec<Rgb>> { serde_json::from_value(about.get(key)?.clone()).ok() };
+    let palette =
+        colors("colors").map(|found| Palette { candidates: colors("candidates").unwrap_or_default(), colors: found });
+    let (across, down) = picture.size();
+    (across == down).then_some(Portrait { picture, palette })
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::SystemTime;
+
     use super::*;
 
     /// A picture whose rows are each one grey, so that a crop shows where it came from.
@@ -221,6 +181,7 @@ mod tests {
         assert_eq!(Portrait::decode(&picture(50, 80)).unwrap().picture.size(), (50, 50));
         assert_eq!(Portrait::decode(&picture(800, 200)).unwrap().picture.size(), (SIDE, SIDE));
         assert!(Portrait::decode(b"not a picture").is_err());
+        assert!(Portrait::decode(&picture(1, 1)).is_err(), "a card needs one, and this one shows nothing");
     }
 
     #[test]
@@ -252,9 +213,10 @@ mod tests {
         let first = Portraits::new(Some(cache.clone())).get(std::slice::from_ref(&path)).remove(0).unwrap();
         assert!(first.palette.is_some());
 
-        let (at, kept) = (Stamp::of(&path).unwrap(), Kept { folder: cache.clone() });
-        assert_eq!(parts(&kept.get(&path, at).unwrap()), parts(&first));
-        assert!(kept.get(&path, Stamp { size: 1, ..at }).is_none(), "the picture changed");
+        let (at, kept) = (Stamp::of(&path).unwrap(), Kept(cache.clone()));
+        assert_eq!(parts(&remembered(&kept, &path, at).unwrap()), parts(&first));
+        let other = Stamp::of(&kept.file(&path)).unwrap();
+        assert!(remembered(&kept, &path, other).is_none(), "the picture changed");
         std::fs::write(kept.file(&path), "damaged").unwrap();
         assert_eq!(parts(Portraits::new(Some(cache)).get(&[path])[0].as_ref().unwrap()), parts(&first), "made again");
     }

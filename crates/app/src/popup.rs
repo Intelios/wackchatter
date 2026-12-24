@@ -30,6 +30,8 @@ pub enum Popup {
     Guides,
     /// The ways to make a persona.
     NewPersona,
+    /// What can be done with a folder of characters.
+    Folder(Arc<str>),
 }
 
 /// What the island opens on.

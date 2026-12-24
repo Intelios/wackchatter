@@ -5,6 +5,7 @@
 mod app;
 mod backdrop;
 mod brands;
+mod characters;
 mod chat;
 mod choice;
 mod colors;
@@ -122,7 +123,7 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
     let open = matches!(app.popup, Some(popup::Popup::Island(_)));
     let under_island = open.then(|| popup::beneath(app)).flatten();
     let menus = chat::more(app).into_iter().chain(line::over(app, cx)).chain(preset::over(app, cx));
-    let menus = menus.chain(personas::over(app)).chain(colors::over(app));
+    let menus = menus.chain(characters::over(app)).chain(personas::over(app)).chain(colors::over(app));
     el().w_full()
         .h_full()
         .child(backdrop::view(app, cx))

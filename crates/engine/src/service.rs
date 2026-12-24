@@ -3,6 +3,7 @@
 //! One thing happens at a time here, in the order it was asked for. Only replies are written
 //! elsewhere, and what comes of them comes in through the same queue.
 
+mod characters;
 mod chats;
 mod errands;
 mod inspect;
@@ -30,6 +31,7 @@ use wackchatter_story::snippets::{self, Edit, Of, Snippet};
 use wackchatter_story::tokens::{Counter, Encoding};
 use wackcore::catalog::Level;
 
+pub use self::characters::Arrange;
 pub(crate) use self::chats::blocked;
 use self::chats::{Kept, Stocked};
 pub use self::errands::Sketching;
@@ -49,9 +51,11 @@ use crate::ledger::Ledger;
 use crate::model::{self, Own};
 use crate::models::{Market, Running};
 use crate::open::Open;
-use crate::people::{Person, Somebody};
+use crate::people::{Cabinet, Person, Somebody};
+use crate::pictures::Pictures;
 use crate::portrait::Portraits;
 use crate::reply::End;
+use crate::sheet::Sheet;
 use crate::transcript::{Speaker, Transcript};
 
 /// How long to wait for somebody who is typing before what they typed is written down.
@@ -90,6 +94,10 @@ pub enum Command {
     Models(Choose),
     /// Work on the preset, or use another one.
     Preset(Tune),
+    /// Change something about the characters, or how they are listed.
+    Characters(Arrange),
+    /// Read this card closely, or close it.
+    Study(Option<String>),
     /// Do something with the persona with this id. Whoever makes one makes up its id as well.
     Persona {
         id: String,
@@ -166,6 +174,10 @@ pub struct View {
     pub chats: Arc<[ChatLine]>,
     /// Every character, by name.
     pub people: Arc<[Arc<Person>]>,
+    /// How their list is laid out.
+    pub cabinet: Arc<Cabinet>,
+    /// The card somebody asked to read.
+    pub sheet: Option<Arc<Sheet>>,
     pub chat: Option<Arc<Transcript>>,
     /// The replies of the chat on screen, while somebody inspects them.
     pub inspection: Option<Arc<Inspection>>,
@@ -292,6 +304,7 @@ impl Default for Outside {
 pub struct Engine {
     steps: Sender<Step>,
     shared: Arc<Shared>,
+    pictures: Arc<Pictures>,
     thread: Option<JoinHandle<()>>,
     /// How many commands it was sent.
     sent: AtomicU64,
@@ -325,7 +338,7 @@ enum Step {
 struct Shared {
     /// The newest view and its number.
     view: Mutex<(u64, View)>,
-    wake: Box<dyn Fn() + Send + Sync>,
+    wake: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl Shared {
@@ -347,11 +360,14 @@ impl Shared {
 impl Engine {
     /// Starts the service. It calls `wake`, on a thread of its own, whenever there is a new view.
     pub fn start(folders: Folders, wake: impl Fn() + Send + Sync + 'static) -> Self {
-        let shared = Arc::new(Shared { view: Mutex::default(), wake: Box::new(wake) });
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
+        let strips = folders.cache.as_ref().map(|cache| cache.join("strips"));
+        let pictures = Arc::new(Pictures::new(strips, Arc::clone(&wake)));
+        let shared = Arc::new(Shared { view: Mutex::default(), wake });
         let (steps, queue) = channel();
         let service = Service::new(Arc::clone(&shared), steps.clone(), folders);
         let thread = std::thread::Builder::new().name("engine".into()).spawn(move || service.run(&queue));
-        Self { steps, shared, thread: thread.ok(), sent: AtomicU64::new(0) }
+        Self { steps, shared, pictures, thread: thread.ok(), sent: AtomicU64::new(0) }
     }
 
     /// Has something done, and says which command it is. Once [`View::heard`] has come to that,
@@ -361,6 +377,11 @@ impl Engine {
         // It only fails once the thread is gone, and then there is nobody left to tell.
         let _ = self.steps.send(Step::Do(number, command));
         number
+    }
+
+    /// The pictures on cards, which whoever draws one asks for.
+    pub fn pictures(&self) -> &Arc<Pictures> {
+        &self.pictures
     }
 
     /// The newest view, unless it is the one numbered `seen`.
@@ -375,6 +396,7 @@ impl Engine {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+        self.pictures.stop();
     }
 }
 
@@ -411,6 +433,8 @@ struct Service {
     /// What models were asked for beside replies.
     away: Vec<Away>,
     sketched: Option<Sketched>,
+    /// The card somebody reads.
+    studied: Option<String>,
     /// Something about a persona changed, which not everything that shows one knows of.
     recast: bool,
     /// You are called something else now.
@@ -455,6 +479,7 @@ impl Service {
             inspector: Inspector::default(),
             away: Vec::new(),
             sketched: None,
+            studied: None,
             recast: false,
             renamed: false,
             due: None,
@@ -559,6 +584,8 @@ impl Service {
                 self.show_bench();
                 done?;
             }
+            Command::Characters(what) => self.arrange(what)?,
+            Command::Study(card) => self.study(card),
             Command::Persona { id, what } => self.recast(&id, what)?,
             Command::Sketch(card) => self.sketch(card.as_deref())?,
             Command::Count(text) => {
@@ -708,7 +735,7 @@ impl Service {
             self.settle(at, End::Stopped);
         }
         self.call_everybody_off();
-        self.sketched = None;
+        (self.sketched, self.studied) = (None, None);
         self.save();
         self.open.clear();
         self.current = None;

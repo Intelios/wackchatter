@@ -4,12 +4,14 @@
 use rune::{Color, El, Icon};
 
 macro_rules! icons {
-    ($($name:ident: $body:expr;)*) => {
+    ($stroke:literal; $($name:ident: $body:expr;)*) => {
         $(pub static $name: Icon = Icon {
             name: concat!("wc-", stringify!($name)),
             view: 24.0,
             body: concat!(
-                r#"<g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">"#,
+                r#"<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width=""#,
+                $stroke,
+                r#"">"#,
                 $body,
                 "</g>",
             ),
@@ -17,7 +19,7 @@ macro_rules! icons {
     };
 }
 
-icons! {
+icons! { "1.7";
     CHEVRON_DOWN: r#"<path d="m7 10 5 5 5-5"/>"#;
     CHEVRON_LEFT: r#"<path d="m14 6-6 6 6 6"/>"#;
     CHEVRON_RIGHT: r#"<path d="m10 6 6 6-6 6"/>"#;
@@ -58,6 +60,18 @@ icons! {
     PERSONA: r#"<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="10" r="3"/><path d="M6.5 18.2c1.2-2.2 3.2-3.2 5.5-3.2s4.3 1 5.5 3.2"/>"#;
     SPARKLES: r#"<path d="M9 4l1.5 4.5L15 10l-4.5 1.5L9 16l-1.5-4.5L3 10l4.5-1.5z"/><path d="M17 13l.8 2.2L20 16l-2.2.8L17 19l-.8-2.2L14 16l2.2-.8z"/>"#;
     TICK: r#"<path stroke-width="3.8" stroke-linecap="butt" d="m5.5 12.5 4.2 4.6L18 6.5"/>"#;
+    USERS: r#"<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3.2 3-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="17" cy="9" r="2.5"/><path d="M16 14.2c2.3.2 4 1.8 4.5 4.8"/>"#;
+}
+
+// The family before that one, which 3.x still had in the list of characters.
+icons! { "1.75";
+    FOLDER: r#"<path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4l2 2.5h9A1.5 1.5 0 0 1 21 10v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18Z"/>"#;
+    UNFOLD: r#"<path d="m9 18 6-6-6-6"/>"#;
+    IMPORT: r#"<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 9 5-5 5 5"/><path d="M12 4v12"/>"#;
+    EDIT: r#"<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/>"#;
+    DOTS: r#"<g fill="currentColor"><circle cx="5" cy="12" r="1.25"/><circle cx="12" cy="12" r="1.25"/><circle cx="19" cy="12" r="1.25"/></g>"#;
+    EARNED: r#"<path fill="currentColor" d="M12 3.5 14.8 9l6 .9-4.35 4.2 1 6L12 17.2l-5.45 2.9 1-6L3.2 9.9l6-.9Z"/>"#;
+    UNEARNED: r#"<path d="M12 3.5 14.8 9l6 .9-4.35 4.2 1 6L12 17.2l-5.45 2.9 1-6L3.2 9.9l6-.9Z"/>"#;
 }
 
 /// On its own.

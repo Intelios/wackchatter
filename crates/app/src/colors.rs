@@ -9,7 +9,7 @@ use rune::{
     Tx, col, el, row, text, text_input,
 };
 use rune_kit::headless::{ColorPicker, Hsv};
-use wackchatter_engine::{Command, Recast};
+use wackchatter_engine::{Arrange, Command, Recast};
 use wackchatter_story::color::{BEHIND_TEXT, Rgb, from_hex, gradient_contrast, to_hex};
 use wackchatter_story::palette::{Choice, Palette, SpeakerColors, Speech, Treatment};
 
@@ -25,6 +25,8 @@ use crate::theme::{Theme, Tint, body, mono, solid};
 pub enum Whose {
     /// The persona with this id.
     Persona(Arc<str>),
+    /// The character on this card.
+    Character(Arc<str>),
 }
 
 /// What somebody is doing with them.
@@ -101,6 +103,10 @@ impl App {
                 let one = self.view.desk.personas.iter().find(|one| one.id == *id)?;
                 (&one.colors, &one.who)
             }
+            Whose::Character(card) => {
+                let person = self.person(card)?;
+                (&person.colors, &person.who)
+            }
         };
         let newer = state.chosen.as_ref().filter(|(number, _)| !self.heard(*number));
         let choice = newer.map_or(choice, |(_, choice)| choice).clone();
@@ -112,6 +118,10 @@ impl App {
             Some(Whose::Persona(id)) => {
                 let what = Recast::Color(choice.clone());
                 self.order(Command::Persona { id: id.to_string(), what })
+            }
+            Some(Whose::Character(card)) => {
+                let choice = choice.clone();
+                self.order(Command::Characters(Arrange::Color { card: Arc::clone(card), choice }))
             }
             None => return,
         };
@@ -286,7 +296,9 @@ pub fn view(app: &App) -> Option<El> {
                      kept exactly as entered.";
         hint(words, theme).color(Color::srgb(0xf0_a0_20)).key("hard to read")
     });
-    let plain = (!app.view.desk.coloured)
+    // Whoever shows it for a character says so themselves.
+    let is_persona = matches!(app.colors.whose, Some(Whose::Persona(_)));
+    let plain = (is_persona && !app.view.desk.coloured)
         .then(|| hint("Dialogue colours are switched off in Settings. Aura still follows this palette.", theme))
         .map(|plain| plain.key("switched off"));
     let whole = col().w_full().min_w(0.0).gap(12.0).child(sources).children(suggested).child(solids).children(each);

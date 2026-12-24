@@ -2,10 +2,10 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
-use wackchatter_library::{Character, Persona, Settings};
+use wackchatter_library::{Character, CharacterFile, Persona, Settings};
 use wackchatter_story::card::{intro, named};
 use wackchatter_story::palette::Choice;
 use wackchatter_story::prompt::{PersonaPlace, Role};
@@ -20,6 +20,9 @@ use crate::transcript::Speaker;
 const BEGINNING: usize = 1_000;
 /// How many personas are remembered as used last, as in 3.x.
 const RECENT: usize = 8;
+/// Where the strip behind somebody in the list is cut out of their portrait unless they say
+/// otherwise, in percent of what doesn't fit: where most have their eyes.
+pub const CROP: f64 = 20.0;
 
 /// A character.
 #[derive(Clone, Debug, PartialEq)]
@@ -30,6 +33,25 @@ pub struct Person {
     /// One line about them, or nothing.
     pub intro: Arc<str>,
     pub facts: Arc<Facts>,
+    /// From one star to five, once somebody gave them any.
+    pub rating: Option<u8>,
+    /// Where the strip behind them is cut, when that isn't at [`CROP`].
+    pub crop: Option<f64>,
+    /// The colours that were chosen for them.
+    pub colors: Choice,
+}
+
+/// How the characters are laid out in their list.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Cabinet {
+    /// Every folder, `/` between its parts. There can be nobody in one.
+    pub folders: Arc<[String]>,
+    /// The ones that are folded.
+    pub folded: Arc<[String]>,
+    /// The best come first, and not whoever is first by name.
+    pub by_rating: bool,
+    /// What couldn't be done the last time something was to be changed about them, a line each.
+    pub trouble: Option<Arc<str>>,
 }
 
 /// What is on somebody's card, as far as a list goes by it.
@@ -83,6 +105,11 @@ impl Somebody {
     }
 }
 
+/// Milliseconds since 1970.
+fn since(at: SystemTime) -> Option<i64> {
+    i64::try_from(at.duration_since(UNIX_EPOCH).ok()?.as_millis()).ok()
+}
+
 fn beginning(text: &str) -> &str {
     text.char_indices().nth(BEGINNING).map_or(text, |(end, _)| &text[..end])
 }
@@ -90,7 +117,6 @@ fn beginning(text: &str) -> &str {
 impl Facts {
     pub(crate) fn of(character: &Character) -> Self {
         let Character { file, card, modified } = character;
-        let since = modified.and_then(|at| at.duration_since(UNIX_EPOCH).ok());
         let book = card.data().get("character_book").and_then(Value::as_object);
         let linked = card.data().get("extensions").and_then(|more| more.get("world")?.as_str());
         Self {
@@ -101,7 +127,7 @@ impl Facts {
             tags: card.texts("tags").map(str::to_owned).collect(),
             book: book.is_some_and(|book| !book.is_empty()),
             linked: linked.filter(|name| !name.is_empty()).map(str::to_owned),
-            modified: since.and_then(|since| i64::try_from(since.as_millis()).ok()),
+            modified: modified.and_then(since),
             beginning: beginning(card.text("description")).to_owned(),
         }
     }
@@ -117,9 +143,31 @@ pub(crate) struct Eyes<'a> {
 
 impl Person {
     pub(crate) fn new(card: Arc<str>, name: &str, facts: Arc<Facts>, eyes: &Eyes<'_>) -> Self {
-        let who = character(&card, name, eyes.portraits.known(&facts.path), eyes.settings);
+        let settings = eyes.settings;
+        let who = character(&card, name, eyes.portraits.known(&facts.path), settings);
         let intro = intro(&named(&facts.beginning, name, &eyes.you)).into();
-        Self { card, who, intro, facts }
+        let (rating, crop, colors) = (settings.rating(&card), settings.crop(&card), settings.character_color(&card));
+        Self { card, who, intro, facts, rating, crop, colors }
+    }
+
+    /// Whoever's card this file is, if it can be read. `before` is who they were when it was last
+    /// read: a file that wasn't changed since says the same, wherever it is now.
+    pub(crate) fn meet(file: &CharacterFile, before: Option<&Arc<Self>>, eyes: &Eyes<'_>) -> Option<Arc<Self>> {
+        let changed = || since(std::fs::metadata(&file.path).ok()?.modified().ok()?);
+        if let Some(before) = before
+            && before.facts.modified.is_some()
+            && before.facts.modified == changed()
+        {
+            if before.facts.path == file.path {
+                return Some(Arc::clone(before));
+            }
+            eyes.portraits.moved(&before.facts.path, &file.path);
+            let facts = Facts { path: file.path.clone(), folder: file.folder.clone(), ..(*before.facts).clone() };
+            return Some(Arc::new(Self::new(Arc::clone(&before.card), &before.who.name, Arc::new(facts), eyes)));
+        }
+        let read = file.clone().read().ok()?;
+        let facts = Arc::new(Facts::of(&read));
+        Some(Arc::new(Self::new(read.file.avatar.as_str().into(), read.name(), facts, eyes)))
     }
 }
 
@@ -259,7 +307,15 @@ mod tests {
     fn a_character_is_found_by_name_maker_and_tag() {
         let facts = Facts { creator: "Ink & Co".into(), tags: vec!["Vampire".into(), "C#".into()], ..Facts::default() };
         let who = Arc::new(Speaker { name: "Seraph Vale".into(), ..Speaker::default() });
-        let person = Person { card: "a.png".into(), who, intro: "".into(), facts: Arc::new(facts) };
+        let person = Person {
+            card: "a.png".into(),
+            who,
+            intro: "".into(),
+            facts: Arc::new(facts),
+            rating: None,
+            crop: None,
+            colors: Choice::default(),
+        };
         let finds = |query: &str| Sought::read(query).finds(&person);
         assert!(
             ["", "  ", "seraph", "RAPH v", "ink", "vamp", "#vampire", "#VAMP seraph", "c#", "#"].into_iter().all(finds)

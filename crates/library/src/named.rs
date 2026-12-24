@@ -4,6 +4,8 @@
 use std::fs;
 use std::path::PathBuf;
 
+use wackchatter_story::alphabet::Alphabetical;
+
 use crate::files::{self, file_in};
 use crate::{Error, Result, is_junk};
 
@@ -28,7 +30,7 @@ impl Named {
             // One that a crash left half written.
             .filter(|name| !name.starts_with('.'))
             .collect();
-        names.sort_by_cached_key(|name| (name.to_lowercase(), name.clone()));
+        names.sort_by_cached_key(|name| (Alphabetical::of(name), name.clone()));
         Ok(names)
     }
 

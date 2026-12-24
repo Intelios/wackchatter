@@ -9,11 +9,12 @@ use std::time::Duration;
 
 use jiff::Zoned;
 use rune::{Cx, Key, KeyEvent, Tx, Waker};
-use wackchatter_engine::{Act, Command, Engine, Folders, Row, Speaker, Transcript, View};
+use wackchatter_engine::{Act, Command, Engine, Folders, Pictures, Row, Speaker, Transcript, View};
 use wackchatter_story::color::Rgb;
 use wackchatter_story::prompt::Kind;
 
 use crate::backdrop::Backdrop;
+use crate::characters::Characters;
 use crate::chat::{self, Edit, Part, Plan, Turn, Way};
 use crate::choice::Choosing;
 use crate::colors::Colors;
@@ -41,6 +42,9 @@ pub struct App {
     /// Has the window look at what other threads have finished.
     waker: Option<Waker>,
     engine: Option<Engine>,
+    /// The ones on cards, and how many there were when the window was last drawn.
+    pub pictures: Option<Arc<Pictures>>,
+    made: u64,
     /// The number of the view below.
     seen: u64,
     pub view: View,
@@ -83,6 +87,7 @@ pub struct App {
     pub margin: Margin,
     pub inspect: Inspect,
     pub preset: Preset,
+    pub characters: Characters,
     pub personas: Personas,
     pub colors: Colors,
     pub settings: Settings,
@@ -114,6 +119,8 @@ impl App {
         Self {
             waker: None,
             engine: None,
+            pictures: None,
+            made: 0,
             seen: 0,
             view: View::default(),
             look: Look { theme: Theme::new(&[], &[]), revision: 0 },
@@ -140,6 +147,7 @@ impl App {
             margin: Margin::default(),
             inspect: Inspect::default(),
             preset: Preset::default(),
+            characters: Characters::default(),
             personas: Personas::default(),
             colors: Colors::default(),
             settings: Settings::default(),
@@ -157,6 +165,7 @@ impl App {
         if let Some(root) = library {
             engine.send(Command::OpenLibrary(root));
         }
+        self.pictures = Some(Arc::clone(engine.pictures()));
         self.engine = Some(engine);
     }
 
@@ -217,8 +226,16 @@ impl App {
         changed |= self.fade(tx);
         changed |= self.move_island(tx);
         changed |= self.follow_inspect(tx);
+        changed |= self.look_for_pictures();
+        self.show_new_folder(tx);
         self.move_margin(tx);
         self.backdrop.poll() || changed
+    }
+
+    /// Whether there are more of the pictures somebody could see.
+    fn look_for_pictures(&mut self) -> bool {
+        let made = self.pictures.as_ref().map_or(0, |pictures| pictures.made());
+        std::mem::replace(&mut self.made, made) != made
     }
 
     /// Lights a message up, for as long as it takes to see which one it is.
@@ -276,6 +293,9 @@ impl App {
             (self.turning, self.turned, self.armed, self.saying, self.lit) = (None, None, None, false, None);
             self.popup = self.popup.take().filter(|popup| matches!(popup, Popup::Island(_)));
             self.choosing = None;
+            if is.is_none() {
+                self.characters.forget_place();
+            }
         } else if let (Some(is), Some(was)) = (&is, &was) {
             self.arrive(is, was);
         }
@@ -290,6 +310,7 @@ impl App {
         self.tend_margin();
         self.tend_inspect();
         self.tend_preset();
+        self.tend_characters();
         self.tend_personas();
         self.tend_connections();
         self.close_edits();
@@ -382,7 +403,9 @@ impl App {
 
     /// Whether something is still being made for the window on another thread.
     pub fn is_busy(&self) -> bool {
-        self.backdrop.is_busy() || self.plan.is_busy()
+        self.backdrop.is_busy()
+            || self.plan.is_busy()
+            || self.pictures.as_ref().is_some_and(|pictures| pictures.is_busy())
     }
 
     pub fn unfold(&mut self, message: &Arc<str>) {

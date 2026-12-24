@@ -2,7 +2,10 @@
 //! down what it said. With `ANSWERS`, the questions come from another folder.
 
 use serde_json::{Value, json};
-use wackchatter_story::card::{Card, intro};
+use wackchatter_story::alphabet::Alphabetical;
+use wackchatter_story::card::openings::Openings;
+use wackchatter_story::card::reading::{self, Hits};
+use wackchatter_story::card::{Card, intro, sheet};
 use wackchatter_story::chat::{self, Chat, Swipe};
 use wackchatter_story::color::{self, Oklch, Rgb};
 use wackchatter_story::commands::{self, Command};
@@ -201,6 +204,57 @@ fn a_card_gets_the_same_line() {
     ask("cards", "intros", |answer| {
         let description = text(answer, "description");
         same(description, &intro(description).as_str(), &text(answer, "intro"))
+    });
+}
+
+#[test]
+fn a_card_has_the_same_sections() {
+    ask("cards", "readings", |answer| {
+        let card = Card::read(json!({ "spec": "chara_card_v2", "data": answer["data"] })).unwrap();
+        let sections = reading::sections(&card, str::to_owned);
+        let ours: Value = sections.iter().map(|section| json!([section.id, section.label, section.text])).collect();
+        let asked = js::stringify(&answer["data"]);
+        same(&asked, &ours, &answer["sections"])?;
+        let place = |id: &Value| sections.iter().position(|section| section.id == *id);
+        same(&asked, &Some(reading::first(&sections, None)), &place(&answer["first"]))?;
+
+        let asked = format!("{} in {asked}", answer["query"]);
+        let hits = Hits::of(text(answer, "query"), &sections);
+        let counts: Option<Value> = hits.as_ref().map(|hits| hits.places.iter().map(Vec::len).collect());
+        let labels: Option<Value> = hits.as_ref().map(|hits| hits.labels.iter().copied().collect());
+        let nothing = || sections.iter().map(|_| 0).collect::<Value>();
+        same(&asked, &counts.unwrap_or_else(nothing), &answer["counts"])?;
+        same(&asked, &labels.unwrap_or_else(|| sections.iter().map(|_| false).collect()), &answer["labels"])?;
+        let jump = place(&answer["open"]).and_then(|open| hits?.elsewhere(open));
+        same(&asked, &jump, &place(&answer["jump"]))
+    });
+}
+
+#[test]
+fn a_cards_page_says_the_same() {
+    ask("notes", "notes", |answer| {
+        let card = Card::read(json!({ "spec": "chara_card_v2", "data": answer["data"] })).unwrap();
+        let notes = text(answer, "notes");
+        let folds: Value = sheet::folds(&card).into_iter().map(|fold| json!([fold.label, fold.texts])).collect();
+        same(notes, &folds, &answer["folds"])?;
+        let updates = sheet::updates(&card, "Mira Vale", "Sam").into_iter();
+        same(notes, &updates.map(|update| json!([update.label, update.text])).collect(), &answer["updates"])?;
+        let words = sheet::words(&sheet::readable(notes, "Mira Vale", "Sam"));
+        same(notes, &words.as_str(), &text(answer, "words"))?;
+        let [lead, trail] = sheet::glimpse(notes);
+        same(notes, &json!({ "lead": lead, "trail": trail }), &answer["glimpse"])?;
+        let count = answer["count"].as_u64().unwrap() as usize;
+        let Openings { before, lines, after } = Openings::read(notes, count);
+        same(&format!("{count} greetings: {notes}"), &json!([before, lines, after]), &answer["openings"])
+    });
+}
+
+#[test]
+fn names_stand_in_the_same_order() {
+    ask("pairs of names", "names", |answer| {
+        let [a, b] = ["a", "b"].map(|key| text(answer, key));
+        let order = Alphabetical::of(a).cmp(&Alphabetical::of(b)) as i64;
+        same(&format!("{a} | {b}"), &order, &answer["order"].as_i64().unwrap())
     });
 }
 

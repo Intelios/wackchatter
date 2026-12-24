@@ -1,5 +1,6 @@
 //! The window as a whole, drawn without a screen.
 
+mod characters;
 #[path = "../../engine/tests/common/mod.rs"]
 mod common;
 mod cost;

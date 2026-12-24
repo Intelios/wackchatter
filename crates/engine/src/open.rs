@@ -18,6 +18,7 @@ use crate::pieces::cut_arriving;
 use crate::portrait::{Portrait, Portraits};
 use crate::reply::Writing;
 use crate::service::{State, blocked};
+use crate::sheet::{Notes, Reading};
 use crate::transcript::{
     Cached, Drafted, Live, Reasoning, Row, Speaker, Stage, Transcript, numbered, read, row, unique,
 };
@@ -32,6 +33,8 @@ pub(crate) struct Open {
     pub scene: Scene,
     speakers: Speakers,
     intro: Arc<str>,
+    reading: Arc<Reading>,
+    notes: Option<Arc<Notes>>,
     rows: Rows,
     /// The rows that are shown: without the last, while a reply is taking its place.
     shown: Rows,
@@ -87,6 +90,8 @@ impl Open {
             cast: Cast::default(),
             speakers: Speakers::default(),
             intro: Arc::default(),
+            reading: Arc::default(),
+            notes: None,
             rows: Arc::default(),
             shown: Arc::default(),
             unsaved: None,
@@ -131,7 +136,22 @@ impl Open {
         self.problem = problems.reduce(|all, one| format!("{all} {one}")).map(Into::into);
         self.speakers = speakers(&self.chat, &cast, shelf, portraits);
         self.intro = intro(&self.scene.fill(&self.scene.environment.description, "description")).into();
+        let card = cast.character.as_ref().map(|character| &character.card);
+        let reading = card.map(|card| Reading::of(card, &self.scene)).unwrap_or_default();
+        let notes = card.and_then(|card| Notes::of(card, &self.scene));
+        // Somebody may be reading it, and has it as it was as long as nothing in it is another.
+        if *self.reading != reading {
+            self.reading = Arc::new(reading);
+        }
+        if self.notes.as_deref() != notes.as_ref() {
+            self.notes = notes.map(Arc::new);
+        }
         self.cast = cast;
+    }
+
+    /// Whether the character's card isn't where it was read, if there was one at all.
+    pub fn has_lost_card(&self) -> bool {
+        self.cast.character.as_ref().is_none_or(|character| !character.file.path.exists())
     }
 
     /// Works out whether anything can be sent.
@@ -351,6 +371,8 @@ impl Open {
             card: self.chat.character.as_str().into(),
             character: Arc::clone(&self.speakers.character),
             intro: Arc::clone(&self.intro),
+            reading: Arc::clone(&self.reading),
+            notes: self.notes.clone(),
             persona: self.speakers.you.as_ref().and_then(|id| self.speakers.personas.get(id)).cloned(),
             you: self
                 .speakers

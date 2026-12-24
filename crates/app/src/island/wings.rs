@@ -184,7 +184,7 @@ fn button(app: &App, tool: Tool) -> El {
         .on_press(move |app: &mut App, tx: &mut Tx| {
             // Folded, it lies under the island, where nobody points at it on purpose.
             if app.island.wings.seen.get() > 0.0 || tx.press_point().is_none() {
-                app.turn_tool(tool);
+                app.turn_tool(tool, tx);
             }
         })
         .child(icon(tool.sign(), icons::MEDIUM, color).group_color(if open { color } else { theme.text }));

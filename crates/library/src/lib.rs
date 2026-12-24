@@ -25,6 +25,7 @@ mod settings;
 use std::path::{Path, PathBuf};
 
 pub use backup::{Copied, Kept, copy, renew};
+use characters::Characters;
 pub use characters::{Character, CharacterFile};
 pub use chats::{ChatSummary, Chats};
 pub use connections::{Connection, Key, Kind, Routing};
@@ -267,9 +268,44 @@ impl Library {
         file_in(&self.root.join("backgrounds"), name)
     }
 
+    fn characters(&self) -> Characters {
+        Characters(self.root.join("characters"))
+    }
+
     /// Every character's file, without opening any of them.
     pub fn character_files(&self) -> Result<Vec<CharacterFile>> {
-        characters::files(&self.root.join("characters"))
+        self.characters().files()
+    }
+
+    /// The folders they are in, and the empty ones.
+    pub fn character_folders(&self) -> Result<Vec<String>> {
+        self.characters().folders()
+    }
+
+    /// Puts the card in this file into the library, into a folder or at the top.
+    pub fn import_character(&self, from: &Path, folder: &str) -> Result<Character> {
+        self.characters().import(from, folder)
+    }
+
+    /// Moves a card into a folder, or to the top for an empty one. Nothing else changes: a character is
+    /// known by the name of their file.
+    pub fn place_character(&self, avatar: &str, folder: &str) -> Result<()> {
+        self.characters().place(avatar, folder)
+    }
+
+    pub fn add_character_folder(&self, folder: &str) -> Result<()> {
+        self.characters().add_folder(folder)
+    }
+
+    /// Gives a folder another path, and says which it has now.
+    pub fn rename_character_folder(&self, from: &str, to: &str) -> Result<String> {
+        self.characters().rename_folder(from, to)
+    }
+
+    /// Takes a folder away and moves its cards to the top. `false` when it stays, because there is more
+    /// in it than cards.
+    pub fn remove_character_folder(&self, folder: &str) -> Result<bool> {
+        self.characters().remove_folder(folder)
     }
 
     /// One character, wherever in the folders its file is.

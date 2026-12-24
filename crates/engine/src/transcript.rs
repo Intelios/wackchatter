@@ -17,6 +17,7 @@ use wackchatter_story::snippets::Snippet;
 
 use crate::pieces::{Pieces, cut_all};
 use crate::portrait::Portrait;
+use crate::sheet::{Notes, Reading};
 
 /// A chat as it stands. Snapshots share everything that didn't change between them.
 #[derive(Clone, Debug)]
@@ -30,6 +31,10 @@ pub struct Transcript {
     pub character: Arc<Speaker>,
     /// One line about them, or nothing.
     pub intro: Arc<str>,
+    /// Their card, to look something up in.
+    pub reading: Arc<Reading>,
+    /// What their creator says about it, for whoever chooses a greeting.
+    pub notes: Option<Arc<Notes>>,
     /// Who you are here, when you are somebody.
     pub persona: Option<Arc<Speaker>>,
     /// The persona's id.

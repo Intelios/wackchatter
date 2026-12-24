@@ -127,7 +127,7 @@ pub fn hint(words: impl Into<String>, theme: &Theme) -> El {
 }
 
 /// The way back to a list from one of the things in it.
-pub fn back(label: &'static str, theme: &Theme) -> El {
+pub fn back(label: &'static str, theme: &Theme, go: fn(&mut App, &mut Tx)) -> El {
     let link = row()
         .items_center()
         .gap(6.0)
@@ -142,6 +142,7 @@ pub fn back(label: &'static str, theme: &Theme) -> El {
         .hover_motion(Anim::INSTANT, Anim::INSTANT)
         .cursor(Cursor::Pointer)
         .label_static(label)
+        .on_press(go)
         .child(icon(&icons::CHEVRON_LEFT, icons::SMALL, theme.muted).group_color(theme.text))
         .child(text(label).font(body(13.0, 400.0)).color(theme.muted).group_color(theme.text).nowrap());
     row().child(link)

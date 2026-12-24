@@ -22,7 +22,7 @@ impl Chat {
             "nexus": { "version": 1, "nodes": [], "records": [], "processed": {}, "initialized": true, "paused": false },
             "persona": persona,
         });
-        let mut greetings = greetings(card).into_iter().map(|text| Swipe::new(text, now.1));
+        let mut greetings = card.greetings().into_iter().map(|text| Swipe::new(text, now.1));
         let greeting = greetings.next().filter(|first| !first.text.is_empty()).map(|first| {
             let mut message = Message::new(random.uuid(), card.name(), false, first);
             message.push_behind(greetings);
@@ -78,13 +78,6 @@ impl Chat {
         let persona = if let Sender::Persona(id) = persona { Value::from(id.as_str()) } else { Value::Null };
         self.metadata.insert("persona".into(), persona);
     }
-}
-
-/// Every greeting on a card, in the order they are offered. Some cards only have the others.
-fn greetings(card: &Card) -> Vec<&str> {
-    let first = card.text("first_mes");
-    let others: Vec<&str> = card.texts("alternate_greetings").collect();
-    if first.is_empty() && !others.is_empty() { others } else { std::iter::once(first).chain(others).collect() }
 }
 
 /// What each message that was copied is called now.

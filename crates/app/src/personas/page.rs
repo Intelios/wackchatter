@@ -110,7 +110,7 @@ fn disarms(button: El) -> El {
 
 pub fn view(app: &App, page: El) -> El {
     let theme = &app.look.theme;
-    let back = back("All personas", theme).on_press(|app: &mut App, tx: &mut Tx| app.list_personas(tx));
+    let back = back("All personas", theme, App::list_personas);
     let page = page.child(back);
     let (Some(one), Some(editor)) = (app.edited(), &app.personas.editor) else {
         return page.child(hint("This persona is no longer in your library.", theme));

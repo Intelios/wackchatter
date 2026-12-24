@@ -2,6 +2,7 @@
 //! under it.
 
 use wackchatter_engine::{Somebody, by_use};
+use wackchatter_story::alphabet::Alphabetical;
 
 #[derive(Debug, Default, PartialEq)]
 pub struct Roster<'a> {
@@ -16,7 +17,7 @@ pub struct Roster<'a> {
 /// The versions of a persona, by what sets them apart.
 pub fn versions<'a>(personas: &'a [Somebody], of: &str) -> Vec<&'a Somebody> {
     let mut versions: Vec<_> = personas.iter().filter(|one| one.base.as_deref() == Some(of)).collect();
-    versions.sort_by_cached_key(|one| (one.label.as_ref().unwrap_or(&one.who.name).to_lowercase(), one.id.clone()));
+    versions.sort_by_cached_key(|one| (Alphabetical::of(one.label.as_ref().unwrap_or(&one.who.name)), one.id.clone()));
     versions
 }
 

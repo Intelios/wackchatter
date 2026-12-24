@@ -40,6 +40,7 @@ The designer's rule since 3.0: the app never holds a model back. It caps no repl
 | `cargo test --release -p wackchatter scroll_cost -- --ignored --nocapture` | What scrolling costs, frame by frame. `--profile quick` builds sooner and measures nearly the same. |
 | `RUNE_FRAME_LOG=frames.jsonl cargo run --profile quick -p wackchatter --features frame-log` | The real window, with what every frame of it took written to that file. |
 | `cargo run -p wackchatter -- --snap chat.png --scene chat --size 1680x1050 --settle` | A picture of a made-up chat, without a window. `--list-scenes` names the others. A release build doesn't have these flags. |
+| `cargo run -p wackchatter-library --example sample -- <folder>` | The made-up library, written to a folder. `--endless` adds the chat of 10,000 messages. |
 | `rune bundle -p wackchatter --format app --sign-identity -` | The app to double-click, in `target/bundle`. |
 
 `WACKCHATTER_LIBRARY` points the app and the benchmarks at another library.
@@ -79,6 +80,8 @@ The whole chat is one list, and it has to stay as fast as it is. Run `scroll_cos
 - Nothing in a row shrinks unless it says `shrink()`. Text that should wrap there needs it, and `wrap_anywhere()` where somebody can write a link.
 - A list to choose from is `choice.rs`, wherever it hangs. It asks for what is in it when it opens.
 - The keyboard gets to every button, as on a web page. One beside a field says `preserve_focus_on_press`, and the caret stays where it is.
+- **Portraits are cut on other threads** (`Engine::pictures`, `Cut`) to the size they are seen at. The window draws what there is and is woken for more. The fade of a strip in the list is part of its picture, because a mask would be a layer for every row.
+- A drag that carries something only begins from the element that was pressed itself. A button on a row that can be dragged has to carry it too.
 - A button that asks for another press goes through `controls::disarms`, and forgets about it once somebody goes elsewhere.
 - A window in a test isn't in front until `window_focus(true)`, `frame` takes the length of a step, and what a test changes from outside goes through `window.update`. Tests can't see that something looks wrong: take a picture, and try the real window.
 
@@ -93,6 +96,7 @@ The whole chat is one list, and it has to stay as fast as it is. Run `scroll_cos
 - **Fields follow the engine only once it has heard everything the window sent** (`App::order`, `App::heard`), or they would undo what somebody is typing.
 - What a model is asked that isn't a reply is an errand (`service/errands.rs`). It is stopped once nobody waits for it, and its tokens are written down like a reply's.
 - Presets and lorebooks are known by the name of their file: `library::named`.
+- Names are listed in a browser's order, accents included: `story::alphabet::Alphabetical`.
 - **`library::backup::renew` makes the copy of a 3.x library again** and keeps what was done here since. Any new kind of file 4.0 writes has to be added to its `keep`.
 - What couldn't be read of a chat's cast is told when it opens (`Cast::problems`, `Cast::lacks`).
 - How long each part of a reply took goes into the message, as 3.3 writes it. What was sent is kept for the last ten, in memory only.

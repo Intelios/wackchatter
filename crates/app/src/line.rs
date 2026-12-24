@@ -326,7 +326,7 @@ impl App {
             Command::Rename(title) => self.act(Act::Rename(title)),
             Command::Reload => self.act(Act::Reload),
             Command::Card(_) => return Err("Reading the card isn't in this version yet.".into()),
-            Command::Persona(who) if who.is_empty() => self.open_tool(Some(Tool::Personas)),
+            Command::Persona(who) if who.is_empty() => self.open_tool(Some(Tool::Personas), tx),
             Command::Persona(who) => self.act(Act::PlayAs(self.whom(&who)?)),
             Command::Roll(formula) => {
                 self.to_the_end(tx);

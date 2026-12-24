@@ -54,9 +54,9 @@ pub fn view(app: &App) -> El {
     });
     let nobody = option(sign(&icons::CLOSE, theme), "No persona", "", you.is_none().then(|| tick(theme)), theme);
     let nobody = pick(nobody.key("persona").label_static("No persona"), None, you.is_none());
-    let manage = pill(&icons::PERSONA, "Manage personas", theme).on_press(|app: &mut App, _: &mut Tx| {
+    let manage = pill(&icons::PERSONA, "Manage personas", theme).on_press(|app: &mut App, tx: &mut Tx| {
         app.popup = None;
-        app.open_tool(Some(Tool::Personas));
+        app.open_tool(Some(Tool::Personas), tx);
     });
     pane(440.0)
         .child(head("You are", Some(note("Each chat remembers who you were", theme)), theme))

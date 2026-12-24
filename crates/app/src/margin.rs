@@ -4,6 +4,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 use std::time::Duration;
 
 use crate::app::{App, timers};
+use crate::characters;
 use crate::controls::QUICK;
 use crate::icons::{self, icon};
 use crate::inspect;
@@ -17,6 +18,7 @@ use wackchatter_engine::Library;
 /// What can stand there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
+    Characters,
     Personas,
     Preset,
     Settings,
@@ -34,18 +36,19 @@ pub enum Side {
 impl Tool {
     /// In the order the wings have them.
     pub fn all() -> impl Iterator<Item = Self> {
-        [Self::Personas, Self::Preset, Self::Settings, Self::Inspect].into_iter()
+        [Self::Characters, Self::Personas, Self::Preset, Self::Settings, Self::Inspect].into_iter()
     }
 
     pub const fn side(self) -> Side {
         match self {
-            Self::Personas => Side::Left,
+            Self::Characters | Self::Personas => Side::Left,
             Self::Preset | Self::Settings | Self::Inspect => Side::Right,
         }
     }
 
     pub const fn name(self) -> &'static str {
         match self {
+            Self::Characters => "Characters",
             Self::Personas => "Personas",
             Self::Preset => "Preset",
             Self::Settings => "Settings",
@@ -55,6 +58,7 @@ impl Tool {
 
     pub const fn sign(self) -> &'static Icon {
         match self {
+            Self::Characters => &icons::USERS,
             Self::Personas => &icons::PERSONA,
             Self::Preset => &icons::SLIDERS,
             Self::Settings => &icons::GEAR,
@@ -123,21 +127,31 @@ impl App {
     /// Whether there is anything for a tool to show.
     pub fn has(&self, tool: Tool) -> bool {
         match tool {
-            Tool::Personas | Tool::Preset | Tool::Settings => matches!(self.view.library, Library::Open(_)),
+            Tool::Characters | Tool::Personas | Tool::Preset | Tool::Settings => {
+                matches!(self.view.library, Library::Open(_))
+            }
             Tool::Inspect => self.view.chat.is_some(),
         }
     }
 
     /// Opens a tool, or closes it if it is the one that is open.
-    pub fn turn_tool(&mut self, tool: Tool) {
-        self.open_tool((self.margin.tool != Some(tool)).then_some(tool));
+    pub fn turn_tool(&mut self, tool: Tool, tx: &mut Tx) {
+        self.open_tool((self.margin.tool != Some(tool)).then_some(tool), tx);
     }
 
-    pub fn open_tool(&mut self, tool: Option<Tool>) {
+    pub fn open_tool(&mut self, tool: Option<Tool>, tx: &mut Tx) {
+        self.change_tool(tool);
+        if tool == Some(Tool::Characters) {
+            self.begin_characters(tx);
+        }
+    }
+
+    fn change_tool(&mut self, tool: Option<Tool>) {
         self.choosing = None;
         match self.margin.tool {
             Some(Tool::Settings) => self.leave_settings(),
             Some(Tool::Preset) => self.leave_preset(),
+            Some(Tool::Characters) => self.leave_characters(),
             Some(Tool::Personas) => self.leave_personas(),
             _ => {}
         }
@@ -196,7 +210,7 @@ impl App {
     /// Puts away what has nothing left to show.
     pub fn tend_margin(&mut self) {
         if self.margin.tool.is_some_and(|tool| !self.has(tool)) {
-            self.open_tool(None);
+            self.change_tool(None);
         }
     }
 }
@@ -223,6 +237,7 @@ pub fn view(app: &App, cx: &Cx<App>) -> Option<El> {
     let theme = &app.look.theme;
     let shade = theme.character.at(0.11, 0.02, 0.82);
     let (about, content) = match tool {
+        Tool::Characters => (characters::about(app), characters::view(app)),
         Tool::Personas => (personas::about(app), personas::view(app)),
         Tool::Preset => (preset::about(app), preset::view(app, cx)),
         Tool::Settings => (settings::about(app), settings::view(app)),
@@ -232,7 +247,11 @@ pub fn view(app: &App, cx: &Cx<App>) -> Option<El> {
         Tool::Preset => preset::title(app),
         _ => {
             let font = TextStyle { tracking: -0.48, line_height: 33.6, ..display(32.0, 750.0) };
-            let title = if tool == Tool::Personas { personas::title(app) } else { tool.name().to_owned() };
+            let title = match tool {
+                Tool::Characters => characters::title(app),
+                Tool::Personas => personas::title(app),
+                _ => tool.name().to_owned(),
+            };
             text(title).font(font).color(theme.text).truncate()
         }
     };
@@ -253,7 +272,7 @@ pub fn view(app: &App, cx: &Cx<App>) -> Option<El> {
         .cursor(Cursor::Pointer)
         .preserve_focus_on_press(true)
         .label(format!("Close {}", tool.name()))
-        .on_press(|app: &mut App, _: &mut Tx| app.open_tool(None))
+        .on_press(|app: &mut App, tx: &mut Tx| app.open_tool(None, tx))
         .child(icon(&icons::CLOSE, icons::SMALL, theme.muted).group_color(theme.text));
     // What is on the chat's side of it, and what is on the window's.
     let right = tool.side() == Side::Right;
@@ -269,7 +288,7 @@ pub fn view(app: &App, cx: &Cx<App>) -> Option<El> {
         .linear_gradient(toward, [(0.0, shade.alpha(0.0)), (0.26, shade), (1.0, shade)])
         .role("complementary")
         .label_static(tool.name())
-        .on_escape(|app: &mut App, _: &mut Tx| app.open_tool(None))
+        .on_escape(|app: &mut App, tx: &mut Tx| app.open_tool(None, tx))
         .transition(Transition { insertion, ..Transition::none() })
         .transition_motion(Curve::tween(0.55, GLIDE), Anim::INSTANT)
         .child(hairline(app, right))

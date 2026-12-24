@@ -151,7 +151,12 @@ fn somebody_new_is_there_right_away() {
     recast(&desk, "ada", Recast::Face(picture));
     file_when(&desk, "ada", |file| file["avatar"] == "ada.webp");
     until(&mut desk, "ada", |one| one.who.portrait.is_some());
-    assert!(!folder(&desk).join("avatars/ada.png").exists());
+    // It goes once the persona has the new one, so that there is always one of them.
+    let (old, start) = (folder(&desk).join("avatars/ada.png"), Instant::now());
+    while old.exists() {
+        assert!(start.elapsed() < Duration::from_secs(20), "the old picture is still there");
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 #[test]

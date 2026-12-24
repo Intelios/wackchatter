@@ -10,26 +10,31 @@ mod bench;
 pub mod cast;
 pub mod cocreator;
 pub mod inspect;
+mod kept;
 mod ledger;
 pub mod model;
 pub mod models;
 mod open;
 mod people;
+mod pictures;
 mod pieces;
 mod portrait;
 mod reply;
 mod service;
+mod sheet;
 mod transcript;
 
 pub use background::Background;
 pub use bench::{Bench, Share, Weight};
-pub use people::{Facts, Person, Somebody, Sought, by_use};
+pub use people::{CROP, Cabinet, Facts, Person, Somebody, Sought, by_use};
+pub use pictures::{Cut, Pictures};
 pub use pieces::Pieces;
 pub use portrait::Portrait;
 pub use service::{
-    Act, Change, ChatLine, Choose, Command, Desk, Engine, Folders, Library, Outside, Picked, Recast, Sketching, State,
-    Tune, View,
+    Act, Arrange, Change, ChatLine, Choose, Command, Desk, Engine, Folders, Library, Outside, Picked, Recast,
+    Sketching, State, Tune, View,
 };
+pub use sheet::{Fold, Notes, Reading, Sheet, Text, Update};
 pub use transcript::{
     Again, Cached, Drafted, Ending, HiddenBy, Live, Prompt, Reasoning, Row, Speaker, Stage, Transcript,
 };

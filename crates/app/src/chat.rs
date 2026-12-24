@@ -21,6 +21,7 @@ use rune_kit::{ScrollBar, ScrollBarStyle};
 use wackchatter_engine::{Act, Command, Row, Transcript};
 use wackchatter_story::prompt::Kind;
 
+pub use self::blocks::{After, Setting};
 pub use self::editor::{Edit, name as field_of};
 pub use self::ink::inked;
 pub use self::live::dots_width;
@@ -30,7 +31,7 @@ use self::plan::Place;
 pub use self::plan::Plan;
 #[cfg(test)]
 pub use self::words::balanced;
-pub use self::words::{Voice, along_letters};
+pub use self::words::{Voice, along_letters, selectable};
 use crate::app::App;
 use crate::controls::{off, words};
 use crate::faces::{Size, face};

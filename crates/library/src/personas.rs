@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
+use wackchatter_story::alphabet::Alphabetical;
 use wackchatter_story::js;
 use wackchatter_story::prompt::{PersonaPlace, Role};
 
@@ -71,7 +72,7 @@ pub(crate) fn list(folder: &Path) -> Result<Vec<Persona>> {
             })
         })
         .collect();
-    personas.sort_by_cached_key(|persona| (persona.name.to_lowercase(), persona.id.clone()));
+    personas.sort_by_cached_key(|persona| (Alphabetical::of(&persona.name), persona.id.clone()));
     Ok(personas)
 }
 

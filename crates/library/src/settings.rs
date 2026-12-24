@@ -6,6 +6,7 @@
 //! It also says which settings were made here, and not in the 3.x it was copied from. Those stay
 //! when the copy is renewed.
 
+mod characters;
 mod colors;
 mod models;
 
@@ -77,7 +78,7 @@ impl Settings {
     /// Takes over everything that was changed here in `other`.
     pub(crate) fn keep(&mut self, other: &Self) {
         for name in other.noted() {
-            if self.keep_connection(name, other) || self.keep_color(name, other) {
+            if self.keep_connection(name, other) || self.keep_color(name, other) || self.keep_one(name, other) {
                 continue;
             }
             if let Some(value) = other.get(name) {

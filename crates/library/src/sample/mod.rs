@@ -23,6 +23,8 @@ use crate::{Error, Library, Result, backup, chats, png};
 pub const LAMP_ROOM: &str = "lamp-room";
 /// A chat with all the rest of it, spoken in a gradient, and a very long message of yours.
 pub const FERRY_LOG: &str = "ferry-log";
+/// A chat nobody has answered in yet. Its greeting has notes, and others to choose from.
+pub const FORM: &str = "the-form";
 /// As long as a long chat gets: 600 messages.
 pub const LONG: &str = "long-watch";
 /// A lorebook of its own, which nothing in the library uses.
@@ -187,11 +189,15 @@ fn causeway() -> Value {
     json!({ "entries": entries })
 }
 
-/// Her greetings are the takes on the first message of [`LAMP_ROOM`].
+/// What a card says first: the takes on the first message of a chat with it.
+fn greetings(mut chat: Chat) -> (Option<String>, Vec<String>) {
+    let greetings = chat.messages.swap_remove(0);
+    let mut greetings = greetings.swipes().iter().map(|swipe| swipe.text.clone());
+    (greetings.next(), greetings.collect())
+}
+
 fn mira() -> Value {
-    let greetings = lamp_room().messages.swap_remove(0);
-    let mut greetings = greetings.swipes().iter().map(|swipe| swipe.text.as_str());
-    let (first, others) = (greetings.next(), greetings.collect::<Vec<_>>());
+    let (first, others) = greetings(lamp_room());
     json!({
         "spec": "chara_card_v2",
         "spec_version": "2.0",
@@ -229,14 +235,44 @@ fn orsolya() -> Value {
     })
 }
 
+/// All that can be on a card: sections of its own, notes that list its greetings, a changelog and a
+/// lorebook.
 fn archivist() -> Value {
+    let (first, others) = greetings(quiet());
+    let entry = |id: u32, comment: &str, keys: &[&str], content: &str| {
+        json!({
+            "id": id, "keys": keys, "secondary_keys": [], "comment": comment, "content": content, "constant": false,
+            "selective": true, "insertion_order": 100, "enabled": true, "position": "before_char", "use_regex": true,
+            "extensions": { "position": 0, "probability": 100, "useProbability": true, "depth": 4, "selectiveLogic": 0, "display_index": id }
+        })
+    };
     json!({
-        "spec": "chara_card_v2",
-        "spec_version": "2.0",
+        "spec": "chara_card_v3",
+        "spec_version": "3.0",
         "data": {
             "name": "The Archivist",
-            "description": "Files the hours nobody remembers.",
-            "creator_notes": "",
+            "description": "Files the hours nobody remembers.\n\n## Appearance\nGrey gloves, a grey coat, ink to the elbows. Nobody has seen both hands at once.\n\n## Manner\nAs polite as a closed door. Never asks a question whose answer is already on file.\n\n## The archive\nFour floors down, and warmer the further you go. {{user}} has a drawer.",
+            "personality": "Patient. Exact. A little lonely.",
+            "scenario": "The reading room, at an hour that isn't on the clock.",
+            "first_mes": first,
+            "alternate_greetings": others,
+            "mes_example": "<START>\n{{user}}: Whose handwriting is this?\n{{char}}: \"Yours. *Will* be.\"",
+            "creator_notes": "Three ways in:\n1. The form, and what it asks\n2. A drawer that was yours\n3. After closing time",
+            "updates": [
+                { "label": "1.2", "text": "A third way in, **after closing time**." },
+                { "label": "1.1", "text": "The gloves are grey now, and so is the coat." },
+                { "text": "The first version." }
+            ],
+            "character_book": {
+                "name": "The archive's index",
+                "extensions": {},
+                "entries": [
+                    entry(0, "Drawers", &["drawer", "drawers"], "Every drawer has a name on it. Some of the names are still to be born."),
+                    entry(1, "The stove", &["stove"], "It burns receipts, and only receipts."),
+                ]
+            },
+            "character_version": "1.2",
+            "tags": ["made up", "archive"],
             "extensions": {}
         }
     })
@@ -245,7 +281,7 @@ fn archivist() -> Value {
 /// A face, more or less: a pale round shape on a two-coloured ground, lit from the upper left.
 fn portrait(width: u32, height: u32, [light, dark, face]: [[u8; 3]; 3]) -> Vec<u8> {
     let (w, h) = (f64::from(width), f64::from(height));
-    png::picture(width, height, |x, y| {
+    png::picture::<3>(width, height, |x, y| {
         let (x, y) = (f64::from(x) / w, f64::from(y) / h);
         let ground = (x * 0.35 + y * 0.75).clamp(0.0, 1.0);
         let head = 1.0 - (((x - 0.5) / 0.24).powi(2) + ((y - 0.3) * h / w / 0.3).powi(2)).sqrt();
@@ -265,7 +301,7 @@ fn portrait(width: u32, height: u32, [light, dark, face]: [[u8; 3]; 3]) -> Vec<u
 /// A harbour at dusk, as far as three bands and a few lights go.
 fn harbour(width: u32, height: u32) -> Vec<u8> {
     let (w, h) = (f64::from(width), f64::from(height));
-    png::picture(width, height, |x, y| {
+    png::picture::<3>(width, height, |x, y| {
         let (x, y) = (f64::from(x) / w, f64::from(y) / h);
         let sky = (y / 0.62).min(1.0);
         let light = |cx: f64, cy: f64| (-(((x - cx) * w / h).powi(2) + (y - cy).powi(2)) * 900.0).exp();
@@ -294,8 +330,17 @@ fn chat(id: &str, title: &str, character: &str, persona: &str, messages: Vec<Mes
 
 /// A chat that has only just begun.
 fn quiet() -> Chat {
-    let greeting = Swipe::new("The form is already on the desk. It has your name on it, {{user}}.", date(START));
-    chat("the-form", "The form", ARCHIVIST, "nobody", vec![Message::new("form-0", "The Archivist", false, greeting)])
+    let mut greeting = Message::new(
+        "form-0",
+        "The Archivist",
+        false,
+        Swipe::new("The form is already on the desk. It has your name on it, {{user}}.", date(START)),
+    );
+    greeting.push_behind([
+        Swipe::new("\"This one was yours,\" the Archivist says, and pulls the drawer all the way out.", date(START)),
+        Swipe::new("The lamps go down one by one. Yours stays.", date(START)),
+    ]);
+    chat(FORM, "The form", ARCHIVIST, "nobody", vec![greeting])
 }
 
 fn lamp_room() -> Chat {

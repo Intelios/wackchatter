@@ -10,6 +10,11 @@ const SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
 /// More text than any card has, and little enough to hold. A damaged length stops here.
 const LARGEST_TEXT: u64 = 256 * 1024 * 1024;
 
+/// Whether these are the bytes of a PNG, whatever its file is called.
+pub(crate) fn is_png(bytes: &[u8]) -> bool {
+    bytes.starts_with(&SIGNATURE)
+}
+
 /// Reads the card in a PNG, stepping over the picture. The newer format wins when both are there.
 pub fn read_card(file: &mut (impl Read + Seek)) -> io::Result<Option<String>> {
     let mut signature = [0; 8];
@@ -88,10 +93,16 @@ pub fn write_card(png: &[u8], v2: &str, v3: &str) -> io::Result<Vec<u8>> {
     if written { Ok(out) } else { Err(damaged("it ends in the middle")) }
 }
 
-/// A plain picture, unsqueezed: big for what it shows, and made without an image library. For the
-/// made-up portraits in [`sample`](crate::sample).
-pub(crate) fn picture(width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 3]) -> Vec<u8> {
-    let mut raw = Vec::with_capacity((width as usize * 3 + 1) * height as usize);
+/// A single dot that nobody sees, for a card without a picture.
+pub(crate) fn dot() -> Vec<u8> {
+    picture(1, 1, |_, _| [0; 4])
+}
+
+/// A plain picture, unsqueezed: big for what it shows, and made without an image library. A pixel is
+/// red, green and blue, and how solid it is when there is a fourth. For the made-up portraits in
+/// [`sample`](crate::sample).
+pub(crate) fn picture<const N: usize>(width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; N]) -> Vec<u8> {
+    let mut raw = Vec::with_capacity((width as usize * N + 1) * height as usize);
     for y in 0..height {
         raw.push(0);
         (0..width).for_each(|x| raw.extend(pixel(x, y)));
@@ -115,8 +126,8 @@ pub(crate) fn picture(width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 
     let mut header = Vec::new();
     header.extend(width.to_be_bytes());
     header.extend(height.to_be_bytes());
-    // Eight bits a channel, colour without transparency.
-    header.extend([8, 2, 0, 0, 0]);
+    // Eight bits a channel, and colour with transparency or without it.
+    header.extend([8, if N == 4 { 6 } else { 2 }, 0, 0, 0]);
     write_chunk(&mut out, *b"IHDR", &header);
     write_chunk(&mut out, *b"IDAT", &data);
     write_chunk(&mut out, *b"IEND", &[]);

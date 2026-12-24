@@ -177,6 +177,99 @@ await save(
   }),
 );
 
+// --- A card to read ---
+
+const { defaultSectionId, readCardSheet } = await from('src/features/chat/cardSheet.ts');
+const { firstHitSection, searchCard } = await from('src/features/chat/cardSearch.ts');
+const LINES = [
+  '## Looks', '## **Past** ##', '# Mira', '### Hair ', '#keeper', '##', '## ##', '<looks>', '</looks>', '<past-life>', '</past-life>', '<hair>Long.</hair>',
+  '<START>', '</b>', '[Looks]', '[ Her past ]', '[a b c d e f g]', '[]', '[Looks', 'Looks:', '**Looks:**', 'Physical Description:', 'Her past :', 'Past：', 'Name: Mira', 'Likes & Dislikes:',
+  'She had one rule:', 'Mira made one promise:', 'lower case:', 'One, two:', 'Notes (old):', ':', '…:', 'Ämter:', 'ärger:', '«Body»:', 'Two words here and four:', "[Mira's body= \"grey\", \"tall\"]",
+  '[Mira’s past life: "sea"]', '[Temper= dry]', '[=x]', '[Mind= ]', '[physical_features = "x" ]', 'Body("grey" + "tall")', "Mind ('dry')", "Mind-set('dry'),", '[character("Mira")', '{', '}]',
+  '{{user}}: "Hm?"', '{{char}}: *She nods.*', 'Dark hair, grey eyes.', 'She keeps the light.', '  Set in.', '', '', '', '', ' ', '\t', 'The coast.\r', '\r', 'BODY:', '灯台守:', '1:', '1st form:',
+];
+await save(
+  'readings',
+  () => many(cases(500), (i) => {
+    const text = (most: number) => many(Math.floor(random() * most), () => pick(LINES)).join('\n');
+    const entry = () => some(0.7, {
+      keys: () => many(Math.floor(random() * 3), () => pick(['lamp', ' scar ', '', 'the sea'])),
+      comment: () => pick(['The dive', ' Lamp ', '', '  ']),
+      content: () => pick(['Brass.', '\nDeep water.\n', '', 'Looks:\nx\n\nPast:\ny']),
+    });
+    const data = some(0.6, {
+      description: () => text(14),
+      personality: () => text(8),
+      scenario: () => text(4),
+      mes_example: () => text(4),
+      character_book: () => ({ extensions: {}, entries: many(Math.floor(random() * 3), entry) }),
+      updates: () => many(Math.floor(random() * 3), () => ({ ...some(0.7, { label: () => pick(['1.2', ' v1 ']) }), text: pick(['A lamp.', '\nMore.\n', ' ']) })),
+    });
+    const sheet = readCardSheet(data);
+    const query = pick(['looks', 'MIRA', 'sea', 'ä', ' the ', 'x', '((', 'past']);
+    const found = searchCard(sheet.sections, query);
+    const open = pick(sheet.sections as { id: string }[]).id;
+    const jump = firstHitSection(found, open);
+    return {
+      data,
+      sections: sheet.sections.map((s: { id: string; label: string; text: string }) => [s.id, s.label, s.text]),
+      first: defaultSectionId(sheet),
+      query,
+      open,
+      counts: sheet.sections.map((s: { id: string }) => found.counts.get(s.id) ?? 0),
+      labels: sheet.sections.map((s: { id: string }) => found.labelled.has(s.id)),
+      jump,
+    };
+  }),
+);
+
+const { cardFolds, cardUpdates, greetingPreview, readableCardText, readableNotes } = await from('src/shell/sheet.ts');
+const { readScenarioNotes } = await from('src/features/chat/creatorNotes.ts');
+const NOTES = [
+  'the form', '- a drawer', '* after hours', '3. the stove', '4) late', '(5) later', '6 - last', '7 — very last', 'Scenarios:', 'Openings ： ', 'Written late.', '', '', '', ' ', '-', '- ', '• one', '12.5 hours',
+  '<b>loud</b>', '<div class="x">', '</div>', '<br>', '<BR />', '<li>one', '</li>', '<ul>', '</ul>', '<p>', '</P >', '<!-- a note -->', '<!--', '<style>.x { y: z }</style>', '<style>', '&amp;', '&#8220;x&#x201d;', '&nope;',
+  '&#0;', '&#x110000;', '&NBSP;', 'a < b > c', '<3', '{{char}} and {{USER}}', '<USER> or <Char>', '{{random:a,b}}', '<h1>Mira</h1>', '<img src="x">', '</script>', 'It costs $1 & $&.',
+];
+await save(
+  'notes',
+  () => many(cases(500), (i) => {
+    const notes = many(1 + Math.floor(random() * 9), () => pick(NOTES)).join(pick(['\n', '\n', '\r\n', '\n\n']));
+    const greetings = many(Math.floor(random() * 4), () => pick([notes, ' ', 'One.\n\nTwo.', 'One\ntwo\n \n three\r\n\r\nfour']));
+    const names = { char: 'Mira Vale', user: 'Sam' };
+    const data = { first_mes: pick(['', 'Hm.']), scenario: pick([' ', notes]), alternate_greetings: greetings, updates: [{ label: ' 1.2 ', text: notes }] };
+    const folds = cardFolds({ description: '', personality: '', mes_example: '', system_prompt: '', post_history_instructions: '', ...data });
+    const count = 1 + (i % 5);
+    const read = readScenarioNotes(notes, count);
+    return {
+      notes,
+      data,
+      folds: folds.map((f: { kind: string; label: string; text: string; greetings: string[] }) => [f.label, f.kind === 'text' ? [f.text] : f.greetings]),
+      updates: cardUpdates(data, names).map((u: { label: string; text: string }) => [u.label, u.text]),
+      words: readableNotes(readableCardText(notes, names)),
+      glimpse: greetingPreview(notes),
+      count,
+      // It only looks at lines, so how those end is all the same.
+      openings: [read.intro, read.scenarios, read.outro].map((part) => (typeof part === 'string' ? part.replace(/\r\n?/g, '\n') : part)),
+    };
+  }),
+);
+
+// --- Names in order ---
+
+const SYLLABLES = [
+  'a', 'A', 'b', 'e', 'E', 'é', 'É', 'è', 'ê', 'o', 'ö', 'Ö', 'ø', 'ñ', 'n', 'ß', 's', 'ss', 'æ', 'Æ', 'ł', 'ç', 'z', 'Z', 'я', 'Я', 'あ', '漢', 'Mira', 'mira', 'Vale',
+  ' ', ' ', '-', '—', '_', '.', ',', "'", '’', '"', '(', ')', '[', '&', '!', '?', '/', '#', '+', '$', '€', '★', '♥', '🐉', '1', '2', '10', '9',
+];
+await save('names', () =>
+  many(cases(500), () => {
+    const name = () => many(1 + Math.floor(random() * 4), () => pick(SYLLABLES)).join('');
+    const [a, b] = [name(), name()];
+    // As often as not, two that are nearly the same.
+    const other = random() < 0.5 ? b : random() < 0.5 ? a.toUpperCase() : a.normalize('NFD').replace(/\p{M}/gu, '') + pick(['', '', ' ', 'a']);
+    return { a, b: other, order: Math.sign(a.localeCompare(other)) };
+  }),
+);
+
 // --- Markdown ---
 
 const { default: ReactMarkdown } = await from('node_modules/react-markdown/index.js');

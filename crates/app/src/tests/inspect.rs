@@ -30,7 +30,7 @@ impl Real {
 
     pub fn open(&mut self, tool: impl Into<Option<Tool>>) {
         let tool = tool.into();
-        self.window.update(|app, _| app.open_tool(tool));
+        self.window.update(|app, tx| app.open_tool(tool, tx));
     }
 
     /// Presses the first button whose name starts like this.
@@ -121,7 +121,7 @@ fn the_keyboard_gets_to_every_button() {
     real.window.click(&field);
     // On from the composer, and around to the island, which brings its wings out.
     let island = ["Chats", "Model: up. Change it", "Switch persona", "Search everything"];
-    for name in ["Send"].into_iter().chain(island).chain(["Personas", "Preset", "Settings", "Inspect"]) {
+    for name in ["Send"].into_iter().chain(island).chain(["Characters", "Personas", "Preset", "Settings", "Inspect"]) {
         real.key(Key::Tab, false);
         real.draw(40);
         assert_eq!(focused(&real), name);
@@ -159,7 +159,13 @@ fn the_chat_makes_room_for_a_tool_and_takes_it_back() {
     real.draw(60);
     let after = places(&real);
     assert_eq!(real.place("margin"), Some([800.0, 0.0, 880.0, 1050.0]));
-    assert!((middle(after[0]) - 400.0).abs() < 1.0, "{after:?}");
+    // It is in the middle of the chat, or as near to that as the tools on its left let it be.
+    let [left, _, wide, _] = after[0];
+    let tools = real.place("Personas").map(|[left, _, wide, _]| left + wide).expect("the last of them");
+    assert!(
+        left >= 400.0 - wide / 2.0 - 1.0 && (left - tools < 30.0 || (middle(after[0]) - 400.0).abs() < 1.0),
+        "{after:?}"
+    );
     assert!(after.iter().all(|[left, _, wide, _]| *left >= 0.0 && left + wide <= 800.0), "{after:?}");
 
     real.window.click_by_role("button", "Close Inspect");
@@ -206,7 +212,7 @@ fn the_island_stays_clear_of_the_buttons_that_close_the_window() {
     let left = |real: &Real, key: &str| real.place(key).expect("it is there")[0];
     // There is no room for it in the middle of what is left of the chat, and the left wing comes before it.
     let clear = |real: &Real, key: &str| {
-        let (wing, island) = (left(real, "Personas") - 8.0, left(real, key));
+        let (wing, island) = (left(real, "Characters") - 8.0, left(real, key));
         assert!((wing - 92.0).abs() < 1.5 && island > wing + 50.0, "{wing} {island}");
     };
     clear(&real, "island at rest");

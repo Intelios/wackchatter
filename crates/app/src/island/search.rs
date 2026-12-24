@@ -179,7 +179,7 @@ impl App {
         match to {
             To::Character(card) => self.go_to(card),
             To::Chat(id) => self.open_chat(id, tx),
-            To::Tool(tool) => self.open_tool(Some(tool)),
+            To::Tool(tool) => self.open_tool(Some(tool), tx),
             To::Setting(place) => self.show_setting(&place, tx),
             To::Persona(id) => self.play_as(Some(id)),
         }

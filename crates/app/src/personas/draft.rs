@@ -10,6 +10,7 @@ use wackchatter_engine::{Command, Person, Recast, Sketching, Sought};
 
 use super::Page;
 use crate::app::App;
+use crate::characters::tags;
 use crate::controls::{
     FIELD, back, disarms, field, hint, labelled, lines, off, plain, scrolls, seek, solid, sought, words,
 };
@@ -183,16 +184,12 @@ impl App {
         let what = Recast::New { name: named, description, like: Some(card.to_string()) };
         self.make_persona(what, None, tx);
     }
-
-    fn person(&self, card: &str) -> Option<&Arc<Person>> {
-        self.view.people.iter().find(|person| *person.card == *card)
-    }
 }
 
 pub fn view(app: &App, page: El) -> El {
     let theme = &app.look.theme;
     let state = &app.personas.drafting;
-    let back = back("All personas", theme).on_press(|app: &mut App, tx: &mut Tx| app.list_personas(tx));
+    let back = back("All personas", theme, App::list_personas);
     match &state.card {
         None => pick(app, page.h_full().child(back)),
         Some(card) => scrolls(made(app, card, page.pb(60.0), back), theme),
@@ -249,8 +246,7 @@ fn pick(app: &App, page: El) -> El {
 }
 
 fn candidate(person: &Person, hidden: &[String], theme: &Theme) -> El {
-    let shown = |tag: &&String| !hidden.iter().any(|hidden| hidden.to_lowercase() == tag.to_lowercase());
-    let tags: Vec<&str> = person.facts.tags.iter().filter(shown).take(3).map(String::as_str).collect();
+    let tags: Vec<&str> = tags(person, hidden).take(3).collect();
     let tags = if tags.is_empty() { "No tags".to_owned() } else { tags.join(" · ") };
     let name = text(person.who.name.as_str()).font(body(13.0, 500.0)).color(theme.text).truncate();
     let tags = text(tags).font(body(11.0, 400.0)).color(theme.faint).truncate();

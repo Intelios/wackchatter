@@ -10,8 +10,8 @@ use wackchatter_engine::inspect::{Block, Change, Gone, Inspection, Line, Look, M
 use wackchatter_engine::model::{Level, Own};
 use wackchatter_engine::models::sample::market;
 use wackchatter_engine::{
-    Act, Cached, ChatLine, Command, Engine, Folders, Live, Picked, Prompt, Reasoning, Recast, Row, Sketching, Stage,
-    State, Transcript, Tune, View,
+    Act, Arrange, Cached, ChatLine, Command, Engine, Folders, Live, Picked, Pictures, Prompt, Reasoning, Recast, Row,
+    Sketching, Stage, State, Transcript, Tune, View,
 };
 use wackchatter_library::{Job, sample};
 use wackchatter_story::markdown::read_arriving;
@@ -22,6 +22,7 @@ use wackchatter_story::sketch::Sketch;
 use wackchatter_story::snippets::Snippet;
 
 use crate::app::App;
+use crate::characters::cuts;
 use crate::chat::Part;
 use crate::margin::Tool;
 use crate::personas::Page;
@@ -89,6 +90,15 @@ pub const SCENES: &[Scene] = &[
         app.margin.tool = Some(Tool::Preset);
         app.show(read(sample::LAMP_ROOM, false));
         app.turn_prompt("chatHistory");
+    }),
+    ("characters", |app| {
+        app.margin.tool = Some(Tool::Characters);
+        meet(app, sample::FORM);
+    }),
+    ("character", |app| {
+        app.margin.tool = Some(Tool::Characters);
+        meet(app, sample::FORM);
+        app.show_character(Some(ARCHIVIST.into()));
     }),
     ("persona list", |app| {
         app.margin.tool = Some(Tool::Personas);
@@ -412,6 +422,22 @@ fn at_sea() -> View {
     read_after(sample::LONG, false, recasts.map(|what| Command::Persona { id: id.into(), what }))
 }
 
+/// Somebody with everything on their card that a card can have.
+const ARCHIVIST: &str = "The Archivist.png";
+
+/// With everybody in the library, their pictures, and what somebody thinks of them.
+fn meet(app: &mut App, chat: &str) {
+    let folder = |path: &str| Arrange::AddFolder(path.into());
+    let rate = |card: &str, stars| Arrange::Rate { card: card.into(), stars: Some(stars) };
+    let place = Arrange::Place { card: "Orsolya Reed.png".into(), folder: "Harbour/Night shift".into() };
+    let all = [folder("Harbour"), folder("Harbour/Night shift"), folder("Empty shelf"), place];
+    let all = all.into_iter().chain([rate("Mira Vale.png", 5), rate("Orsolya Reed.png", 3), rate(ARCHIVIST, 4)]);
+    let all = all.map(Command::Characters).chain([Command::Study(Some(ARCHIVIST.into()))]);
+    let (view, pictures) = read_with(chat, false, all, true);
+    app.pictures = Some(pictures);
+    app.show(view);
+}
+
 /// With a few things about the preset changed, and not saved.
 fn tuned(chat: &str) -> View {
     let put = |place: &str, value: serde_json::Value| Tune::Put { place: place.into(), value };
@@ -512,6 +538,16 @@ fn read(chat: &str, endless: bool) -> View {
 
 /// The same, once all of this was done.
 fn read_after(chat: &str, endless: bool, before: impl IntoIterator<Item = Command>) -> View {
+    read_with(chat, endless, before, false).0
+}
+
+/// The same, with the pictures on the cards or without.
+fn read_with(
+    chat: &str,
+    endless: bool,
+    before: impl IntoIterator<Item = Command>,
+    portraits: bool,
+) -> (View, Arc<Pictures>) {
     // Tests draw several at once.
     static SCENES: AtomicU32 = AtomicU32::new(0);
     let name = format!("wackchatter-scene-{}-{}", std::process::id(), SCENES.fetch_add(1, Ordering::Relaxed));
@@ -538,8 +574,19 @@ fn read_after(chat: &str, endless: bool, before: impl IntoIterator<Item = Comman
             (seen, view) = newer;
         }
     }
+    let pictures = Arc::clone(engine.pictures());
+    let mut asked = 0;
+    for person in view.people.iter().filter(|_| portraits) {
+        for cut in cuts(person) {
+            pictures.get(&person.facts.path, person.facts.modified, cut);
+            asked += 1;
+        }
+    }
+    while pictures.made() < asked {
+        woken.recv_timeout(Duration::from_secs(30)).expect("the pictures never came");
+    }
     // It writes down what it still has to on its way out.
     drop(engine);
     let _ = std::fs::remove_dir_all(&root);
-    view
+    (view, pictures)
 }

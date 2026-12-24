@@ -35,6 +35,10 @@ pub(super) struct Stocked {
     pub identity: String,
     /// Everybody there is a card of, by name.
     pub people: Arc<[Arc<Person>]>,
+    /// The folders they are in.
+    pub folders: Arc<[String]>,
+    /// What couldn't be done about them the last time.
+    pub trouble: Option<Arc<str>>,
     pub named: Option<Named>,
     /// The settings on the disk are the ones here.
     pub settled: bool,
@@ -73,6 +77,8 @@ impl Stocked {
             identity: library.identity(),
             shelf: Shelf::new(library)?,
             people: Arc::default(),
+            folders: Arc::default(),
+            trouble: None,
             named: None,
             settled: true,
             unsaved: false,
