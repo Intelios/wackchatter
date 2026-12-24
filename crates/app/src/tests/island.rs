@@ -151,6 +151,10 @@ fn a_chat_is_started_over_from_the_list() {
     assert!(real.told());
     real.click("Dismiss");
     assert!(!real.told());
+    // It slides away, and then there is nothing left of it for a screen reader either.
+    assert!(real.place("notice").is_some());
+    real.draw(60);
+    assert_eq!(real.place("notice"), None);
 }
 
 #[test]

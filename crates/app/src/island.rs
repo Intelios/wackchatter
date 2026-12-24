@@ -63,6 +63,8 @@ const EDGE: f32 = 12.0;
 const SNUG: f32 = 1120.0;
 /// How long a notice is there to be read, in seconds.
 const NOTICE: f64 = 3.2;
+/// How long it takes to be out of sight again.
+const LEAVES: f64 = 0.6;
 
 /// What the island shows. All of it lies on top of each other, so that one can fade into the next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,6 +153,8 @@ pub struct Island {
     /// What just happened, and until when that is told.
     notice: Option<Notice>,
     until: Option<f64>,
+    /// When it is out of sight, on its way back.
+    leaves: Option<f64>,
     told: Shown,
     drop: Bound<[f32; 2]>,
 }
@@ -172,6 +176,7 @@ impl Default for Island {
             others: Vec::new(),
             notice: None,
             until: None,
+            leaves: None,
             told: Shown::default(),
             drop: Bound::new([0.0, 0.0]),
         }
@@ -320,6 +325,7 @@ impl App {
     /// Says what just happened, in place of whatever was said before.
     pub fn tell(&mut self, notice: Notice, now: f64) {
         self.island.until = (!notice.stays).then_some(now + NOTICE);
+        self.island.leaves = None;
         self.island.notice = Some(notice);
         self.island.hang(true);
     }
@@ -417,6 +423,16 @@ impl App {
                 tx.wake_at_key(timers::NOTICE, until);
             }
         }
+        // Once out of sight it goes altogether, or a screen reader would still find it.
+        if self.island.notice.is_some() && self.island.told.seen.get() == 0.0 {
+            let gone = *self.island.leaves.get_or_insert(now + LEAVES);
+            if now >= gone {
+                (self.island.notice, self.island.leaves) = (None, None);
+                changed = true;
+            } else {
+                tx.wake_at_key(timers::NOTICE, gone);
+            }
+        }
         let chat = self.view.chat.as_ref();
         if let Some(doing) = chat.and_then(|chat| Doing::of(chat, self.view.recap.as_deref())) {
             let (folded, next) = self.island.telling.go_on(&doing, now, &self.look.theme, self.still.get());
@@ -460,7 +476,9 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
     let theme = &app.look.theme;
     let stand = app.stand();
     let right = stand.window - stand.left - stand.room;
-    let anchor = col().pin(Some(stand.left), Some(ABOVE), Some(right), None).items_center();
+    // As wide as the window, though it stands in the middle of the chat: macOS looks for what is under the pointer
+    // only inside of what holds it, and the tools' buttons reach out over the one that is open.
+    let anchor = col().pin(Some(0.0), Some(ABOVE), Some(0.0), None).pl(stand.left).pr(right).items_center();
     let anchor = glides(anchor, &app.margin.island);
     if !matches!(app.view.library, Library::Open(_)) {
         return anchor;

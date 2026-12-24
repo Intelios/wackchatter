@@ -77,7 +77,7 @@ The whole chat is one list, and it has to stay as fast as it is. Run `scroll_cos
 - **Every element costs something in every frame,** changed or not. Hundreds of small things belong in one `Shape`, as in Inspect's strip.
 - **What changes because of a click or a key slides and fades by itself.** Where 3.3 changed at once, say `instant_changes()`. Whatever has neighbours that come and go needs a key, or it is taken for another one and laid out and faded in anew.
 - Of two values given to a `Live` for the same frame, only the last counts. To set something apart and then let it slide back, it has to be drawn apart first (`margin.rs`).
-- **What lies over the chat comes before it in the tree,** with a `paint_order` that puts it on top: macOS takes the first thing it finds under the pointer. Menus are laid out with what they hang from, so they stay last.
+- **What lies over the chat comes before it in the tree,** with a `paint_order` that puts it on top: macOS takes the first thing it finds under the pointer. It looks only inside of what holds a thing, so whatever holds buttons has to be as large as the room they take. Menus are laid out with what they hang from, so they stay last.
 - Nothing in a row shrinks unless it says `shrink()`. Text that should wrap there needs it, and `wrap_anywhere()` where somebody can write a link.
 - A list to choose from is `choice.rs`, wherever it hangs. It asks for what is in it when it opens.
 - The keyboard gets to every button, as on a web page. One beside a field says `preserve_focus_on_press`, and the caret stays where it is.
