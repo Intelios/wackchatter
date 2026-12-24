@@ -4,8 +4,8 @@ use std::f32::consts::FRAC_PI_2;
 use std::ops::RangeInclusive;
 
 use rune::{
-    Align, Anim, Color, Cursor, Curve, Easing, Effect, El, Icon, ScrollSpec, TextEdit, TextStyle, Transition, Tx, Vec2,
-    col, el, oklcha, row, text, text_input,
+    Align, Anim, Color, Cursor, Curve, Easing, Effect, El, Icon, ScrollSpec, Shadow, TextEdit, TextStyle, Transition,
+    Tx, Vec2, col, el, oklcha, row, text, text_input,
 };
 use rune_kit::headless::Slider;
 use rune_kit::{ScrollBar, ScrollBarStyle};
@@ -222,6 +222,33 @@ pub fn segments(
     row.children(all)
 }
 
+/// The same as small as its words, for the end of a line.
+pub fn few(
+    label: &'static str,
+    all: impl IntoIterator<Item = (&'static str, bool)>,
+    theme: &Theme,
+    pick: impl Fn(&mut App, usize, &mut Tx) + Clone + 'static,
+) -> El {
+    let all = all.into_iter().enumerate().map(|(n, (words, here))| {
+        let pick = pick.clone();
+        let one = row()
+            .key(words)
+            .h(26.0)
+            .center()
+            .px(10.0)
+            .radius(7.0)
+            .cursor(Cursor::Pointer)
+            .role("radio")
+            .checked(here)
+            .label_static(words)
+            .preserve_focus_on_press(true)
+            .on_press(move |app: &mut App, tx: &mut Tx| pick(app, n, tx))
+            .child(text(words).font(body(12.0, 400.0)).color(if here { theme.text } else { theme.faint }).nowrap());
+        if here { one.fill(theme.hover) } else { one }
+    });
+    row().padding(3.0).radius(10.0).fill(theme.raised).role("radiogroup").label_static(label).children(all)
+}
+
 /// Lets something scroll. Its bar comes and goes as the system's own do.
 pub fn scrolls(place: El, theme: &Theme) -> El {
     let bar = ScrollBarStyle::neutral(true).thumb(theme.line_strong).thumb_hover(theme.faint);
@@ -305,6 +332,37 @@ pub fn slider(
     // Hundredths, and not what is left of them in a computer's own numbers.
     let whole = move |value: f64| if step < 1.0 { (value * 100.0).round() / 100.0 } else { value.round() };
     slider.content(looks).on_change_f64(move |app: &mut App, value, _| change(app, whole(value))).build()
+}
+
+/// A number on a line of its own: what it is called, a thumb to drag, and what it comes to.
+pub fn range(
+    label: &'static str,
+    value: f64,
+    span: RangeInclusive<f64>,
+    step: f64,
+    shown: String,
+    theme: &Theme,
+    change: impl Fn(&mut App, f64) + 'static,
+) -> El {
+    const THUMB: f32 = 16.0;
+    const LINE: f32 = 4.0;
+    const TALL: f32 = 22.0;
+    let slider = Slider::new_f64(label, value).range_f64(span).step_f64(step).knob_size(THUMB).label(label);
+    let share = slider.spec().frac(value as f32);
+    let over = || el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0));
+    let part = |share: f32| el().grow(share).flex_basis(0.0).h(LINE);
+    let line = over().center().child(el().w_full().h(LINE).radius(LINE / 2.0).fill(theme.raised));
+    let taken = part(share).radius(LINE / 2.0).fill(theme.accent).mr(-LINE);
+    let ring = Shadow { spread: 4.0, color: theme.accent_soft, ..Shadow::default() };
+    let thumb = el().w(THUMB).h(THUMB).radius(THUMB / 2.0).fill(theme.text).box_shadow(ring);
+    let place = row().w_full().h(TALL).items_center().child(taken).child(thumb).child(part(1.0 - share));
+    let looks = el().w_full().h(TALL).cursor(Cursor::Pointer).child(line).child(place);
+    let whole = move |value: f64| if step < 1.0 { (value * 100.0).round() / 100.0 } else { value.round() };
+    let slider = slider.content(looks).on_change_f64(move |app: &mut App, value, _| change(app, whole(value))).build();
+    let name = text(label).font(FIELD).color(theme.soft).nowrap().w(70.0);
+    let shown = text(shown).font(mono(11.0)).color(theme.muted).nowrap().w(54.0).align(Align::End);
+    let row = row().items_center().gap(12.0).mx(-8.0).px(8.0).py(6.0).radius(12.0);
+    row.child(name).child(el().grow(1.0).min_w(0.0).child(slider)).child(shown)
 }
 
 /// A thin pill with a sign, which only has a line around it.

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde_json::Value;
-use wackchatter_library::{self as library, Error};
+use wackchatter_library::{self as library, Error, Job};
 use wackchatter_story::draft::Part;
 use wackchatter_story::js;
 use wackchatter_story::preset::{Effort, Preset};
@@ -267,7 +267,7 @@ impl Service {
         if !self.scales.out || !std::mem::take(&mut self.scales.stale) {
             return;
         }
-        let model = self.model().ok();
+        let model = self.model_for(Job::Chat).ok();
         let counter = self.counter(model.as_ref().map_or("", |model| model.id()));
         let window = model.as_ref().and_then(|model| model.context());
         let Some(stock) = &self.stock else { return };

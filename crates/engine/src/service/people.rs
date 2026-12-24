@@ -12,10 +12,14 @@ use wackchatter_story::tokens::Counter;
 use super::chats::{Named, Stocked};
 use super::{Desk, Picked, Service, Step};
 use crate::almanac::Almanac;
+use crate::memory::Habits;
 use crate::model::{Model, Own};
 use crate::models::offer;
 use crate::people::{Eyes, Person, personas, with_recent, you};
 use crate::portrait::Portraits;
+
+/// How many models are remembered by name.
+const NAMED: usize = 4;
 
 impl Stocked {
     fn eyes<'a>(&'a self, portraits: &'a Portraits) -> Eyes<'a> {
@@ -56,6 +60,11 @@ impl Stocked {
     }
 
     fn desk(&mut self, portraits: &Portraits, almanac: &Almanac, counter: &Counter) -> Desk {
+        let model = self.shelf.settings.pick(Job::Chat).map(|pick| self.picked(pick, almanac));
+        let summarizer = self.shelf.settings.pick(Job::Summary).map(|pick| {
+            let connection = self.connection(&pick);
+            Arc::clone(&self.named(&pick, connection.as_ref(), almanac).name)
+        });
         let settings = &self.shelf.settings;
         Desk {
             commands: Snippet::list(settings.get("quickCommands")),
@@ -67,33 +76,47 @@ impl Stocked {
             books: Arc::clone(&self.books),
             coloured: settings.dialogue_colors(),
             hidden_tags: settings.hidden_tags().map(str::to_owned).collect(),
-            model: settings.pick(Job::Chat).map(|pick| self.picked(pick, almanac)),
+            model,
+            summarizer,
+            habits: Arc::new(Habits::read(settings)),
         }
     }
 
-    /// A model by the name people have for it, and what can be set for it.
-    fn picked(&mut self, pick: Pick, almanac: &Almanac) -> Picked {
-        let connection = self.shelf.settings.connections().into_iter().find(|one| one.id == pick.connection);
-        if self.named.as_ref().is_none_or(|named| (&named.pick, &named.connection) != (&pick, &connection)) {
-            let address = connection.as_ref().map_or("", |connection| &connection.address);
+    fn connection(&self, pick: &Pick) -> Option<Connection> {
+        self.shelf.settings.connections().into_iter().find(|one| one.id == pick.connection)
+    }
+
+    /// What is known of a model somebody picked. It is looked up once for each.
+    fn named(&mut self, pick: &Pick, connection: Option<&Connection>, almanac: &Almanac) -> &Named {
+        let same = |named: &Named| (&named.pick, named.connection.as_ref()) == (pick, connection);
+        let at = self.named.iter().position(same).unwrap_or_else(|| {
+            let address = connection.map_or("", |connection| &connection.address);
             let listing = almanac.lookup(&pick.model, address);
             // A model keeps its name when its connection is gone.
             let nowhere = Connection::default();
-            let mut name = offer(&almanac.get(), connection.as_ref().unwrap_or(&nowhere), &pick.model).name;
+            let mut name = offer(&almanac.get(), connection.unwrap_or(&nowhere), &pick.model).name;
             if *name == *pick.model {
                 // Whoever made one that nobody knows says nothing here.
                 name = pick.model.rsplit('/').next().unwrap_or(&pick.model).into();
             }
             // How hard it thinks has nothing to do with the key.
-            let model = connection.as_ref().and_then(|it| Model::known(it, None, &pick.model, listing).ok());
-            self.named = Some(Named { pick: pick.clone(), connection: connection.clone(), name, model });
-        }
+            let model = connection.and_then(|it| Model::known(it, None, &pick.model, listing).ok());
+            self.named.truncate(NAMED - 1);
+            self.named.insert(0, Named { pick: pick.clone(), connection: connection.cloned(), name, model });
+            0
+        });
+        &self.named[at]
+    }
+
+    /// A model by the name people have for it, and what can be set for it.
+    fn picked(&mut self, pick: Pick, almanac: &Almanac) -> Picked {
+        let connection = self.connection(&pick);
         let effort = self.effort();
-        let named = self.named.as_ref();
-        let model = named.and_then(|named| named.model.as_ref());
         let own = self.shelf.settings.chat_effort(&pick).and_then(Own::read);
+        let named = self.named(&pick, connection.as_ref(), almanac);
+        let model = named.model.as_ref();
         Picked {
-            name: named.map(|named| Arc::clone(&named.name)).unwrap_or_default(),
+            name: Arc::clone(&named.name),
             connection: connection.map(|one| one.name),
             levels: model.map(Model::levels).unwrap_or_default().into(),
             own: own.map(|own| model.map_or(own, |model| model.settle(own))),

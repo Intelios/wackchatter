@@ -1,5 +1,5 @@
-//! The island while a reply is written in the chat on screen: who writes it, how far it is, the lore
-//! that went into it, and the button that stops it.
+//! The island while something is written in the chat on screen: what and by whom, how far it is, the
+//! lore that went into it, and the button that stops it.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -7,15 +7,19 @@ use std::time::{Duration, Instant};
 use rune::{
     Cursor, Curve, Easing, Effect, El, LiveShape, LiveText, Shape, TextStyle, Transition, Tx, Vec2, el, row, text,
 };
-use wackchatter_engine::{Act, Live, Speaker, Stage, Transcript};
+use wackchatter_engine::memory::{Recap, Remembering};
+use wackchatter_engine::{Act, Command, Live, Remember, Retell, Speaker, Stage, Transcript};
+use wackchatter_story::js;
 use wackchatter_story::prompt::Kind;
 
+use super::options::count;
 use super::others::{self, WIDER, ring};
 use super::{HEIGHT, opener, stack};
 use crate::app::App;
 use crate::controls::QUICK;
 use crate::faces::{Size, face};
 use crate::icons::{self, icon};
+use crate::inspect::grouped;
 use crate::popup::Pane;
 use crate::theme::{GLIDE, Theme, body};
 
@@ -29,8 +33,36 @@ const BAR: f32 = 3.0;
 const WAVE: [f32; 2] = [27.0, 20.0];
 const LOWEST: f32 = 0.25;
 
-/// What is told of the last reply in the chat. It is still there while it fades.
+/// What is being written.
+pub enum Doing<'a> {
+    Reply(&'a Live),
+    Memory(Remembering),
+    Recap(&'a Recap),
+}
+
+impl<'a> Doing<'a> {
+    /// What goes on in the chat, if anything does. A reply is what most people wait for.
+    pub fn of(chat: &'a Transcript, recap: Option<&'a Recap>) -> Option<Self> {
+        let recap = recap.filter(|recap| recap.ended.is_none()).map(Self::Recap);
+        chat.live.as_ref().map(|live| Self::Reply(live)).or(chat.remembering.map(Self::Memory)).or(recap)
+    }
+
+    /// How far it is.
+    fn count(&self, now: Instant) -> String {
+        match self {
+            Self::Reply(live) => counted(live, now),
+            Self::Memory(so_far) => format!("{} of {}", grouped(so_far.done as u64), count(so_far.of, "message")),
+            Self::Recap(recap) if recap.text.is_empty() => "Reading back through the chat".into(),
+            Self::Recap(recap) => count(js::words(&recap.text), "word"),
+        }
+    }
+}
+
+/// What is told of the last thing that was written in the chat. It is still there while it fades.
 pub struct Telling {
+    /// What Stop stops, and what a press beside it opens.
+    stops: fn(&mut App, &mut Tx),
+    opens: Pane,
     number: u64,
     who: Arc<Speaker>,
     yours: bool,
@@ -45,6 +77,8 @@ pub struct Telling {
 impl Default for Telling {
     fn default() -> Self {
         Self {
+            stops: |_, _| (),
+            opens: Pane::Cast,
             number: 0,
             who: Arc::default(),
             yours: false,
@@ -58,9 +92,26 @@ impl Default for Telling {
 }
 
 impl Telling {
-    /// Takes in the reply that is being written, if there is one.
-    pub fn follow(&mut self, chat: &Transcript, now: f64) {
-        let Some(live) = &chat.live else { return };
+    /// Takes in what is being written, if anything is.
+    pub fn follow(&mut self, chat: &Transcript, recap: Option<&Recap>, now: f64) {
+        let live = match Doing::of(chat, recap) {
+            None => return,
+            Some(Doing::Reply(live)) => live,
+            Some(other) => {
+                if let Doing::Recap(_) = other {
+                    self.stops = |app, _| app.send(Command::Recap(Retell::Stop));
+                    (self.opens, self.label) = (Pane::Recap, "Writing the recap".into());
+                } else {
+                    self.stops = |app, _| app.act(Act::Remember(Remember::Stop));
+                    (self.opens, self.label) = (Pane::Cast, "Remembering".into());
+                }
+                (self.yours, self.number, self.lore, self.named) = (false, 0, Arc::default(), None);
+                self.who = Arc::clone(&chat.character);
+                return;
+            }
+        };
+        self.stops = |app, _| app.act(Act::Stop);
+        self.opens = Pane::Cast;
         if self.number != live.number {
             (self.number, self.lore, self.named) = (live.number, Arc::default(), None);
         }
@@ -79,8 +130,8 @@ impl Telling {
 
     /// Counts on and moves the bars. Says whether the names have been there long enough, and when to
     /// come back.
-    pub fn go_on(&mut self, live: &Live, now: f64, theme: &Theme, still: bool) -> (bool, Duration) {
-        self.count.set_instant(counted(live, Instant::now()));
+    pub fn go_on(&mut self, doing: &Doing<'_>, now: f64, theme: &Theme, still: bool) -> (bool, Duration) {
+        self.count.set_instant(doing.count(Instant::now()));
         self.bars.update(|shape| wave(shape, (!still).then_some(now), theme));
         let folded = self.named.is_some_and(|until| now >= until);
         if folded {
@@ -149,9 +200,10 @@ pub fn view(app: &App, on: bool) -> El {
     };
     let chip = (lore && !named).then(|| chip(told.lore.len(), theme));
     // Other chats can be opened while this one is written.
-    let about = opener("chat being written", Pane::Cast).label_static("Chats").gap(12.0).pl(4.0).pr(6.0);
+    let label = if told.opens == Pane::Recap { "Previously on…" } else { "Chats" };
+    let about = opener("chat being written", told.opens).label_static(label).gap(12.0).pl(4.0).pr(6.0);
     let about = about.child(who).child(bars).child(words);
-    let ends = row().items_center().gap(6.0).children(chip).child(stop(theme));
+    let ends = row().items_center().gap(6.0).children(chip).child(stop(told.stops, theme));
     row().h(HEIGHT).items_center().gap(6.0).px(6.0).child(about).child(ends).children(others::view(app))
 }
 
@@ -207,7 +259,7 @@ fn chip(count: usize, theme: &Theme) -> El {
         .enter_in_instant()
 }
 
-fn stop(theme: &Theme) -> El {
+fn stop(stops: fn(&mut App, &mut Tx), theme: &Theme) -> El {
     row()
         .key("stop")
         .h(36.0)
@@ -222,7 +274,7 @@ fn stop(theme: &Theme) -> El {
         .hover_motion(QUICK, QUICK)
         .cursor(Cursor::Pointer)
         .label_static("Stop")
-        .on_press(|app: &mut App, _: &mut Tx| app.act(Act::Stop))
+        .on_press(stops)
         .child(rune::icon(&icons::STOP, 14.0).color(theme.accent).group_color(theme.accent_ink))
         .child(text("Stop").font(body(13.0, 600.0)).color(theme.accent).group_color(theme.accent_ink))
 }

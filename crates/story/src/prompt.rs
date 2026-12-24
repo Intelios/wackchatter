@@ -19,14 +19,15 @@ use serde_json::Value;
 use crate::chat;
 
 pub use build::{Parts, Prompt, build};
-pub use fit::{Fitted, fit};
+pub use fit::{Fitted, fit, room};
 pub use parts::{Guidance, Guide, Kind, Memory, Note, PersonaPlace, Place};
 
 /// The part of a prompt that is the chat itself, by the name presets have for it.
 pub const HISTORY: &str = "chatHistory";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Role {
+    #[default]
     System,
     User,
     Assistant,

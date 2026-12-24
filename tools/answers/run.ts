@@ -267,6 +267,112 @@ await save(
   }),
 );
 
+// --- Memory ---
+
+const coverage = await from('src/features/summary/coverage.ts');
+const summing = await from('src/features/summary/request.ts');
+const { memoryChanges, memoryCoverage, memorySections, sectionLines, withSection, inlineParts, changeKey } =
+  await from('src/shell/memory.ts');
+const { messageFingerprint } = await from('shared/nexus/state.ts');
+const { buildRecapRequest } = await from('shared/chat/recap.ts');
+/** Counts letters, so that how tokens are counted is no part of the question. */
+const letters = {
+  countText: (text: string) => text.length,
+  countChat: (messages: { content: string }[]) => messages.reduce((sum, message) => sum + message.content.length + 4, 3),
+};
+const REMARKS = ['The lamp is lit.', 'Nobody', ' answers. ', '\n', '**Wet** through', '<status>calm</status>', ' ', '“No.”', '{{char}}', '🐉', 'é'];
+const chatter = (count: number) => many(count, (i) => {
+  const hidden = random() < 0.25;
+  const yours = random() < 0.5;
+  return {
+    id: `m${i}`,
+    name: pick(['Mira Vale', 'Wren', '', ' ']),
+    is_user: yours,
+    is_system: hidden,
+    ...(hidden && random() < 0.6 ? { hiddenBy: 'summary' } : {}),
+    ...(yours ? { persona_id: pick([null, 'wren', undefined]) } : {}),
+    mes: random() < 0.1 ? '  ' : many(1 + Math.floor(random() * 4), () => pick(REMARKS)).join(''),
+  };
+});
+await save('coverage', () => many(cases(200), () => {
+  const messages = chatter(1 + Math.floor(random() * 10));
+  const usable = coverage.summarisable(messages);
+  const prints = usable.map(messageFingerprint);
+  const held = prints.filter(() => random() < 0.6);
+  const version = () => ({
+    text: pick(['It began.', '', ' ', 'Later']),
+    ...(random() < 0.7 ? { covered: random() < 0.8 ? held : prints } : {}),
+    ...(random() < 0.4 ? { checkpointMessageId: pick(messages).id } : {}),
+    ...(random() < 0.8 ? { updatedAt: '2026-12-24T10:00:00.000Z' } : {}),
+  });
+  const history = many(Math.floor(random() * 7), version);
+  const summary = random() < 0.1 ? undefined : { ...version(), ...(history.length ? { history } : {}) };
+  const { runs, inMemory, changed, fresh, hidden, cut } = memoryCoverage(messages, summary);
+  const keep = Math.floor(random() * 4);
+  return {
+    messages, summary: summary ?? null, prints,
+    runs: runs.map((run) => [run.state, run.length]), inMemory, changed, fresh, hidden, cut,
+    holds: coverage.summaryCoverage(usable, summary).fingerprints,
+    kept: coverage.withHistory(summary) ?? null,
+    undone: coverage.undoneSummary(summary),
+    restored: coverage.restoredSummary(summary, 1),
+    keep, hides: coverage.messagesToHide(messages, held, keep), some: held,
+  };
+}));
+await save('summaries', () => many(cases(120), (i) => {
+  const messages = coverage.summarisable(chatter(1 + Math.floor(random() * 8)));
+  const card = {
+    name: pick(['Mira Vale', 'Dr. Reed']),
+    description: pick(['', ' ', '{{char}} keeps a lamp for {{User}}.', 'Tall.']),
+    scenario: pick(['', 'A lighthouse.', ' ', '{{user}} is late']),
+  };
+  const persona = pick([null, { name: 'Wren', description: 'A courier. {{CHAR}} knows {{user}}.' }, { name: '', description: '' }]);
+  const cast = summing.summaryCast(card, persona, 'User');
+  const prompt = pick(['Keep it under {{words}} words, {{words}}!', 'About {{char}} and {{user}}. {{x}}']);
+  const words = 25 * (1 + (i % 30));
+  const scripts = random() < 0.5 ? [] : [{
+    id: 's', scriptName: 's', findRegex: '/<status>.*?<\\/status>|Nobody/g', replaceString: '', trimStrings: [], placement: pick([[1], [2], [1, 2]]),
+    disabled: random() < 0.1, markdownOnly: false, promptOnly: random() < 0.9, runOnEdit: true, substituteRegex: 0, minDepth: pick([null, 1]), maxDepth: pick([null, 2]),
+  }];
+  const memory = pick(['', ' ', 'So far.\n']);
+  const instructions = summing.summaryInstructions(prompt, words, cast);
+  const entries = summing.transcriptLines(messages, scripts);
+  const lines = entries.map((entry: { line: string }) => entry.line);
+  const build = (some: string[]) => summing.summaryMessages({ instructions, cast, memory, lines: some });
+  const budget = Math.floor(letters.countChat(build([])) + random() * 200 - 20);
+  return {
+    messages, card, persona, prompt, words, scripts, memory, budget,
+    sent: build(lines).map((message: { role: string; content: string }) => [message.role, message.content]),
+    which: entries.map((entry: { message: { id: string } }) => messages.findIndex((one: { id: string }) => one.id === entry.message.id)),
+    fit: summing.linesThatFit({ lines, budget, counter: letters, build }),
+  };
+}));
+const RECALLED = ['## Who is who\n', '## Facts\n', '##Facts\n', '### Small\n', '- Mira keeps the lamp\n', '- Mira keeps the **old** lamp lit\n', '* one\n', '1. first\n', '2) second\n', '\n', 'Plain *words* here.\n', '**a** and *b c* and * d *', '***both***\n', 'It’s Wren’s job\n', '•  dot\n', '-none\n', '  - in\n'];
+await save('recollections', () => many(cases(200), () => {
+  const text = () => many(Math.floor(random() * 9), () => pick(RECALLED)).join('');
+  const [now, before] = [text(), text()];
+  const sections = memorySections(now);
+  const changes = memoryChanges(now, before);
+  const at = Math.floor(random() * 3);
+  return {
+    now, before, at,
+    sections: sections.map((section: { title: string | null; body: string }) => [
+      section.title, section.body,
+      sectionLines(section.body).map((line: { kind: string; text: string }) => [
+        line.kind === 'item', line.text, changes.get(changeKey(section.title, line.text)) ?? null,
+        inlineParts(line.text).filter((part: { text: string }) => part.text).map((part: { text: string; strong?: boolean; em?: boolean }) => [part.text, part.strong ? 'strong' : part.em ? 'em' : '']),
+      ]),
+    ]),
+    edited: withSection(now, at, ' other\n'),
+  };
+}));
+await save('recaps', () => many(cases(80), () => {
+  const messages = chatter(Math.floor(random() * 12));
+  const maxContext = 1100 + Math.floor(random() * 260);
+  const { messages: sent, total, dropped, fits } = buildRecapRequest({ messages, counter: letters, maxContext, maxTokens: 0 });
+  return { messages, room: maxContext, sent: sent.map((message: { role: string; content: string }) => [message.role, message.content]), total, dropped, fits };
+}));
+
 // --- Names in order ---
 
 const SYLLABLES = [

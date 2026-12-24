@@ -318,7 +318,7 @@ impl Service {
             self.shop.known.clear();
             self.shop.vendors = None;
             if let Some(stock) = &mut self.stock {
-                stock.named = None;
+                stock.named.clear();
             }
             let lists = self
                 .shop

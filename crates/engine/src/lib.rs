@@ -13,6 +13,7 @@ pub mod cocreator;
 pub mod inspect;
 mod kept;
 mod ledger;
+pub mod memory;
 pub mod model;
 pub mod models;
 mod open;
@@ -34,7 +35,7 @@ pub use pieces::Pieces;
 pub use portrait::Portrait;
 pub use service::{
     Act, Amend, Arrange, Change, ChatLine, Choose, Command, Desk, Engine, Folders, Leaf, Library, Outside, Picked,
-    Recast, Rules, Shelve, Sketching, State, Tried, Tune, View,
+    Recast, Remember, Retell, Rules, Shelve, Sketching, State, Tried, Tune, View,
 };
 pub use sheet::{Fold, Notes, Reading, Sheet, Text, Update};
 pub use transcript::{

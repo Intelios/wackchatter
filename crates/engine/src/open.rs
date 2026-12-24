@@ -16,6 +16,7 @@ use wackchatter_story::snippets::Snippet;
 
 use crate::books::Drawn;
 use crate::cast::{Cast, Shelf};
+use crate::memory::{Remembered, Run};
 use crate::pieces::cut_arriving;
 use crate::portrait::{Portrait, Portraits};
 use crate::reply::Writing;
@@ -57,6 +58,13 @@ pub(crate) struct Open {
     pub problem: Option<Arc<str>>,
     /// Something came of a reply while nobody was looking.
     pub unseen: bool,
+    /// The summary that is being written. There is never a reply at the same time.
+    pub run: Option<Run>,
+    pub remembered: Option<Arc<Remembered>>,
+    /// How many messages there were when it was opened, or when the last reply ended.
+    pub seen: usize,
+    /// The last summary failed, and the next one waits until somebody asks for it.
+    pub gave_up: bool,
 }
 
 #[derive(Default)]
@@ -108,7 +116,12 @@ impl Open {
             blocked: None,
             problem: None,
             unseen: false,
+            run: None,
+            remembered: None,
+            seen: 0,
+            gave_up: false,
         };
+        open.seen = open.chat.messages.len();
         open.meet(cast, shelf, portraits);
         open.draw(&shelf.scripts, patterns);
         open
@@ -207,7 +220,7 @@ impl Open {
 
     /// Whether it could be put away without anybody missing anything.
     pub fn is_done(&self) -> bool {
-        self.reply.is_none() && self.is_saved() && !self.unseen
+        self.reply.is_none() && self.run.is_none() && self.is_saved() && !self.unseen
     }
 
     pub fn state(&self) -> State {
@@ -412,6 +425,8 @@ impl Open {
             books: Arc::clone(&self.books),
             lore: None,
             guides: Snippet::list(self.chat.metadata.get("guides")).into(),
+            remembering: self.run.as_ref().map(Run::progress),
+            remembered: self.remembered.clone(),
             blocked: self.blocked.clone(),
             cached: Cached::of(&self.chat.messages),
             trouble: self.trouble.clone(),

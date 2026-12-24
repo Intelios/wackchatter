@@ -9,6 +9,7 @@ use crate::controls::QUICK;
 use crate::icons::{self, icon};
 use crate::inspect;
 use crate::lorebooks;
+use crate::memory;
 use crate::personas;
 use crate::preset;
 use crate::reader;
@@ -26,6 +27,7 @@ pub enum Tool {
     /// The card of whoever the chat is with. It has no button of its own: it is opened from them.
     Card,
     Preset,
+    Memory,
     Settings,
     Inspect,
 }
@@ -41,13 +43,14 @@ pub enum Side {
 impl Tool {
     /// In the order the wings have them.
     pub fn all() -> impl Iterator<Item = Self> {
-        [Self::Characters, Self::Lorebooks, Self::Personas, Self::Preset, Self::Settings, Self::Inspect].into_iter()
+        let left = [Self::Characters, Self::Lorebooks, Self::Personas];
+        left.into_iter().chain([Self::Preset, Self::Memory, Self::Settings, Self::Inspect])
     }
 
     pub const fn side(self) -> Side {
         match self {
             Self::Characters | Self::Lorebooks | Self::Personas => Side::Left,
-            Self::Card | Self::Preset | Self::Settings | Self::Inspect => Side::Right,
+            Self::Card | Self::Preset | Self::Memory | Self::Settings | Self::Inspect => Side::Right,
         }
     }
 
@@ -58,6 +61,7 @@ impl Tool {
             Self::Personas => "Personas",
             Self::Card => "The card",
             Self::Preset => "Preset",
+            Self::Memory => "Memory",
             Self::Settings => "Settings",
             Self::Inspect => "Inspect",
         }
@@ -70,6 +74,7 @@ impl Tool {
             Self::Personas => &icons::PERSONA,
             Self::Card => &icons::CARD,
             Self::Preset => &icons::SLIDERS,
+            Self::Memory => &icons::MEMORY,
             Self::Settings => &icons::GEAR,
             Self::Inspect => &icons::INSPECT,
         }
@@ -136,11 +141,9 @@ impl App {
     /// Whether there is anything for a tool to show.
     pub fn has(&self, tool: Tool) -> bool {
         match tool {
-            Tool::Characters | Tool::Lorebooks | Tool::Personas | Tool::Preset | Tool::Settings => {
-                matches!(self.view.library, Library::Open(_))
-            }
             Tool::Card => self.view.chat.as_ref().is_some_and(|chat| !chat.reading.sections.is_empty()),
             Tool::Inspect => self.view.chat.is_some(),
+            _ => matches!(self.view.library, Library::Open(_)),
         }
     }
 
@@ -165,6 +168,7 @@ impl App {
             Some(Tool::Lorebooks) => self.leave_lorebooks(),
             Some(Tool::Personas) => self.leave_personas(),
             Some(Tool::Card) => self.leave_card(),
+            Some(Tool::Memory) => self.leave_memory(),
             _ => {}
         }
         self.make_room(|margin| (margin.tool, margin.wide) = (tool, false));
@@ -172,6 +176,7 @@ impl App {
         match tool {
             Some(Tool::Preset) => self.begin_preset(),
             Some(Tool::Lorebooks) => self.begin_lorebooks(),
+            Some(Tool::Memory) => self.begin_memory(),
             _ => {}
         }
         self.begin_inspect(tool == Some(Tool::Inspect));
@@ -256,6 +261,7 @@ pub fn view(app: &App, cx: &Cx<App>) -> Option<El> {
         Tool::Personas => (personas::about(app), personas::view(app)),
         Tool::Card => ("Esc closes · the chat stays live".into(), reader::view(app)),
         Tool::Preset => (preset::about(app), preset::view(app, cx)),
+        Tool::Memory => (memory::about(app), memory::view(app, cx)),
         Tool::Settings => ("Connections, the look, and your library".into(), settings::view(app)),
         Tool::Inspect => (inspect::about(app), inspect::view(app, cx)),
     };

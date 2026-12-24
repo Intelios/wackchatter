@@ -1,5 +1,7 @@
 //! What `--snap` and the tests draw: made-up chats, read by the real engine.
 
+use std::collections::HashSet;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::channel;
@@ -7,15 +9,18 @@ use std::time::{Duration, Instant};
 
 use rune::Tx;
 use wackchatter_engine::inspect::{Block, Change, Gone, Inspection, Line, Look, Mark, Outcome, Sheet, Sign, Source};
+use wackchatter_engine::memory::{Recap, Remembering};
 use wackchatter_engine::model::{Level, Own};
 use wackchatter_engine::models::sample::market;
 use wackchatter_engine::{
     Act, Amend, Arrange, Cached, ChatLine, Command, Engine, Folders, Leaf, Live, Picked, Pictures, Prompt, Reasoning,
     Recast, Row, Shelve, Sketching, Stage, State, Tome, Transcript, Tune, View,
 };
-use wackchatter_library::{Job, sample};
+use wackchatter_library::{Job, Library, sample};
+use wackchatter_story::js;
 use wackchatter_story::lore::{Fired, Lore, Owner, Placement, Reason, Skipped, Which, Why};
 use wackchatter_story::markdown::read_arriving;
+use wackchatter_story::memory::{self, Summary, Version};
 use wackchatter_story::palette::{Choice, Treatment};
 use wackchatter_story::preset::Effort;
 use wackchatter_story::prompt::{Kind, PersonaPlace, Role};
@@ -94,6 +99,31 @@ pub const SCENES: &[Scene] = &[
         app.margin.tool = Some(Tool::Preset);
         app.show(read(sample::LAMP_ROOM, false));
         app.turn_prompt("chatHistory");
+    }),
+    ("memory", |app| {
+        app.margin.tool = Some(Tool::Memory);
+        app.show(recalling());
+        app.unfold_memory(&[], true);
+    }),
+    ("memory settings", |app| {
+        app.margin.tool = Some(Tool::Memory);
+        app.show(recalling());
+        app.unfold_memory(&["Rhythm", "How it writes", "Where it goes", "New chats"], false);
+    }),
+    ("summary prompt", |app| {
+        app.margin.tool = Some(Tool::Memory);
+        app.show(recalling());
+        app.open_summary_prompt(&mut Tx::default());
+    }),
+    ("remembering", |app| {
+        app.margin.tool = Some(Tool::Memory);
+        let mut view = recalling();
+        open(&mut view).remembering = Some(Remembering { done: 180, of: 600 });
+        app.show(view);
+    }),
+    ("recap", |app| {
+        app.show(retold(read(sample::LAMP_ROOM, false)));
+        app.popup = Some(Popup::Island(Pane::Recap));
     }),
     ("characters", |app| {
         app.margin.tool = Some(Tool::Characters);
@@ -470,6 +500,64 @@ fn meet(app: &mut App, chat: &str) {
     app.show(view);
 }
 
+/// A long chat that was summed up three times, with somebody who looks at that.
+fn recalling() -> View {
+    let looks = [Command::Memory(true)];
+    read_from(sample::LONG, false, |root| sum_up(root).expect("a chat to sum up"), looks, false).0
+}
+
+pub fn sum_up(root: &Path) -> wackchatter_library::Result<()> {
+    const NOW: &str = "## Who’s who\n- **Orsolya Reed** runs the night ferry and trusts Sam with the ropes, not with \
+        the wheel.\n- Sam comes aboard most nights. They *still* owe her a flask.\n\n## Where things stand\n- It is past \
+        midnight on the crossing. The buoy is on the wrong side.\nThe bell has not rung since Tuesday.\n\n## What \
+        happened\n- Sam missed the last boat and was let aboard anyway.\n- The old bell was taken down and put back.";
+    let mut chats = Library::open(root)?.chats()?;
+    let Some(mut chat) = chats.get(sample::LONG)? else { return Ok(()) };
+    let last = NOW.rfind("\n- ").unwrap_or(NOW.len());
+    let before =
+        NOW[..last].replace("trusts Sam with the ropes, not with the wheel", "does not trust Sam with the ropes");
+    // Two of them were changed since.
+    let holds = |many: usize| {
+        let all = chat.messages.iter().take(many).enumerate().filter(|(n, _)| !(300..302).contains(n));
+        Some(all.map(|(_, message)| memory::print(message)).collect())
+    };
+    let hour = 60 * 60 * 1000;
+    let now = jiff::Timestamp::now().as_millisecond();
+    let version = |text: &str, many, ago: i64| Version {
+        text: text.into(),
+        holds: holds(many),
+        until: None,
+        written: Some(js::date(now - ago)),
+    };
+    let summary = Summary {
+        now: version(NOW, 562, hour / 4),
+        before: vec![version(&before, 482, 5 * hour), version(&before[..200], 402, 96 * hour)],
+    };
+    chat.metadata.insert("memoryMode".into(), "classic".into());
+    chat.metadata.insert("summary".into(), summary.write());
+    chats.save(&mut chat, &HashSet::new(), now)
+}
+
+/// With what happened so far told again.
+fn retold(mut view: View) -> View {
+    let text = "You came up the stairs late, with the rain still on you, and Mira did not ask why. The lamp was lit and \
+                the gate was open, which it never is. There were two cups on the table.\n\nShe told you about the \
+                keeper before her, and you let her think you had not heard it. Then the bell rang twice, and neither of \
+                you had touched it.";
+    let chat = view.chat.as_ref().expect("a chat");
+    let recap = Recap {
+        number: 1,
+        chat: Arc::clone(&chat.chat),
+        title: Arc::clone(&chat.title),
+        model: Some("Claude Opus 5.6".into()),
+        text: text.into(),
+        dropped: 12,
+        ended: Some(Ok(())),
+    };
+    view.recap = Some(Arc::new(recap));
+    view
+}
+
 /// The settings about text, with one of the scripts open.
 fn written(app: &mut App, script: Option<&str>) {
     let hidden = Command::Set { place: "hiddenTags".into(), value: serde_json::json!(["lighthouse", "slow burn"]) };
@@ -646,12 +734,24 @@ fn read_with(
     before: impl IntoIterator<Item = Command>,
     portraits: bool,
 ) -> (View, Arc<Pictures>) {
+    read_from(chat, endless, |_| (), before, portraits)
+}
+
+/// The same, from a made-up library that something was done to.
+fn read_from(
+    chat: &str,
+    endless: bool,
+    change: impl FnOnce(&Path),
+    before: impl IntoIterator<Item = Command>,
+    portraits: bool,
+) -> (View, Arc<Pictures>) {
     // Tests draw several at once.
     static SCENES: AtomicU32 = AtomicU32::new(0);
     let name = format!("wackchatter-scene-{}-{}", std::process::id(), SCENES.fetch_add(1, Ordering::Relaxed));
     let root = std::env::temp_dir().join(name);
     let _ = std::fs::remove_dir_all(&root);
     sample::write(&root, endless).expect("a made-up library");
+    change(&root);
     let (wake, woken) = channel();
     let engine = Engine::start(Folders::default(), move || _ = wake.send(()));
     engine.send(Command::OpenLibrary(root.clone()));

@@ -20,6 +20,7 @@ mod island;
 mod line;
 mod lorebooks;
 mod margin;
+mod memory;
 mod personas;
 mod popup;
 mod preset;

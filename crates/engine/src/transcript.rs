@@ -17,6 +17,7 @@ use wackchatter_story::scene::Shown;
 use wackchatter_story::snippets::Snippet;
 
 use crate::books::Drawn;
+use crate::memory::{Remembered, Remembering};
 use crate::pieces::{Pieces, cut_all};
 use crate::portrait::Portrait;
 use crate::sheet::{Notes, Reading};
@@ -50,6 +51,10 @@ pub struct Transcript {
     pub lore: Option<Arc<Lore>>,
     /// What goes with every reply.
     pub guides: Arc<[Snippet]>,
+    /// How far the summary has got that is being written. Nothing is said meanwhile.
+    pub remembering: Option<Remembering>,
+    /// What came of the last one.
+    pub remembered: Option<Arc<Remembered>>,
     /// Why nothing can be sent.
     pub blocked: Option<Arc<str>>,
     /// How much of what was sent came out of the provider's cache, once one said so.

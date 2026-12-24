@@ -8,6 +8,7 @@ mod characters;
 mod chats;
 mod errands;
 mod inspect;
+mod memory;
 mod models;
 mod people;
 mod personas;
@@ -41,6 +42,8 @@ use self::chats::{Kept, Stocked};
 pub use self::errands::Sketching;
 use self::errands::{Away, Sketched};
 use self::inspect::Inspector;
+use self::memory::Album;
+pub use self::memory::{Remember, Retell};
 pub use self::models::{Change, Choose};
 use self::models::{Described, NEARBY, Shop};
 pub use self::personas::Recast;
@@ -54,6 +57,7 @@ use crate::books::Bookcase;
 use crate::cast::Shelf;
 use crate::inspect::{Inspection, Look};
 use crate::ledger::Ledger;
+use crate::memory::{Habits, Memory, Recap};
 use crate::model::{self, Own};
 use crate::models::{Market, Running};
 use crate::open::Open;
@@ -102,6 +106,10 @@ pub enum Command {
     Preset(Tune),
     /// Read the lorebooks, or work on one.
     Lore(Shelve),
+    /// Look at the memory of the chat on screen, or that is enough of it.
+    Memory(bool),
+    /// "Previously on…".
+    Recap(Retell),
     /// Work on the regex scripts.
     Script(Amend),
     /// Have a setting be this. A `/` in its place leads to something inside it.
@@ -179,6 +187,8 @@ pub enum Act {
     Guides(Edit),
     /// Read it from the disk again.
     Reload,
+    /// Do something with what is remembered of it.
+    Remember(Remember),
 }
 
 /// Everything there is to draw. Cheap to clone, and never changed once it is out.
@@ -201,6 +211,10 @@ pub struct View {
     pub bench: Arc<Bench>,
     /// The lorebooks, while somebody reads them.
     pub books: Arc<Bookcase>,
+    /// The memory of the chat on screen, while somebody looks at it.
+    pub memory: Option<Arc<Memory>>,
+    /// What happened in a chat, once somebody asked.
+    pub recap: Option<Arc<Recap>>,
     /// The regex scripts.
     pub rules: Arc<Rules>,
     /// The connections, and the models on them. Empty until somebody could want to see it.
@@ -272,6 +286,9 @@ pub struct Desk {
     pub hidden_tags: Arc<[String]>,
     /// The model chats are answered by.
     pub model: Option<Picked>,
+    /// The one summaries are written by, unless it is the same.
+    pub summarizer: Option<Arc<str>>,
+    pub habits: Arc<Habits>,
 }
 
 /// A model somebody picked, as they would call it.
@@ -442,6 +459,7 @@ struct Service {
     shop: Shop,
     scales: Scales,
     lectern: Lectern,
+    album: Album,
     /// The script that is tried out, and on what.
     trial: Option<(String, String)>,
     /// The model last asked, with its connection still open.
@@ -495,6 +513,7 @@ impl Service {
             shop: Shop::default(),
             scales: Scales::default(),
             lectern: Lectern::default(),
+            album: Album::default(),
             trial: None,
             model: None,
             stock: None,
@@ -569,6 +588,7 @@ impl Service {
             self.follow();
             self.weigh();
             self.show_books();
+            self.show_memory();
             if let Some(heard) = heard {
                 self.shared.show(|view| view.heard = heard);
             }
@@ -610,6 +630,8 @@ impl Service {
                 done?;
             }
             Command::Lore(what) => self.shelve(what)?,
+            Command::Memory(open) => self.look_at_memory(open),
+            Command::Recap(what) => self.retell(what),
             Command::Script(what) => self.amend(what)?,
             Command::Set { place, value } => self.put(&place, value),
             Command::Characters(what) => self.arrange(what)?,
@@ -763,6 +785,7 @@ impl Service {
     fn close(&mut self) {
         for at in 0..self.open.len() {
             self.settle(at, End::Stopped);
+            self.stop_memory(at);
         }
         self.call_everybody_off();
         (self.sketched, self.studied) = (None, None);

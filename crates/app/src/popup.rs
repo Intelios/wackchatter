@@ -49,6 +49,8 @@ pub enum Pane {
     Model(Job),
     /// Anything, by its name.
     Search,
+    /// What happened in the chat so far.
+    Recap,
 }
 
 /// How it comes in. It is simply gone when it closes.

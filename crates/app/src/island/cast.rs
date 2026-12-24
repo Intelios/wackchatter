@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use rune::{Anim, Color, Cursor, El, Key, KeyEvent, TextEdit, TextStyle, Tx, col, el, oklcha, row, text, text_input};
-use wackchatter_engine::{Act, ChatLine, Command, Person, State, Transcript};
+use wackchatter_engine::{Act, ChatLine, Command, Person, Retell, State, Transcript};
 
 use super::options::{armed, armed_pill, count, end, feet, foot, head, hovers, list, note, option, pill, sign};
 use super::{others, over, pane};
@@ -13,6 +13,7 @@ use crate::controls::{self, QUICK, off, words};
 use crate::faces::{Size, face};
 use crate::icons::{self, icon};
 use crate::margin::Tool;
+use crate::popup::Pane;
 use crate::theme::{Theme, body, display};
 
 /// The people in a row, whoever is on screen first.
@@ -238,6 +239,21 @@ fn acts(app: &App, chat: &Transcript) -> El {
         ),
         None => off(checkpoint).help("This chat has no messages yet."),
     };
+    let recap =
+        pill(&icons::REWIND, "Previously on…", theme).key("recap").help("Have a model tell what happened so far");
+    let told = chat.chat.to_string();
+    let why = match (chat.live.is_some() || chat.remembering.is_some(), chat.rows.is_empty()) {
+        (true, _) => Some("Wait for the current operation to finish."),
+        (_, true) => Some("This chat has no messages yet."),
+        _ => None,
+    };
+    let recap = match why {
+        Some(why) => off(recap).help(why),
+        None => recap.on_press(move |app: &mut App, tx: &mut Tx| {
+            app.send(Command::Recap(Retell::Tell(told.clone())));
+            app.open_island(Pane::Recap, tx);
+        }),
+    };
     let id = chat.chat.to_string();
     let delete = if app.island.cast.armed.as_ref() == Some(&id) {
         armed_pill(&icons::TRASH, "Delete this chat?", theme)
@@ -255,7 +271,7 @@ fn acts(app: &App, chat: &Transcript) -> El {
         app.popup = None;
         app.send(Command::CloseChat);
     });
-    row().w_full().flex_wrap().gap(6.0).px(4.0).pb(2.0).children([new, checkpoint, delete, close])
+    row().w_full().flex_wrap().gap(6.0).px(4.0).pb(2.0).children([new, checkpoint, recap, delete, close])
 }
 
 /// Whoever goes elsewhere has thought better of it.

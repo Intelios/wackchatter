@@ -39,7 +39,7 @@ pub(super) struct Stocked {
     pub folders: Arc<[String]>,
     /// What couldn't be done about them the last time.
     pub trouble: Option<Arc<str>>,
-    pub named: Option<Named>,
+    pub named: Vec<Named>,
     /// The settings on the disk are the ones here.
     pub settled: bool,
     /// What isn't saved of the preset isn't on the disk either.
@@ -52,7 +52,7 @@ pub(super) struct Stocked {
     pub books: Arc<[String]>,
 }
 
-/// The model picked for chats, as it was last looked up.
+/// A model somebody picked, as it was last looked up.
 pub(super) struct Named {
     pub pick: Pick,
     pub connection: Option<Connection>,
@@ -79,7 +79,7 @@ impl Stocked {
             people: Arc::default(),
             folders: Arc::default(),
             trouble: None,
-            named: None,
+            named: Vec::new(),
             settled: true,
             unsaved: false,
             altered: HashMap::new(),
@@ -246,6 +246,7 @@ impl Service {
         // What is in the bin is the chat as it was last seen.
         if let Some(at) = self.position(id) {
             self.settle(at, End::Stopped);
+            self.stop_memory(at);
             self.save();
         }
         let Some(stock) = &mut self.stock else { return Ok(()) };
@@ -268,7 +269,11 @@ impl Service {
         match act {
             Act::Say(text) => self.say(at, &text),
             Act::Write { kind, steer } => self.write(at, kind, &steer),
-            Act::Stop => self.settle(at, End::Stopped),
+            Act::Stop => {
+                self.settle(at, End::Stopped);
+                self.remember_by_itself(at);
+            }
+            Act::Remember(what) => self.remember(at, what),
             Act::Roll(formula) => {
                 let line = formula.roll(&mut Random::new()).to_string();
                 self.speak(at, &line);
@@ -314,7 +319,7 @@ impl Service {
     }
 
     /// Shows what became of some messages, and has it written down.
-    fn changed(&mut self, at: usize, messages: impl IntoIterator<Item = String>) {
+    pub(super) fn changed(&mut self, at: usize, messages: impl IntoIterator<Item = String>) {
         self.open[at].changed(messages);
         if self.open[at].is_saved() {
             return;
@@ -327,7 +332,7 @@ impl Service {
     }
 
     /// The same for something that isn't a message.
-    fn touched(&mut self, at: usize) {
+    pub(super) fn touched(&mut self, at: usize) {
         self.open[at].touch();
         self.soon();
         self.show();
@@ -366,7 +371,7 @@ impl Service {
 
     /// Has a chat as it is on the disk, with everything it is played with.
     fn reload(&mut self, at: usize) -> library::Result<()> {
-        if self.open[at].reply.is_some() {
+        if self.open[at].reply.is_some() || self.open[at].run.is_some() {
             self.refuse("Wait for the current reply to finish before reloading.");
             return Ok(());
         }
@@ -408,8 +413,8 @@ impl Service {
         if js::trim(text).is_empty() {
             return;
         }
-        if self.open[at].reply.is_some() {
-            // It was sent before the window knew of the reply. The field is empty by now.
+        if self.open[at].reply.is_some() || self.open[at].run.is_some() {
+            // It was sent before the window knew of what is written. The field is empty by now.
             self.open[at].drafted = Some(Drafted { number: unique(), text: text.into() });
             return self.show();
         }
@@ -453,7 +458,7 @@ impl Service {
 
     /// Has a reply written.
     fn write(&mut self, at: usize, kind: Kind, steer: &str) {
-        if self.open[at].reply.is_some() {
+        if self.open[at].reply.is_some() || self.open[at].run.is_some() {
             return;
         }
         let steer = if js::trim(steer).is_empty() { String::new() } else { self.fill_in(at, steer) };
@@ -485,12 +490,18 @@ impl Service {
         }
     }
 
+    /// Whether what a model writes is shown while it comes in.
+    pub(super) fn reveals(&self) -> bool {
+        let shown = self.stock.as_ref().and_then(|stock| stock.shelf.settings.get("revealReplies")?.as_str());
+        shown != Some("finished")
+    }
+
     /// Puts the request together and sends it off.
     fn ask(&mut self, at: usize, kind: Kind, steer: String) -> Result<(), String> {
         // A file that can't be read any more doesn't matter to somebody who is still at work on what
         // was in it. They hear of it when they save.
         let _ = self.catch_up();
-        let model = self.model()?;
+        let model = self.model_for(Job::Chat)?;
         let counter = self.counter(model.id());
         let Some(stock) = &self.stock else { return Err("There is no library open.".into()) };
         let chat = &self.open[at].chat;
@@ -500,10 +511,10 @@ impl Service {
             return Err(blocked(cast.lacks, &stock.shelf).unwrap_or_else(|| "There is nothing to reply to.".into()));
         };
         let ready = Arc::new(ready);
-        let shown = stock.shelf.settings.get("revealReplies").and_then(Value::as_str) != Some("finished");
         let (streams, join) = cast.preset.as_ref().map_or((true, " "), |preset| (preset.streams(), preset.join()));
         let (join, preset) = (join.to_owned(), stock.shelf.settings.preset().map(str::to_owned));
 
+        let shown = self.reveals();
         // What the prompt did to the variables is so from here on, whatever becomes of the reply.
         self.keep(at, ready.prompt.local.as_ref(), ready.prompt.global.as_ref());
         self.save();
@@ -529,13 +540,14 @@ impl Service {
         Ok(())
     }
 
-    /// The model chats are answered by, or why there is none. The same one is used again, because
-    /// its connection is still open.
-    pub(super) fn model(&mut self) -> Result<Arc<Model>, String> {
+    /// The model this is done by, or why there is none. The one used last is used again, because its
+    /// connection is still open.
+    pub(super) fn model_for(&mut self, job: Job) -> Result<Arc<Model>, String> {
         let Some(stock) = &self.stock else { return Err("There is no library open.".into()) };
-        let (pick, connection) = picked(&stock.shelf)?;
+        let (pick, connection) = picked(&stock.shelf, job)?;
         let key = stock.shelf.library.key(&connection.id).map_err(|error| error.to_string())?;
-        let effort = stock.shelf.settings.chat_effort(&pick).and_then(Own::read);
+        // What is set beside the composer is for replies.
+        let effort = stock.shelf.settings.chat_effort(&pick).filter(|_| job == Job::Chat).and_then(Own::read);
         let listing = self.shop.correct(self.almanac.lookup(&pick.model, &connection.address), &pick);
         if let Some(kept) = &self.model
             && (kept.model.connection(), &*pick.model) == (&connection, kept.model.id())
@@ -557,7 +569,7 @@ impl Service {
 
     /// Shows what more there is of a reply.
     pub(super) fn more(&mut self, number: u64) {
-        let Some(at) = self.writing(number) else { return };
+        let Some(at) = self.writing(number) else { return self.tell_more(number) };
         // Nobody sees the others, and they catch up when somebody looks.
         if self.is_current(at) {
             self.open[at].hear();
@@ -568,7 +580,10 @@ impl Service {
     pub(super) fn ended(&mut self, number: u64, end: End) {
         // It may have been stopped, and dealt with, before its last word got here.
         match self.writing(number) {
-            Some(at) => self.settle(at, end),
+            Some(at) => {
+                self.settle(at, end);
+                self.remember_by_itself(at);
+            }
             None => self.came_back(number, end),
         }
     }
@@ -612,16 +627,23 @@ impl Service {
     }
 }
 
-/// The model picked for chats, and its connection.
-fn picked(shelf: &Shelf) -> Result<(Pick, Connection), String> {
-    let pick = shelf.settings.pick(Job::Chat).ok_or("Choose a chat model to start writing.")?;
+/// The model picked for this, and its connection.
+pub(super) fn picked(shelf: &Shelf, job: Job) -> Result<(Pick, Connection), String> {
+    let none = match job {
+        Job::Chat => "Choose a chat model to start writing.",
+        _ => "Choose a summary model.",
+    };
+    let own = shelf.settings.pick(job);
+    let of = if own.is_none() && job.follows_chat() { Job::Chat } else { job };
+    let pick = own.or_else(|| shelf.settings.pick(of)).ok_or(none)?;
     let connection = shelf.settings.connections().into_iter().find(|connection| connection.id == pick.connection);
-    let gone = "The connection for the chat model was deleted. Choose another model.";
-    Ok((pick, connection.ok_or(gone)?))
+    let of = if of == Job::Chat { "chat" } else { "summary" };
+    let gone = || format!("The connection for the {of} model was deleted. Choose another model.");
+    Ok((pick, connection.ok_or_else(gone)?))
 }
 
 /// Why there can be no reply in a chat, in words for whoever would like one. `lacks` is what it has
 /// to do without itself.
 pub(crate) fn blocked(lacks: Option<&'static str>, shelf: &Shelf) -> Option<String> {
-    lacks.map(Into::into).or_else(|| picked(shelf).err())
+    lacks.map(Into::into).or_else(|| picked(shelf, Job::Chat).err())
 }

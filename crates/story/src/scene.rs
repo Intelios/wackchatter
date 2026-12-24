@@ -116,6 +116,11 @@ impl Scene {
         }
     }
 
+    /// What fills in the macros of a script.
+    pub fn macros(&self) -> impl Macros {
+        OnScreen(self)
+    }
+
     /// Every message as the transcript shows it: a greeting's macros first, then the scripts that
     /// run on the screen.
     pub fn show(&self, messages: &[Message], scripts: &[Script], patterns: &mut Patterns) -> Vec<Shown> {

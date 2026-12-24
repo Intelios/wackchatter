@@ -11,10 +11,12 @@ mod model;
 mod options;
 mod others;
 mod persona;
+mod recap;
 mod search;
 mod wings;
 mod writing;
 
+use std::borrow::Cow;
 use std::cell::Cell;
 use std::sync::Arc;
 
@@ -22,7 +24,8 @@ use rune::{
     Anim, AnimExt, Color, Cursor, Curve, Cx, Easing, Effect, El, Icon, Live as Bound, LiveRegion, Shadow, TextStyle,
     Transition, Tx, col, el, oklcha, row, text,
 };
-use wackchatter_engine::{Library, State, View};
+use wackchatter_engine::memory::{Recap, Remembered};
+use wackchatter_engine::{Command, Library, Retell, State, View};
 use wackchatter_library::Job;
 
 pub use self::model::level;
@@ -34,7 +37,7 @@ use self::model::Models;
 use self::options::face_of;
 use self::search::Search;
 use self::wings::{Place, Wings};
-use self::writing::Telling;
+use self::writing::{Doing, Telling};
 use crate::app::{App, timers};
 use crate::controls::QUICK;
 use crate::faces::{Size, face};
@@ -71,7 +74,7 @@ impl Shape {
         match app.popup {
             // Without a chat there is nobody to say anything about.
             Some(Popup::Island(pane)) if pane != Pane::Cast || chat.is_some() => Self::Open(pane),
-            _ if chat.is_some_and(|chat| chat.live.is_some()) => Self::Writing,
+            _ if chat.is_some_and(|chat| Doing::of(chat, app.view.recap.as_deref()).is_some()) => Self::Writing,
             _ => Self::Rest,
         }
     }
@@ -84,6 +87,7 @@ impl Shape {
             Self::Open(Pane::Persona) => "island of personas",
             Self::Open(Pane::Model(_)) => "island of models",
             Self::Open(Pane::Search) => "island of everything",
+            Self::Open(Pane::Recap) => "island of what happened",
         }
     }
 
@@ -232,30 +236,60 @@ impl Shown {
 pub struct Notice {
     sign: &'static Icon,
     /// In bold, before the rest.
-    title: &'static str,
+    title: Cow<'static, str>,
     text: Arc<str>,
     bad: bool,
     /// It is there until somebody has read it.
     stays: bool,
+    /// The way to what it is about.
+    opens: Option<fn(&mut App, &mut Tx)>,
 }
 
 impl Notice {
+    fn new(sign: &'static Icon, title: impl Into<Cow<'static, str>>, text: impl Into<Arc<str>>) -> Self {
+        Self { sign, title: title.into(), text: text.into(), bad: false, stays: false, opens: None }
+    }
+
+    /// Something was written down of the chat, or why nothing was.
+    fn remembered(last: &Remembered) -> Option<Self> {
+        let Remembered { messages, anew, trouble, .. } = last;
+        if let Some(why) = trouble {
+            return Some(Self { title: "Summary stopped".into(), ..Self::problem(why) });
+        }
+        let told = if *anew {
+            Self::new(&icons::MEMORY, "Memory rewritten", format!("from {}", count(*messages, "message")))
+        } else {
+            let of = if *messages == 1 { "message" } else { "messages" };
+            Self::new(&icons::MEMORY, format!("Memory +{messages}"), format!("{of} folded in"))
+        };
+        // One that was stopped before anything came of it is nothing to tell.
+        (*messages > 0).then_some(Self { opens: Some(App::show_memory), ..told })
+    }
+
+    /// Somebody asked what happened, and went on before they were told.
+    fn retold(recap: &Recap) -> Option<Self> {
+        let told = match recap.ended.as_ref()? {
+            Ok(()) => Self::new(&icons::REWIND, "Previously on…", "the recap is written"),
+            Err(why) => Self { bad: true, ..Self::new(&icons::ALERT, "The recap stopped", Arc::clone(why)) },
+        };
+        Some(Self { opens: Some(|app, tx| app.open_island(Pane::Recap, tx)), ..told })
+    }
+
     pub fn copied() -> Self {
-        Self { sign: &icons::COPY, title: "Copied", text: "".into(), bad: false, stays: false }
+        Self::new(&icons::COPY, "Copied", "")
     }
 
     fn failed() -> Self {
-        let text = "see the chat for what happened".into();
-        Self { sign: &icons::ALERT, title: "Reply failed", text, bad: true, stays: false }
+        Self { bad: true, ..Self::new(&icons::ALERT, "Reply failed", "see the chat for what happened") }
     }
 
     /// The provider failed, and is asked again without anybody having to do anything.
     fn again(why: &Arc<str>) -> Self {
-        Self { sign: &icons::REFRESH, title: "Trying again", text: Arc::clone(why), bad: false, stays: false }
+        Self::new(&icons::REFRESH, "Trying again", Arc::clone(why))
     }
 
     pub fn problem(why: &Arc<str>) -> Self {
-        Self { sign: &icons::ALERT, title: "", text: Arc::clone(why), bad: true, stays: true }
+        Self { bad: true, stays: true, ..Self::new(&icons::ALERT, "", Arc::clone(why)) }
     }
 }
 
@@ -290,6 +324,10 @@ impl App {
 
     /// Folds it up again, and puts the caret back where it was.
     pub fn fold_island(&mut self, tx: &mut Tx) {
+        let read = self.view.recap.as_ref().is_some_and(|recap| recap.ended.is_some());
+        if read && self.popup == Some(Popup::Island(Pane::Recap)) {
+            self.send(Command::Recap(Retell::Close));
+        }
         self.popup = None;
         if let Some(from) = self.island.from.take() {
             tx.return_focus(from, tx.focus_visible());
@@ -312,7 +350,7 @@ impl App {
             }
         }
         if let Some(chat) = open {
-            self.island.telling.follow(chat, now);
+            self.island.telling.follow(chat, self.view.recap.as_deref(), now);
         }
 
         let trouble = |view: &View| view.chat.as_ref().and_then(|chat| chat.trouble.clone());
@@ -321,6 +359,14 @@ impl App {
         let again = |view: &View| view.chat.as_ref().and_then(|chat| chat.live.as_ref()?.again.clone());
         let again_now = again(&self.view).filter(|next| same && again(before).as_ref() != Some(next));
         let refused = self.view.problem.clone().filter(|why| before.problem.as_ref() != Some(why));
+        let last = |view: &View| view.chat.as_ref().and_then(|chat| chat.remembered.clone());
+        let remembered = last(&self.view).filter(|next| same && last(before).as_ref() != Some(next));
+        let writes = |recap: &&Arc<Recap>| recap.ended.is_none();
+        let recap = self.view.recap.as_ref().filter(|recap| {
+            let was = before.recap.as_ref().filter(writes).is_some_and(|was| was.number == recap.number);
+            was && !writes(recap) && self.popup != Some(Popup::Island(Pane::Recap))
+        });
+        let retold = recap.and_then(|recap| Notice::retold(recap));
         // Without a library there is no island, and the page says it.
         if let Some(why) = refused.filter(|_| matches!(self.view.library, Library::Open(_))) {
             self.tell(Notice::problem(&why), now);
@@ -328,6 +374,8 @@ impl App {
             self.tell(Notice::failed(), now);
         } else if let Some(again) = again_now {
             self.tell(Notice::again(&again.why), now);
+        } else if let Some(notice) = remembered.and_then(|last| Notice::remembered(&last)).or(retold) {
+            self.tell(notice, now);
         }
     }
 
@@ -342,8 +390,9 @@ impl App {
                 tx.wake_at_key(timers::NOTICE, until);
             }
         }
-        if let Some(live) = self.view.chat.as_ref().and_then(|chat| chat.live.as_ref()) {
-            let (folded, next) = self.island.telling.go_on(live, now, &self.look.theme, self.still.get());
+        let chat = self.view.chat.as_ref();
+        if let Some(doing) = chat.and_then(|chat| Doing::of(chat, self.view.recap.as_deref())) {
+            let (folded, next) = self.island.telling.go_on(&doing, now, &self.look.theme, self.still.get());
             changed |= folded;
             if sees {
                 tx.wake_after_key(timers::ISLAND, next);
@@ -404,6 +453,7 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
         (Shape::Open(Pane::Persona), _) => Some(persona::view(app)),
         (Shape::Open(Pane::Model(job)), _) => Some(model::view(app, job, cx)),
         (Shape::Open(Pane::Search), _) => Some(search::view(app, cx)),
+        (Shape::Open(Pane::Recap), _) => app.view.recap.as_ref().map(|recap| recap::view(app, recap, cx)),
         _ => None,
     };
     let open = open.map(|pane| pane.key(shape.key()));
@@ -579,14 +629,34 @@ fn opener(key: &'static str, pane: Pane) -> El {
 /// What just happened.
 fn notice(app: &App, stand: Stand) -> Option<El> {
     let (theme, island) = (&app.look.theme, &app.island);
-    let Notice { sign, title, text: more, bad, stays } = island.notice.as_ref()?;
+    let Notice { sign, title, text: more, bad, stays, opens } = island.notice.as_ref()?;
     let glide = || Curve::tween(0.55, GLIDE);
     let words = body(13.0, 400.0);
     let bold = TextStyle { weight: 600.0, ..words };
-    let title = (!title.is_empty()).then(|| text(*title).font(bold).color(theme.text).nowrap());
+    let title = (!title.is_empty()).then(|| text(&**title).font(bold).color(theme.text).nowrap());
     let dot = (title.is_some() && !more.is_empty()).then(|| text(" · ").font(words).color(theme.soft).nowrap());
     let said = |more: &str| text(more).font(words).color(theme.soft).wrap().wrap_anywhere().shrink().min_w(0.0);
     let more = (!more.is_empty()).then(|| said(more));
+    let opens = opens.map(|open| {
+        row()
+            .key("open what happened")
+            .h(28.0)
+            .items_center()
+            .px(10.0)
+            .ml(9.0)
+            .radius(14.0)
+            .fill(theme.accent_soft)
+            .hover_brightness(1.2)
+            .hover_motion(QUICK, QUICK)
+            .cursor(Cursor::Pointer)
+            .label_static("Open")
+            .on_press(move |app: &mut App, tx: &mut Tx| {
+                app.hush();
+                open(app, tx);
+            })
+            .child(text("Open").font(body(12.5, 600.0)).color(theme.accent).nowrap())
+    });
+    let ends = *stays || opens.is_some();
     let close = stays.then(|| {
         el().w(24.0)
             .h(24.0)
@@ -607,7 +677,7 @@ fn notice(app: &App, stand: Stand) -> Option<El> {
         .max_w(f32::min(560.0, stand.room - 24.0))
         .items_center()
         .pl(14.0)
-        .pr(if *stays { 11.0 } else { 14.0 })
+        .pr(if ends { 11.0 } else { 14.0 })
         .py(6.0)
         .role("status")
         .live_region(LiveRegion::Polite)
@@ -619,8 +689,10 @@ fn notice(app: &App, stand: Stand) -> Option<El> {
         .children(title)
         .children(dot)
         .children(more)
+        .children(opens)
         .children(close);
-    Some(if *stays { pill } else { pill.inert() })
+    // It is still there on its way out, and nobody means to press it then.
+    Some(if ends && island.told.seen.get() > 0.0 { pill } else { pill.inert() })
 }
 
 fn shade(y: f32, blur: f32, spread: f32, alpha: f32) -> Shadow {

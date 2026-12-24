@@ -18,12 +18,14 @@ use wackchatter_story::macros::{
     Environment, Extra, Moment, Runtime, Variable, Variables, read_variables, substitute, substitute_with,
 };
 use wackchatter_story::markdown::{Block, Ink, Words, read};
+use wackchatter_story::memory::{self, Coverage, Summary, Tick};
 use wackchatter_story::palette::Palette;
 use wackchatter_story::preset::Preset;
 use wackchatter_story::prompt::{
     Guidance, Guide, HISTORY, Injection, Kind, Memory, Message, Note, Parts, PersonaPlace, Role, build,
 };
 use wackchatter_story::random::Random;
+use wackchatter_story::recap;
 use wackchatter_story::regex::{Macros, Patterns, Script, escape, run};
 use wackchatter_story::scene::Scene;
 use wackchatter_story::tokens::{Counter, Encoding};
@@ -614,5 +616,152 @@ fn macros_are_found_the_same() {
         });
         let theirs = json!([answer["start"], answer["taken"]]);
         same(text, &taken.unwrap_or(json!([null, null])), &theirs)
+    });
+}
+
+/// Messages as `run.ts` made them up.
+fn chatter(messages: &Value) -> Vec<chat::Message> {
+    let read = |raw: &Value| {
+        let mut message = chat::Message::new(
+            text(raw, "id"),
+            text(raw, "name"),
+            raw["is_user"] == true,
+            Swipe::new(text(raw, "mes"), ""),
+        );
+        message.hidden = raw["is_system"] == true;
+        message.hidden_by = raw.get("hiddenBy").and_then(Value::as_str).map(Into::into);
+        message.sender = match raw.get("persona_id") {
+            None => chat::Sender::NotRecorded,
+            Some(Value::Null) => chat::Sender::NoPersona,
+            Some(id) => chat::Sender::Persona(id.as_str().unwrap().into()),
+        };
+        message
+    };
+    messages.as_array().unwrap().iter().map(read).collect()
+}
+
+#[test]
+fn a_summary_holds_the_same_messages() {
+    ask("chats", "coverage", |answer| {
+        let messages = chatter(&answer["messages"]);
+        let summary = Summary::read(Some(&answer["summary"]));
+        let coverage = Coverage::of(&messages, summary.as_ref().map(|summary| &summary.now));
+        let prints: Vec<&str> = coverage.all().iter().map(|(_, print)| &**print).collect();
+        same("prints", &prints, &texts(&answer["prints"]))?;
+        let word = |tick| match tick {
+            Tick::In => "in",
+            Tick::Hidden => "hidden",
+            Tick::Changed => "changed",
+            Tick::New => "new",
+            Tick::Out => "out",
+        };
+        let runs: Value = coverage.runs().into_iter().map(|(tick, count)| json!([word(tick), count])).collect();
+        same("runs", &runs, &answer["runs"])?;
+        let counts = json!([
+            coverage.count(Tick::In) + coverage.count(Tick::Hidden),
+            coverage.count(Tick::Changed),
+            coverage.fresh().len(),
+            coverage.count(Tick::Hidden),
+            coverage.cut()
+        ]);
+        let theirs = ["inMemory", "changed", "fresh", "hidden", "cut"].map(|key| answer[key].clone());
+        same("counts", &counts, &theirs.into_iter().collect())?;
+        same("holds", &json!(coverage.holds), &answer["holds"])?;
+
+        let written = |summary: Option<Summary>| summary.map_or(Value::Null, |summary| summary.write());
+        let mut kept = summary.clone();
+        if let Some(kept) = &mut kept {
+            kept.put_away();
+        }
+        same("put away", &written(kept), &answer["kept"])?;
+        same("undone", &written(summary.clone().and_then(Summary::undo)), &answer["undone"])?;
+        same("brought back", &written(summary.and_then(|summary| summary.bring_back(1))), &answer["restored"])?;
+        let held: Vec<String> = texts(&answer["some"]).into_iter().map(Into::into).collect();
+        let hides = memory::to_hide(&messages, &held, answer["keep"].as_u64().unwrap() as usize);
+        let hides: Vec<&str> = hides.into_iter().map(|at| &*messages[at].id).collect();
+        same("hides", &hides, &texts(&answer["hides"]))
+    });
+}
+
+/// How `run.ts` counts, which is no way to count tokens.
+fn letters(messages: &[Message]) -> usize {
+    3 + messages.iter().map(|message| message.text.encode_utf16().count() + 4).sum::<usize>()
+}
+
+fn sent(messages: &[Message]) -> Value {
+    messages.iter().map(|message| json!([message.role.name(), message.text])).collect()
+}
+
+#[test]
+fn a_summary_is_asked_for_the_same_way() {
+    ask("requests", "summaries", |answer| {
+        let messages = chatter(&answer["messages"]);
+        let (card, persona) = (&answer["card"], &answer["persona"]);
+        let you = persona["name"].as_str().filter(|name| !name.is_empty()).unwrap_or("User");
+        let about_you = persona["description"].as_str().unwrap_or_default();
+        let cast =
+            memory::Cast::new(text(card, "name"), text(card, "description"), text(card, "scenario"), you, about_you);
+        let told = memory::instructions(text(answer, "prompt"), answer["words"].as_u64().unwrap() as u32, &cast);
+        let scripts: Vec<Script> =
+            answer["scripts"].as_array().unwrap().iter().map(|raw| Script::read(raw, "s")).collect();
+        let lines = messages.iter().map(|message| (message, message.text()));
+        let lines = memory::lines(lines, &scripts, &mut (), &mut Patterns::default());
+        let which: Vec<usize> = lines.iter().map(|(n, _)| *n).collect();
+        same("which", &json!(which), &answer["which"])?;
+        let lines: Vec<&str> = lines.iter().map(|(_, line)| &**line).collect();
+        let so_far = text(answer, "memory");
+        let build = |lines: &[&str]| memory::request(&told, &cast, so_far, lines);
+        same("sent", &sent(&build(&lines)), &answer["sent"])?;
+        let room = answer["budget"].as_u64().unwrap() as usize;
+        let count = |text: &str| text.encode_utf16().count();
+        let fit = memory::that_fit(&lines, room, count, |lines| letters(&build(lines)));
+        same("fit", &json!(fit), &answer["fit"])
+    });
+}
+
+#[test]
+fn a_summary_reads_the_same() {
+    ask("texts", "recollections", |answer| {
+        let (now, before) = (text(answer, "now"), text(answer, "before"));
+        let sections = memory::sections(now);
+        let changes = memory::changes(&sections, &memory::sections(before));
+        let drawn = |line: &memory::Line| {
+            let (text, bits) = line.drawn();
+            let mut parts = Vec::new();
+            let mut at = 0;
+            for (range, bit) in bits {
+                parts.push(json!([&text[at..range.start], ""]));
+                parts.push(json!([&text[range.clone()], if bit == memory::Bit::Strong { "strong" } else { "em" }]));
+                at = range.end;
+            }
+            parts.push(json!([&text[at..], ""]));
+            parts.into_iter().filter(|part| part[0] != "").collect::<Value>()
+        };
+        let read: Value = sections
+            .iter()
+            .zip(&changes)
+            .map(|(section, changes)| {
+                let lines = section.lines().into_iter().zip(changes).map(|(line, change)| {
+                    let change = change.map(|change| if change == memory::Change::New { "new" } else { "changed" });
+                    json!([line.item, line.text, change, drawn(&line)])
+                });
+                json!([section.title, section.body, lines.collect::<Value>()])
+            })
+            .collect();
+        same(now, &read, &answer["sections"])?;
+        let edited = memory::with_section(now, answer["at"].as_u64().unwrap() as usize, " other\n");
+        same(now, &json!(edited), &answer["edited"])
+    });
+}
+
+#[test]
+fn a_recap_is_asked_for_the_same_way() {
+    ask("chats", "recaps", |answer| {
+        let messages = chatter(&answer["messages"]);
+        let recap = recap::ask(&messages, answer["room"].as_u64().map(|room| room as usize), letters);
+        let ours = recap.map(|recap| (sent(&recap.messages), json!(recap.told), json!(recap.dropped)));
+        let theirs = (answer["fits"] == true)
+            .then(|| (answer["sent"].clone(), answer["total"].clone(), answer["dropped"].clone()));
+        same("a recap", &ours, &theirs)
     });
 }

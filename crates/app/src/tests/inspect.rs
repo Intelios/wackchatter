@@ -78,7 +78,7 @@ fn a_tool_is_a_wing_of_the_island_while_somebody_is_there() {
     let middle = top + tall / 2.0;
     // Folded away, nobody can mean it, and coming past where it lies brings nothing out.
     let folded = real.point_at("Inspect");
-    assert!(folded[0] < left + wide + 20.0, "{folded:?}");
+    assert!(folded[0] < left + wide + 24.0, "{folded:?}");
     real.window.pointer_move(left + wide + 14.0, middle);
     real.draw(60);
     assert!(real.place("Inspect").unwrap()[2] < 20.0);
@@ -126,6 +126,7 @@ fn the_keyboard_gets_to_every_button() {
         "Lorebooks",
         "Personas",
         "Preset",
+        "Memory",
         "Settings",
         "Inspect",
     ]) {

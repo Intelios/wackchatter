@@ -57,6 +57,7 @@ const GUIDES: &str = "guides";
 const PLACE: &str = "line";
 
 const BUSY: &str = "Wait for the current reply to finish.";
+pub const REMEMBERS: &str = "Wait for the memory to finish.";
 
 /// What is being written in one chat.
 #[derive(Debug, Default)]
@@ -276,7 +277,8 @@ impl App {
     /// Why nothing can be asked of a model now.
     fn held(&self) -> Option<&str> {
         let chat = self.view.chat.as_ref()?;
-        chat.blocked.as_deref().or(chat.live.is_some().then_some(BUSY))
+        let busy = chat.live.is_some().then_some(BUSY).or(chat.remembering.is_some().then_some(REMEMBERS));
+        chat.blocked.as_deref().or(busy)
     }
 
     /// Sends what is written, or does it if it is a command.
@@ -467,7 +469,7 @@ pub fn view(app: &App, chat: &Transcript, cx: &Cx<App>) -> El {
         .child(left)
         .child(written)
         .children(right)
-        .child(round(&line.round, chat.live.is_some(), chat.blocked.as_deref(), theme))
+        .child(round(&line.round, chat.live.is_some(), app.held(), theme))
         .children(chat.blocked.is_some().then(|| choose(theme)));
     let whole = col()
         .w(width)

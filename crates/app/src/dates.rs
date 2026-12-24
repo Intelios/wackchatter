@@ -42,6 +42,23 @@ impl Dates {
         Some(at.strftime(&format!("{date}{}", self.time("%H:%M", "%I:%M %p"))).to_string())
     }
 
+    /// How long ago that was today, and the day before that.
+    pub fn ago(&self, sent: i64) -> Option<String> {
+        self.ago_at(sent, &Timestamp::now())
+    }
+
+    fn ago_at(&self, sent: i64, now: &Timestamp) -> Option<String> {
+        let day = self.at(sent)?.date();
+        let minutes = now.as_millisecond().saturating_sub(sent) / 60_000;
+        Some(match minutes {
+            ..1 => "Just now".into(),
+            1..60 => format!("{minutes} min ago"),
+            _ if day == self.today => format!("{} h ago", minutes / 60),
+            _ if day.tomorrow().is_ok_and(|next| next == self.today) => "Yesterday".into(),
+            _ => day.strftime(if self.month_first { "%b %-d" } else { "%-d %b" }).to_string(),
+        })
+    }
+
     /// Only the time, whichever day it was.
     pub fn clock(&self, sent: i64) -> Option<String> {
         Some(self.at(sent)?.strftime(self.time("%-H:%M", "%-I:%M %p")).to_string())
@@ -66,6 +83,19 @@ impl Dates {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_was_written_lately_says_how_long_ago() {
+        let now = "2026-12-24T13:30:00[Europe/London]".parse::<Zoned>().expect("a time");
+        let ago = |when: &str, locale| Dates::new(&now, Some(locale), true).ago_at(sent(when), &now.timestamp());
+        let said = |when: &str| ago(when, "en-GB").expect("a date");
+        assert_eq!(said("2026-12-24T13:29:30[Europe/London]"), "Just now");
+        assert_eq!(said("2026-12-24T13:16:00[Europe/London]"), "14 min ago");
+        assert_eq!(said("2026-12-24T08:10:00[Europe/London]"), "5 h ago");
+        assert_eq!(said("2026-12-23T23:59:00[Europe/London]"), "Yesterday");
+        assert_eq!(said("2026-12-20T21:10:00[Europe/London]"), "20 Dec");
+        assert_eq!(ago("2026-12-20T21:10:00[Europe/London]", "en-US").as_deref(), Some("Dec 20"));
+    }
 
     fn sent(when: &str) -> i64 {
         when.parse::<Zoned>().expect("a time").timestamp().as_millisecond()

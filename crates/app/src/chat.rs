@@ -37,6 +37,7 @@ use crate::app::App;
 use crate::controls::{off, words};
 use crate::faces::{Size, face};
 use crate::icons::{self, icon};
+use crate::line::REMEMBERS;
 use crate::margin::column;
 use crate::popup::{self, Popup};
 use crate::theme::{COLUMN, Theme, body, display};
@@ -166,7 +167,8 @@ fn build(app: &App, place: usize) -> El {
         return live::view(app, live, said, at.piece, name_of(said, at).into_owned(), sight);
     }
     let last = at.message + 1 == chat.rows.len() && coming.is_none();
-    let wait = if chat.live.is_some() { Some(Wait::Busy) } else { chat.blocked.clone().map(Wait::For) };
+    let remembers = chat.remembering.is_some().then(|| REMEMBERS.into());
+    let wait = if chat.live.is_some() { Some(Wait::Busy) } else { remembers.or(chat.blocked.clone()).map(Wait::For) };
     let stance = Stance {
         last,
         wait: wait.filter(|_| last),
@@ -200,7 +202,7 @@ fn troubles(chat: &Transcript, theme: &Theme, width: f32) -> El {
         let waiting = chat.rows.last().is_some_and(|row| row.yours);
         let again = waiting.then(|| {
             let again = words("Try again", body(13.5, 600.0), theme.accent);
-            if busy || chat.blocked.is_some() {
+            if busy || chat.blocked.is_some() || chat.remembering.is_some() {
                 off(again)
             } else {
                 again.on_press(|app: &mut App, _: &mut Tx| app.write(Kind::Regenerate))

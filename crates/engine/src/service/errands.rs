@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use wackchatter_library as library;
+use wackchatter_library::{self as library, Job};
 use wackchatter_story::chat::Chat;
 use wackchatter_story::preset::Preset;
 use wackchatter_story::random::Random;
@@ -20,15 +20,20 @@ use crate::reply::{End, Errand, listen};
 
 /// Somebody out on an errand.
 pub(super) struct Away {
-    errand: Errand,
+    pub errand: Errand,
     /// What a few of them have in common, for the usage log and for whoever has it in the cache.
     session: String,
-    what: What,
+    /// The card it is about, if the log is to know.
+    character: String,
+    pub what: What,
 }
 
 /// What an answer is for.
-enum What {
+pub(super) enum What {
     Sketch,
+    /// Part of a chat's summary.
+    Memory,
+    Recap,
 }
 
 /// A persona being made out of a character's card.
@@ -44,7 +49,13 @@ pub struct Sketching {
 
 impl Service {
     /// Asks a model for something. Says which number the answer will have.
-    fn send_out(&mut self, errand: Errand, session: String, what: What) -> Result<u64, String> {
+    pub(super) fn send_out(
+        &mut self,
+        errand: Errand,
+        session: String,
+        character: String,
+        what: What,
+    ) -> Result<u64, String> {
         let runtime = self.runtime.as_ref().map_err(ToString::to_string)?;
         let (number, model, outgoing) = (errand.number, Arc::clone(&errand.model), Arc::clone(&errand.outgoing));
         let (arriving, stop, steps) = (Arc::clone(&errand.arriving), errand.stop.clone(), self.steps.clone());
@@ -54,14 +65,14 @@ impl Service {
             let end = listen(&model, &outgoing, &arriving, &stop, tell).await;
             let _ = steps.send(Step::Ended(number, end));
         });
-        self.away.push(Away { errand, session, what });
+        self.away.push(Away { errand, session, character, what });
         Ok(number)
     }
 
     /// Ends the errands nobody wants to hear of any more. What they have used until now has been
     /// used.
-    fn call_off(&mut self, unwanted: impl Fn(&What) -> bool) {
-        while let Some(at) = self.away.iter().position(|away| unwanted(&away.what)) {
+    pub(super) fn call_off(&mut self, unwanted: impl Fn(&Away) -> bool) {
+        while let Some(at) = self.away.iter().position(&unwanted) {
             let away = self.away.swap_remove(at);
             away.errand.stop.cancel();
             let _ = self.note_down(&away, End::Stopped);
@@ -79,7 +90,8 @@ impl Service {
         if let (Some(used), Some(stock)) = (&used, &self.stock)
             && stock.logs()
         {
-            self.ledger.add(Whose { library_id: &stock.identity, session_id: &away.session, character: "" }, used);
+            let whose = Whose { library_id: &stock.identity, session_id: &away.session, character: &away.character };
+            self.ledger.add(whose, used);
         }
         answer
     }
@@ -91,6 +103,15 @@ impl Service {
         let away = self.away.swap_remove(at);
         let answer = self.note_down(&away, end);
         match away.what {
+            What::Memory => self.remembered(number, answer),
+            What::Recap => {
+                // What came before it broke off is still worth reading.
+                let text = away.errand.arriving.so_far().text;
+                match answer {
+                    Ok(text) => self.told(&text, Some(Ok(()))),
+                    Err(why) => self.told(&text, Some(Err(why.into()))),
+                }
+            }
             What::Sketch => {
                 let called = self.sketched.as_ref().map(|sketched| sketched.called.clone()).unwrap_or_default();
                 let sketch = answer.and_then(|answer| sketch::read(&answer, &called).map_err(Into::into));
@@ -106,7 +127,7 @@ impl Service {
 
     /// Has the chat model make a persona out of a character's card, or stops it.
     pub(super) fn sketch(&mut self, card: Option<&str>) -> library::Result<()> {
-        self.call_off(|what| matches!(what, What::Sketch));
+        self.call_off(|away| matches!(away.what, What::Sketch));
         let Some(card) = card else {
             self.sketched = None;
             self.shared.show(|view| view.sketch = None);
@@ -141,7 +162,7 @@ impl Service {
                 .map(|it| scene.fill(it.card.text("first_mes"), "greeting"))
                 .unwrap_or_default(),
         };
-        let model = match self.model() {
+        let model = match self.model_for(Job::Chat) {
             Ok(model) => model,
             Err(why) => return Ok(Err(why)),
         };
@@ -151,7 +172,7 @@ impl Service {
         let ask = Ask { preset: &preset, replies: 1, marks: &[], keep: Keep::default(), conversation: &session };
         let outgoing = model.ask(&sketch::ask(&source), &ask);
         self.sketched = Some(Sketched { card: card.into(), called, session: session.clone() });
-        Ok(self.send_out(Errand::new("persona", model, outgoing), session, What::Sketch))
+        Ok(self.send_out(Errand::new("persona", model, outgoing), session, String::new(), What::Sketch))
     }
 }
 

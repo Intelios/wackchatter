@@ -15,7 +15,7 @@ const FREE: u64 = 32_000;
 const FREE_SHARE: u64 = 4;
 
 /// How many tokens a prompt may take of a window this large.
-fn room(window: u64) -> usize {
+pub fn room(window: u64) -> usize {
     (window - FREE.min(window / FREE_SHARE)) as usize
 }
 

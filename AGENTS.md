@@ -96,6 +96,9 @@ The whole chat is one list, and it has to stay as fast as it is. Run `scroll_cos
 - **A persona is worked on in memory too,** and written down a moment later. A name, a description or a colour counts from the first letter, in every open chat.
 - **Lorebooks are worked on in memory too** (`engine::books`), and every chat draws on them as they stand there. If something else wrote to the file meanwhile, both changes end up in it, entry by entry and field by field (`Book::on_top_of`). A new name goes into every card, persona and setting that asked for the old one.
 - **Fields follow the engine only once it has heard everything the window sent** (`App::order`, `App::heard`), or they would undo what somebody is typing.
+- **A setting is changed with `Command::Set`,** whose place has a `/` in it for something inside a setting (`summary/auto`). Everything beside that stays.
+- **A regex is compiled and run in the engine only,** the one somebody is typing included. The window hears whether it works and what came of it (`Rules`).
+- **A summary is written in as many parts as its model needs,** and each is on the disk before the next one is paid for (`service/memory.rs`). It goes on when somebody leaves the chat. Nobody can ask for a reply there meanwhile.
 - What a model is asked that isn't a reply is an errand (`service/errands.rs`). It is stopped once nobody waits for it, and its tokens are written down like a reply's.
 - Presets and lorebooks are known by the name of their file: `library::named`.
 - Names are listed in a browser's order, accents included: `story::alphabet::Alphabetical`.
@@ -158,7 +161,7 @@ These rules were checked against SillyTavern where they apply. Breaking one corr
 - `injection_position: ABSOLUTE` goes in at `injection_depth` (0 is after the last message). Ties go by `injection_order`, low to high, then assistant, user, system.
 - A card's `system_prompt` and `post_history_instructions` override `main` and `jailbreak` unless `forbid_overrides`, and `{{original}}` in them is the preset's text, once. `is_system` is hidden from the prompt and still shown.
 - `continue` reshapes the finished array: `continue_prefill` moves the partial reply to the end, otherwise `continue_nudge_prompt` is appended. `continue_postfix` is the join.
-- Guidance is a depth injection, `{{input}}` a macro of one request, standing guides live in the chat's metadata, and both go in last. Impersonate appends `impersonation_prompt` **dead last** and writes to the composer. Recap (`shared/chat/recap.ts`) uses no card, persona, lore, memory or macros.
+- Guidance is a depth injection, `{{input}}` a macro of one request, standing guides live in the chat's metadata, and both go in last. Impersonate appends `impersonation_prompt` **dead last** and writes to the composer. Recap (`story::recap`) uses no card, persona, lore, memory or macros.
 - Where it differs from 3.3 on purpose, `prompt/build/tests.rs` says so. Anything else is a mistake.
 - `story::tokens` counts exactly for OpenAI's models. For all others it is a guess, as in SillyTavern, and what the provider reports afterwards is the truth.
 
@@ -190,10 +193,10 @@ These rules were checked against SillyTavern where they apply. Breaking one corr
 - `hiddenBy` marks a message a memory hid. A person hiding or showing a message clears it.
 - **Regenerate isn't a swipe:** regenerate replaces the reply and drops its alternates, a swipe past the end adds one and keeps them. A failed reply undoes exactly what starting it did.
 
-## Story memory (`shared/nexus/`, `src/features/summary/`)
+## Story memory (`story::memory`, and `shared/nexus/` in 3.3)
 
 - **One kind per chat**, in `memoryMode`: `classic`, `nexus` or `off`. They never go in together.
-- The classic summary is its own request, with no preset, lore or chat samplers, sized from its model's real context. What it covers is kept as **message fingerprints**, never ids. An automatic run starts only on growth seen in an open chat, and a failure never retries by itself.
+- The classic summary is its own request, with no preset, lore or chat samplers, sized from its model's real context. The length somebody sets is something to aim at. What it covers is kept as **message fingerprints**, never ids. An automatic run starts only on growth seen in an open chat, and a failure never retries by itself.
 - Nexus canon keeps opaque ids, versioned names and append-only revisions with their sources. Deleted, disabled and hand-edited records survive extraction, and equal names never merge. Recall goes into the chat at depth 2 by default, because it changes every turn and would void the cache ahead of the card.
 - A chat that doesn't use Nexus costs nothing for it.
 

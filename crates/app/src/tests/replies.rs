@@ -1,5 +1,6 @@
 //! A reply arriving, and what can be done with the messages there are.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
@@ -170,7 +171,13 @@ impl Real {
     }
 
     pub fn sized(chat: &str, settings: &Value, size: (f32, f32)) -> Self {
+        Self::prepared(chat, settings, size, |_| ())
+    }
+
+    /// The same, once something was done to the library.
+    pub fn prepared(chat: &str, settings: &Value, size: (f32, f32), change: impl FnOnce(&Path)) -> Self {
         let home = Home::new(settings);
+        change(&home.root());
         let (wake, woken) = channel();
         let mut app = App::new();
         app.start(Some(home.root()), home.folders(), Arc::new(move || _ = wake.send(())));

@@ -147,6 +147,16 @@ impl Chat {
         Some(self.messages.remove(at).id)
     }
 
+    /// Hides messages by where they are, because something else now tells a model what is in them.
+    pub fn stand_in(&mut self, places: &[usize], what: &str) -> Vec<String> {
+        let mut hide = |place: &usize| {
+            let message = self.messages.get_mut(*place).filter(|message| !message.hidden)?;
+            (message.hidden, message.hidden_by) = (true, Some(what.to_owned()));
+            Some(message.id.clone())
+        };
+        places.iter().filter_map(&mut hide).collect()
+    }
+
     /// Hides messages from the prompt, or shows them again, by where they are. A person did this,
     /// so whatever memory hid one before has no more say in it.
     pub fn hide(&mut self, range: RangeInclusive<usize>, hidden: bool) -> Vec<String> {
@@ -312,5 +322,17 @@ mod tests {
         assert_eq!(chat.hide(0..=2, true), [""; 0], "they are hidden already");
         assert_eq!(chat.hide(1..=1, false), ["b"]);
         assert_eq!(chat.hide(5..=9, false), [""; 0]);
+    }
+
+    #[test]
+    fn a_memory_only_hides_what_nobody_hid_before_it() {
+        let mut chat = chat();
+        chat.hide(0..=0, true);
+        assert_eq!(chat.stand_in(&[0, 1, 9], "summary"), ["b"]);
+        let by: Vec<_> = chat.messages.iter().map(|one| (one.hidden, one.hidden_by.as_deref())).collect();
+        assert_eq!(by, [(true, None), (true, Some("summary")), (false, None)]);
+        // Whoever shows it again means it, and the memory leaves its stamp behind.
+        chat.hide(1..=1, false);
+        assert_eq!((chat.messages[1].hidden, &chat.messages[1].hidden_by), (false, &None));
     }
 }

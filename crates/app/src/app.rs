@@ -25,6 +25,7 @@ use crate::island::{Island, Notice};
 use crate::line::Line;
 use crate::lorebooks::Lorebooks;
 use crate::margin::{Margin, Tool};
+use crate::memory::Memory;
 use crate::personas::Personas;
 use crate::popup::Popup;
 use crate::preset::Preset;
@@ -92,6 +93,7 @@ pub struct App {
     pub characters: Characters,
     pub reader: Reader,
     pub lorebooks: Lorebooks,
+    pub memory: Memory,
     pub personas: Personas,
     pub colors: Colors,
     pub settings: Settings,
@@ -154,6 +156,7 @@ impl App {
             characters: Characters::default(),
             reader: Reader::default(),
             lorebooks: Lorebooks::default(),
+            memory: Memory::default(),
             personas: Personas::default(),
             colors: Colors::default(),
             settings: Settings::default(),
@@ -319,6 +322,7 @@ impl App {
         self.tend_characters();
         self.tend_card();
         self.tend_lorebooks();
+        self.tend_memory();
         self.tend_personas();
         self.tend_connections();
         self.tend_scripts();
