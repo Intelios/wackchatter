@@ -3,11 +3,14 @@
 
 use std::sync::Arc;
 
-use rune::{Anim, Color, Cursor, El, Key, KeyEvent, TextEdit, TextStyle, Tx, col, el, oklcha, row, text, text_input};
+use rune::{
+    Anim, Color, Cursor, El, FileDialogOptions, Key, KeyEvent, TextEdit, TextStyle, Tx, col, el, oklcha, row, text,
+    text_input,
+};
 use wackchatter_engine::{Act, ChatLine, Command, Person, Retell, State, Transcript};
 
 use super::options::{armed, armed_pill, count, end, feet, foot, head, hovers, list, note, option, pill, sign};
-use super::{others, over, pane};
+use super::{Notice, others, over, pane};
 use crate::app::App;
 use crate::controls::{self, QUICK, off, words};
 use crate::faces::{Size, face};
@@ -15,6 +18,8 @@ use crate::icons::{self, icon};
 use crate::margin::Tool;
 use crate::popup::Pane;
 use crate::theme::{Theme, body, display};
+
+const WAITS: &str = "Wait for the current operation to finish.";
 
 /// The people in a row, whoever is on screen first.
 const PEOPLE: usize = 6;
@@ -242,8 +247,9 @@ fn acts(app: &App, chat: &Transcript) -> El {
     let recap =
         pill(&icons::REWIND, "Previously on…", theme).key("recap").help("Have a model tell what happened so far");
     let told = chat.chat.to_string();
-    let why = match (chat.live.is_some() || chat.remembering.is_some(), chat.rows.is_empty()) {
-        (true, _) => Some("Wait for the current operation to finish."),
+    let busy = chat.live.is_some() || chat.remembering.is_some();
+    let why = match (busy, chat.rows.is_empty()) {
+        (true, _) => Some(WAITS),
         (_, true) => Some("This chat has no messages yet."),
         _ => None,
     };
@@ -254,6 +260,25 @@ fn acts(app: &App, chat: &Transcript) -> El {
             app.open_island(Pane::Recap, tx);
         }),
     };
+    let name = files_name(&chat.title);
+    let from = chat.chat.to_string();
+    let export = pill(&icons::DOWNLOAD, "Export", theme).key("export");
+    let export = if busy {
+        off(export).help(WAITS)
+    } else {
+        export.help("Write this chat into a file").on_press(move |app: &mut App, tx: &mut Tx| {
+            app.popup = None;
+            export_chat(from.clone(), format!("{name}.json"), tx);
+        })
+    };
+    let card = chat.card.to_string();
+    let import = pill(&icons::UPLOAD, "Import", theme)
+        .key("import")
+        .help(format!("Read a chat from a file, as one with {}", chat.character.name))
+        .on_press(move |app: &mut App, tx: &mut Tx| {
+            app.popup = None;
+            import_chat(card.clone(), tx);
+        });
     let id = chat.chat.to_string();
     let delete = if app.island.cast.armed.as_ref() == Some(&id) {
         armed_pill(&icons::TRASH, "Delete this chat?", theme)
@@ -271,7 +296,42 @@ fn acts(app: &App, chat: &Transcript) -> El {
         app.popup = None;
         app.send(Command::CloseChat);
     });
-    row().w_full().flex_wrap().gap(6.0).px(4.0).pb(2.0).children([new, checkpoint, recap, delete, close])
+    row()
+        .w_full()
+        .flex_wrap()
+        .gap(6.0)
+        .px(4.0)
+        .pb(2.0)
+        .children([new, checkpoint, recap, export, import, delete, close])
+}
+
+/// What a chat's file would be called.
+fn files_name(title: &str) -> String {
+    let name: String = title.chars().map(|c| if matches!(c, '/' | ':' | '\\') { '-' } else { c }).collect();
+    let name = name.trim().trim_start_matches('.');
+    if name.is_empty() { "chat".into() } else { name.into() }
+}
+
+fn chat_file(title: &str) -> FileDialogOptions {
+    let kinds = vec![("Chats".into(), vec!["json".into()])];
+    FileDialogOptions { title: title.into(), filters: kinds, ..FileDialogOptions::default() }
+}
+
+fn export_chat(chat: String, name: String, tx: &mut Tx) {
+    let options = FileDialogOptions { file_name: Some(name), ..chat_file("Export chat") };
+    tx.save_file(options, move |app: &mut App, picked, tx| match picked {
+        Ok(Some(to)) => app.send(Command::ExportChat { chat, to }),
+        Ok(None) => {}
+        Err(why) => app.tell(Notice::problem(&why.to_string().into()), tx.clock()),
+    });
+}
+
+fn import_chat(card: String, tx: &mut Tx) {
+    tx.open_file(chat_file("Import chat"), move |app: &mut App, picked, tx| match picked {
+        Ok(Some(from)) => app.send(Command::ImportChat { card, from }),
+        Ok(None) => {}
+        Err(why) => app.tell(Notice::problem(&why.to_string().into()), tx.clock()),
+    });
 }
 
 /// Whoever goes elsewhere has thought better of it.

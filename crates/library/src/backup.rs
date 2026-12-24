@@ -3,7 +3,7 @@
 //! This is how 4.0 gets one from 3.x, so the original matters more than the copy. Its files are read
 //! and nothing else, even while 3.x is running on them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -11,7 +11,10 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 use wackchatter_story::{js, random::Random};
 
+use crate::vault::modified;
 use crate::{Error, Library, Result, SCHEMA, STAMP, chats, is_junk};
+
+mod merge;
 
 /// What a copy holds, counted in the copy.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -73,7 +76,7 @@ pub fn copy(from: &Path, to: &Path, mut progress: impl FnMut(f32)) -> Result<Cop
     Ok(copied)
 }
 
-fn remove_folder(folder: &Path) -> Result<()> {
+pub(crate) fn remove_folder(folder: &Path) -> Result<()> {
     match fs::remove_dir_all(folder) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(Error::file(folder)(error)),
         _ => Ok(()),
@@ -92,16 +95,7 @@ fn fill(from: &Path, to: &Path, progress: &mut impl FnMut(f32)) -> Result<Copied
 
     let files = list_files(from)?;
     for (i, file) in files.iter().enumerate() {
-        let (source, target) = (from.join(file), to.join(file));
-        if let Some(folder) = target.parent() {
-            fs::create_dir_all(folder).map_err(Error::file(folder))?;
-        }
-        // On a Mac this shares the original's space until one of the two changes, and it keeps the
-        // permissions, which is what keeps the keys private.
-        copied.bytes += fs::copy(&source, &target).map_err(Error::file(&source))?;
-        // When it was changed stays what it was. That is how a change made here is told apart.
-        let date = fs::metadata(&source).and_then(|data| data.modified()).map_err(Error::file(&source))?;
-        fs::File::open(&target).and_then(|file| file.set_modified(date)).map_err(Error::file(&target))?;
+        copied.bytes += carry(&from.join(file), &to.join(file))?;
         copied.files += 1;
         let ending = |ending: &str| file.extension().is_some_and(|found| found.eq_ignore_ascii_case(ending));
         copied.characters += usize::from(file.starts_with("characters") && ending("png"));
@@ -109,8 +103,33 @@ fn fill(from: &Path, to: &Path, progress: &mut impl FnMut(f32)) -> Result<Copied
         progress(0.3 + 0.7 * (i + 1) as f32 / files.len() as f32);
     }
     copied.bytes += fs::metadata(&database).map_err(Error::file(&database))?.len();
-    stamp(to, Some(from), made, &[])?;
+    stamp(to, &Stamp { from: Some(from.to_owned()), made, files: Some(dates(to)?), ours: Vec::new() })?;
     Ok(copied)
+}
+
+/// Copies a file. When it was changed stays what it was: that is how a change made to the copy is
+/// told apart. On a Mac the two share their space until one of them changes. The permissions come
+/// along, which is what keeps the keys private.
+pub(crate) fn carry(from: &Path, to: &Path) -> Result<u64> {
+    if let Some(folder) = to.parent() {
+        fs::create_dir_all(folder).map_err(Error::file(folder))?;
+    }
+    let bytes = fs::copy(from, to).map_err(Error::file(from))?;
+    let date = fs::metadata(from).and_then(|data| data.modified()).map_err(Error::file(from))?;
+    fs::File::open(to).and_then(|file| file.set_modified(date)).map_err(Error::file(to))?;
+    Ok(bytes)
+}
+
+/// The day it is, for the name of something.
+pub(crate) fn day() -> String {
+    js::date(now())[..10].to_owned()
+}
+
+/// A name for a library that is set aside, which nothing has yet.
+pub(crate) fn free(root: &Path, why: &str) -> PathBuf {
+    let name = root.file_name().unwrap_or_default().to_string_lossy();
+    let names = (1..).map(|n| if n == 1 { format!("{name} {why}") } else { format!("{name} {why} ({n})") });
+    names.map(|name| root.with_file_name(name)).find(|path| !path.exists()).unwrap_or_default()
 }
 
 /// Milliseconds since 1970.
@@ -119,12 +138,72 @@ pub(crate) fn now() -> i64 {
     i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
 }
 
-/// Marks a library as 4.x's own, noting what it was copied from and when, and which of its chats
-/// were kept from the copy before.
-pub(crate) fn stamp(root: &Path, from: Option<&Path>, made: i64, ours: &[String]) -> Result<()> {
-    let stamp = json!({ "version": 4, "made": made, "from": from, "ours": ours });
-    let path = root.join(STAMP);
-    fs::write(&path, format!("{stamp:#}\n")).map_err(Error::file(&path))
+/// When each file was changed, by its path in the library, in milliseconds since 1970.
+pub(crate) type Dates = BTreeMap<PathBuf, i64>;
+
+fn dates(root: &Path) -> Result<Dates> {
+    let date = |file: PathBuf| {
+        let date = fs::metadata(root.join(&file)).as_ref().map(modified).map_err(|_| ());
+        date.ok().map(|date| (file, date))
+    };
+    Ok(list_files(root)?.into_iter().filter_map(date).collect())
+}
+
+/// What marks a library as 4.x's own.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Stamp {
+    /// The library it was copied from.
+    pub from: Option<PathBuf>,
+    /// And when.
+    pub made: i64,
+    /// The files as they were in that one. Whatever is different here was done here.
+    pub files: Option<Dates>,
+    /// The chats that were kept from the copy before this one.
+    pub ours: Vec<String>,
+}
+
+impl Stamp {
+    fn read(root: &Path) -> Result<Self> {
+        let path = root.join(STAMP);
+        let text = fs::read_to_string(&path).map_err(Error::file(&path))?;
+        let json: Value = serde_json::from_str(&text).map_err(|error| Error::damaged(&path, error))?;
+        let files = json.get("files").and_then(Value::as_object);
+        let ours = json.get("ours").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+        Ok(Self {
+            from: json.get("from").and_then(Value::as_str).map(PathBuf::from),
+            made: json.get("made").and_then(Value::as_i64).unwrap_or(i64::MAX),
+            files: files.map(|all| all.iter().filter_map(|(file, at)| Some((file.into(), at.as_i64()?))).collect()),
+            ours: ours.map(str::to_owned).collect(),
+        })
+    }
+}
+
+pub(crate) fn stamp(root: &Path, stamp: &Stamp) -> Result<()> {
+    let Stamp { from, made, files, ours } = stamp;
+    let mut json = json!({ "version": 4, "made": made, "from": from, "ours": ours });
+    if let Some(files) = files {
+        let files = files.iter().filter_map(|(file, at)| Some((file.to_str()?.to_owned(), (*at).into())));
+        json["files"] = Value::Object(files.collect());
+    }
+    crate::files::write(&root.join(STAMP), format!("{json:#}\n").as_bytes())
+}
+
+/// Which library this one was copied from, and when.
+pub(crate) fn origin(root: &Path) -> Option<(PathBuf, i64)> {
+    let stamp = Stamp::read(root).ok()?;
+    Some((stamp.from?, stamp.made))
+}
+
+/// Notes down which files a copy came with, for one that was made before that was done at once. What
+/// was changed after it was made was changed here.
+pub(crate) fn note_files(root: &Path) -> Result<()> {
+    let old = Stamp::read(root)?;
+    if old.from.is_none() || old.files.is_some() {
+        return Ok(());
+    }
+    let mut files = dates(root)?;
+    files.retain(|_, date| *date <= old.made);
+    stamp(root, &Stamp { files: Some(files), ..old })
 }
 
 /// What a renewed copy kept of what was done here.
@@ -133,6 +212,10 @@ pub struct Kept {
     pub chats: usize,
     /// How many of them had gone on in 3.x as well. Each is there twice now.
     pub twice: usize,
+    /// The cards, presets and other files that were made, changed or moved here.
+    pub files: usize,
+    /// How many of those had changed in 3.x as well, and are there twice now.
+    pub files_twice: usize,
     /// Where the copy is that was here before.
     pub before: PathBuf,
 }
@@ -143,7 +226,7 @@ pub struct Kept {
 /// Whatever is newer than the copy was changed after it was made: in `to` by this app, and in `from`
 /// by 3.x. A chat that went on in only one of the two is taken from there. One that went on in both
 /// is kept twice, because no one but its writer can say which is the right one. A chat that is gone
-/// from `to` was deleted here, and stays gone unless 3.x went on with it.
+/// from `to` was deleted here, and stays gone unless 3.x went on with it. The files go the same way.
 pub fn renew(from: &Path, to: &Path, progress: impl FnMut(f32)) -> Result<(Copied, Kept)> {
     let here = Library::open(to)?;
     let name = to.file_name().unwrap_or_default().to_string_lossy();
@@ -151,11 +234,7 @@ pub fn renew(from: &Path, to: &Path, progress: impl FnMut(f32)) -> Result<(Copie
     remove_folder(&fresh)?;
     let copied = copy(from, &fresh, progress)?;
     let kept = keep(&here, &Library::open(&fresh)?).and_then(|kept| {
-        let day = &js::date(now())[..10];
-        let names =
-            (1..).map(|n| if n == 1 { format!("{name} until {day}") } else { format!("{name} until {day} ({n})") });
-        let mut free = names.map(|name| to.with_file_name(name)).filter(|path| !path.exists());
-        let before = free.next().unwrap_or_default();
+        let before = free(to, &format!("until {}", day()));
         fs::rename(to, &before).map_err(Error::file(to))?;
         fs::rename(&fresh, to).map_err(Error::file(to))?;
         Ok(Kept { before, ..kept })
@@ -166,18 +245,14 @@ pub fn renew(from: &Path, to: &Path, progress: impl FnMut(f32)) -> Result<(Copie
     Ok((copied, kept?))
 }
 
+/// For a stamp that says nothing about files.
+static NONE: Dates = Dates::new();
+
 /// Brings what was done in `here` over into `fresh`, a newer copy of the same library.
 fn keep(here: &Library, fresh: &Library) -> Result<Kept> {
-    let read = |root: &Path| -> Result<Value> {
-        let path = root.join(STAMP);
-        let text = fs::read_to_string(&path).map_err(Error::file(&path))?;
-        serde_json::from_str(&text).map_err(|error| Error::damaged(&path, error))
-    };
-    let (old, new) = (read(here.root())?, read(fresh.root())?);
-    let made = |stamp: &Value| stamp.get("made").and_then(Value::as_i64).unwrap_or(i64::MAX);
-    let since = made(&old);
-    let ours = old.get("ours").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
-    let ours: HashSet<&str> = ours.collect();
+    let (old, new) = (Stamp::read(here.root())?, Stamp::read(fresh.root())?);
+    let since = old.made;
+    let ours: HashSet<&str> = old.ours.iter().map(String::as_str).collect();
 
     let (mine, mut theirs) = (here.chats()?, fresh.chats()?);
     let list = mine.list()?;
@@ -224,13 +299,14 @@ fn keep(here: &Library, fresh: &Library) -> Result<Kept> {
             crate::files::write(&to, &fs::read(&from).map_err(Error::file(&from))?)?;
         }
     }
-    let from = new.get("from").and_then(Value::as_str).map(Path::new);
-    stamp(fresh.root(), from, made(&new), &ids)?;
+    let base = old.files.as_ref().unwrap_or(&NONE);
+    merge::bring(here.root(), fresh.root(), base, new.files.as_ref().unwrap_or(&NONE), &mut kept)?;
+    stamp(fresh.root(), &Stamp { ours: ids, ..new })?;
     Ok(kept)
 }
 
 /// Every file below `root` as a path from it, the database's own files left out.
-fn list_files(root: &Path) -> Result<Vec<PathBuf>> {
+pub(crate) fn list_files(root: &Path) -> Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     let mut folders = vec![PathBuf::new()];
     let mut visited = HashSet::new();

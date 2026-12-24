@@ -252,3 +252,77 @@ fn a_renewal_that_fails_changes_nothing() {
     assert!(renew(&both.from, &both.to, |_| ()).is_err());
     assert_eq!((both.titles(), fs::read_dir(both.folder.path()).unwrap().count()), (before, 2));
 }
+
+/// What was done here and in 3.x to files, and what becomes of it. Every round is a new copy, and
+/// nothing may come or go only because of that.
+#[test]
+fn a_renewed_copy_keeps_the_files_that_changed_here() {
+    let both = Both::new();
+    let write = |root: &Path, file: &str, says: &str| {
+        // Later than the copy, however quick this is.
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        crate::files::write(&root.join(file), says.as_bytes()).unwrap();
+    };
+    let (there, here) = (&both.from, &both.to);
+    let preset = "presets/Long Evenings.json";
+    let kept = || {
+        let mut all = list_files(here).unwrap();
+        all.retain(|file| !file.starts_with("backups"));
+        all.into_iter().map(|file| file.to_string_lossy().into_owned()).collect::<Vec<_>>()
+    };
+    let before = kept();
+    let has = |file: &str| kept().iter().any(|one| one == file);
+    let says = |file: &str| fs::read_to_string(here.join(file)).unwrap();
+    assert!(has(preset) && has("characters/Mira Vale.png") && has("personas/avatars/sam.png"), "{before:?}");
+
+    write(here, "presets/Made here.json", "{}");
+    write(there, "presets/Made there.json", "{}");
+    write(there, preset, "there");
+    write(here, preset, "here");
+    write(here, "lorebooks/Ours.json", "{}");
+    write(there, "personas/wren.json", r#"{"name":"Wren there","avatar":"wren.png"}"#);
+    write(here, "personas/wren.json", r#"{"name":"Wren here","avatar":"wren.png"}"#);
+    write(here, "personas/sam.json", r#"{"name":"Sam here","avatar":"sam.png"}"#);
+    fs::remove_file(here.join("personas/nobody.json")).unwrap();
+    // A card that was moved here and changed in 3.x, one that was moved, and one deleted here.
+    let library = Library::open(here).unwrap();
+    library.add_character_folder("Empty shelf").unwrap();
+    library.place_character("Mira Vale.png", "Harbour").unwrap();
+    write(there, "characters/Mira Vale.png", "there");
+    library.place_character("The Archivist.png", "").unwrap();
+    fs::remove_file(here.join("characters/Orsolya Reed.png")).unwrap();
+
+    for round in 0..3 {
+        let (_, brought) = renew(there, here, |_| ()).unwrap();
+        assert_eq!((brought.files, brought.files_twice), (7, 2 * usize::from(round == 0)), "round {round}");
+        let names = kept();
+        assert!(has("presets/Made here.json") && has("presets/Made there.json") && has("lorebooks/Ours.json"));
+        assert_eq!((&*says(preset), &*says("presets/Long Evenings (from WackChatter 4).json")), ("there", "here"));
+        assert!(says("personas/wren.json").contains("Wren there"));
+        let wren = says("personas/wren-4.json");
+        assert!(wren.contains("Wren here (from WackChatter 4)") && wren.contains("wren-4.png"), "{wren}");
+        assert!(has("personas/avatars/wren-4.png") && says("personas/sam.json").contains("Sam here"));
+        assert!(!has("personas/nobody.json") && !has("characters/Orsolya Reed.png"), "round {round}");
+        assert_eq!(says("characters/Harbour/Mira Vale.png"), "there");
+        assert!(!has("characters/Mira Vale.png") && has("characters/The Archivist.png"));
+        assert!(!has("characters/Small hours/The Archivist.png") && here.join("characters/Empty shelf").is_dir());
+        // Three are new, two are there twice, one of those with its face, and two are gone.
+        assert_eq!(names.len(), before.len() + 3 + 3 - 2, "round {round}: {names:?}");
+    }
+}
+
+#[test]
+fn a_copy_from_before_files_were_noted_is_renewed_as_well() {
+    let both = Both::new();
+    let stamp = both.to.join(STAMP);
+    let mut json: Value = serde_json::from_str(&fs::read_to_string(&stamp).unwrap()).unwrap();
+    json.as_object_mut().unwrap().remove("files");
+    fs::write(&stamp, json.to_string()).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    let library = Library::open(&both.to).unwrap();
+    assert!(fs::read_to_string(&stamp).unwrap().contains("Mira Vale.png"), "they are noted when it is opened");
+    library.remove_preset("Long Evenings").unwrap();
+    crate::files::write(&both.to.join("presets/New.json"), b"{}").unwrap();
+    renew(&both.from, &both.to, |_| ()).unwrap();
+    assert_eq!(library.presets().unwrap(), ["New"]);
+}

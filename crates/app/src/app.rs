@@ -315,6 +315,11 @@ impl App {
         {
             self.backdrop.switches += 1;
         }
+        if before.safe.root != self.view.safe.root {
+            // Whatever was open in them is in another library.
+            (self.preset, self.characters, self.reader) = Default::default();
+            (self.lorebooks, self.memory, self.personas) = Default::default();
+        }
         self.tend_line();
         self.tend_sheet();
         self.tend_island(&before, now);
@@ -328,6 +333,7 @@ impl App {
         self.tend_personas();
         self.tend_connections();
         self.tend_scripts();
+        self.tend_safe();
         self.close_edits();
         self.plan.show(self.view.chat.as_ref());
         let light = |speaker: &Arc<Speaker>| -> Vec<Rgb> { speaker.colors.aura.clone() };

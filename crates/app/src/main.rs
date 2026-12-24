@@ -36,7 +36,7 @@ use std::time::Duration;
 
 use rune::{AppSpec, Chrome, Cursor, Cx, El, FontSmoothing, col, el};
 use wackchatter_engine::{Folders, Outside};
-use wackchatter_library::Library;
+use wackchatter_library::{Library, Whereabouts};
 
 use crate::app::App;
 use crate::margin::glides;
@@ -60,8 +60,10 @@ fn main() {
     if !headless {
         spec.setup = Some(|app, wake| {
             let outside = Outside { early: true, ..Outside::default() };
-            let folders = Folders { cache: Library::cache_root(), usage: Library::usage_root(), outside };
-            app.start(Library::default_root(), folders, wake);
+            let place = Whereabouts::find();
+            let root = place.as_ref().map(Whereabouts::root);
+            let folders = Folders { cache: Library::cache_root(), usage: Library::usage_root(), place, outside };
+            app.start(root, folders, wake);
         });
     }
     window(spec)

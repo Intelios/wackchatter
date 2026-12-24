@@ -11,6 +11,7 @@
 
 mod backgrounds;
 mod backup;
+mod bin;
 mod characters;
 mod chats;
 mod connections;
@@ -19,14 +20,18 @@ mod files;
 mod journal;
 mod named;
 mod personas;
+mod place;
 pub mod png;
 pub mod sample;
 mod settings;
+mod vault;
+mod zip;
 
 use std::path::{Path, PathBuf};
 
 pub use backgrounds::{BackgroundFile, PICTURES};
 pub use backup::{Copied, Kept, copy, renew};
+pub use bin::{Binned, read_chat, write_chat};
 use characters::Characters;
 pub use characters::{Character, CharacterFile};
 pub use chats::{ChatSummary, Chats};
@@ -37,7 +42,9 @@ pub use journal::Journal;
 use named::Named;
 pub use personas::Persona;
 use personas::Personas;
+pub use place::{Holds, Moved, Spot, Verdict, Whereabouts, inspect, relocate, warnings};
 pub use settings::{Job, Pick, Settings};
+pub use vault::backup_name;
 use wackchatter_story::js;
 use wackchatter_story::lore::Book;
 use wackchatter_story::preset::Preset;
@@ -71,16 +78,13 @@ impl Library {
             return Err(Error::NotACopy(library.root));
         }
         library.chats()?;
+        backup::note_files(&library.root)?;
         Ok(library)
     }
 
-    /// Where 4.0 keeps its library: `WACKCHATTER_LIBRARY`, or its own folder in Application
-    /// Support.
-    pub fn default_root() -> Option<PathBuf> {
-        if let Some(root) = std::env::var_os("WACKCHATTER_LIBRARY").filter(|root| !root.is_empty()) {
-            return Some(root.into());
-        }
-        Some(dirs::data_dir()?.join("WackChatter").join("Library"))
+    /// The 3.x library this one was copied from, and when that was in milliseconds since 1970.
+    pub fn origin(&self) -> Option<(PathBuf, i64)> {
+        backup::origin(&self.root)
     }
 
     /// For things that can be worked out again.

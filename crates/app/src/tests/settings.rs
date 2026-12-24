@@ -2,8 +2,8 @@
 
 use rune::Key;
 use serde_json::json;
-use wackchatter_engine::Rules;
-use wackchatter_library::sample::LAMP_ROOM;
+use wackchatter_engine::{Command, Rules};
+use wackchatter_library::sample::{FERRY_LOG, LAMP_ROOM};
 use wackchatter_story::regex::Script;
 
 use super::replies::Real;
@@ -53,7 +53,9 @@ fn a_script_is_written_and_tried_where_it_is_listed() {
     real.retype(FIND, "/lamp/g");
     real.until_rules(|rules| rules.broken.is_empty());
     real.retype("script replacement", "candle");
-    real.until_rules(|rules| rules.tried.as_ref().is_some_and(|tried| tried.came.is_some()));
+    real.until_rules(|rules| {
+        rules.tried.as_ref().is_some_and(|tried| tried.came.as_ref().is_some_and(|came| came.contains("candle")))
+    });
     assert!(real.says("The candle is lit."));
     let told =
         |real: &Real| real.window.state.view.chat.as_ref().unwrap().rows.iter().any(|row| row.text.contains("candle"));
@@ -164,4 +166,75 @@ fn the_look_changes_behind_the_chat_at_once() {
     real.until(|app| !app.view.desk.coloured);
     real.window.click_by_role("button", "No background");
     real.until(|app| app.view.background.picture.is_none());
+}
+
+#[test]
+fn a_deleted_chat_is_restored_from_the_settings() {
+    let mut real = Real::chapter("Library");
+    let binned = |app: &crate::app::App| app.view.safe.bin.as_ref().map(|bin| bin.len());
+    real.until(|app| binned(app) == Some(0) && app.view.safe.size.is_some());
+    real.draw(30);
+    assert!(
+        real.says("No backup made from this app yet") && real.says("Nothing here. Deleted chats wait in this bin.")
+    );
+    for chat in [FERRY_LOG, "the-form"] {
+        real.window.state.send(Command::DeleteChat(chat.into()));
+    }
+    real.until(|app| binned(app) == Some(2));
+    real.draw(60);
+    let title = real.window.state.view.safe.bin.as_ref().unwrap()[1].title.clone();
+    real.click(&format!("Restore {title}"));
+    real.until(|app| binned(app) == Some(1) && app.view.chat.as_ref().is_some_and(|chat| *chat.title == *title));
+    real.draw(60);
+
+    // For good takes two presses, and whoever goes elsewhere has thought better of it.
+    let title = real.window.state.view.safe.bin.as_ref().unwrap()[0].title.clone();
+    real.click(&format!("Delete {title} for good"));
+    real.draw(5);
+    assert!(real.has_button("Click again to delete for good"));
+    real.window.pointer_move(5.0, 400.0);
+    real.draw(5);
+    assert!(!real.has_button("Click again to delete for good"));
+    real.click(&format!("Delete {title} for good"));
+    real.draw(5);
+    real.click("Click again to delete for good");
+    real.until(|app| binned(app) == Some(0));
+}
+
+#[test]
+fn a_library_is_moved_from_the_settings() {
+    let mut real = Real::chapter("Library");
+    let folder = real.window.state.view.safe.root.parent().unwrap().to_owned();
+    let there = std::fs::canonicalize(&folder).unwrap().join("Stories");
+    real.retype("library folder", "stories");
+    real.key(Key::Enter, false);
+    real.until(|app| app.view.safe.verdict.is_some());
+    real.draw(30);
+    assert!(real.says("Use a full path, from the top of the disk."));
+    real.retype("library folder", there.to_str().unwrap());
+    real.key(Key::Enter, false);
+    real.until(|app| app.view.safe.verdict.as_ref().is_some_and(|verdict| verdict.0.ends_with("Stories")));
+    real.draw(30);
+    assert!(real.says("Empty folder. Your library will be moved into it."));
+    real.click("Move here");
+    real.draw(5);
+    real.click("Click again to confirm");
+    real.until(|app| app.view.safe.root == there && app.view.safe.told.is_some());
+    real.draw(60);
+    assert!(real.says("Moved.") && real.has_button("Use the default folder"));
+    assert_eq!(&*real.chat().chat, LAMP_ROOM);
+}
+
+#[test]
+fn what_is_under_the_hood_counts_at_once() {
+    let mut real = Real::chapter("Under the hood");
+    let logs = real.window.state.view.desk.logs;
+    real.window.click_by_role("radio", "cl100k");
+    real.window.click_by_role("switch", "Record usage for TokenTrail");
+    real.until(|app| &*app.view.desk.tokenizer == "cl100k_base" && app.view.desk.logs != logs);
+    assert!(!real.says("An app of its own"));
+    real.click("What’s new in 4.0");
+    real.click("Whose work is in it");
+    real.draw(60);
+    assert!(real.says("An app of its own") && real.says("SIL Open Font License") && real.says("MIT License"));
 }

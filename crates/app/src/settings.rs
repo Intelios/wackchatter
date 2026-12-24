@@ -2,7 +2,9 @@
 
 mod adding;
 mod connections;
+mod hood;
 mod look;
+mod safe;
 mod texts;
 
 use std::borrow::Cow;
@@ -15,8 +17,10 @@ use serde_json::Value;
 use wackchatter_engine::Command;
 
 pub use self::connections::Connections;
+use self::hood::Hood;
 use self::look::Look;
 pub use self::look::background_cut;
+use self::safe::Safe;
 use self::texts::Text;
 use crate::app::App;
 use crate::controls::{QUICK, scrolls};
@@ -31,6 +35,8 @@ pub struct Settings {
     pub connections: Connections,
     pub text: Text,
     pub look: Look,
+    safe: Safe,
+    hood: Hood,
     /// What somebody has just looked for, and how many times they have.
     found: Option<(Place, u32)>,
 }
@@ -41,16 +47,20 @@ pub enum Chapter {
     Connections,
     Look,
     Text,
+    Library,
+    Hood,
 }
 
 impl Chapter {
-    const ALL: [Self; 3] = [Self::Connections, Self::Look, Self::Text];
+    const ALL: [Self; 5] = [Self::Connections, Self::Look, Self::Text, Self::Library, Self::Hood];
 
     const fn name(self) -> &'static str {
         match self {
             Self::Connections => "Connections",
             Self::Look => "Look",
             Self::Text => "Text",
+            Self::Library => "Library",
+            Self::Hood => "Under the hood",
         }
     }
 
@@ -58,6 +68,8 @@ impl Chapter {
         match self {
             Self::Connections => &icons::PLUG,
             Self::Look => &icons::BRUSH,
+            Self::Library => &icons::BOX,
+            Self::Hood => &icons::GEAR,
             Self::Text => &icons::LINES,
         }
     }
@@ -76,6 +88,13 @@ pub enum Place {
     Speech,
     Regex,
     HiddenTags,
+    Backup,
+    Bin,
+    Folder,
+    Origin,
+    Counter,
+    Usage,
+    Version,
 }
 
 impl Place {
@@ -84,6 +103,8 @@ impl Place {
             Self::NewConnection | Self::Connection(_) => Chapter::Connections,
             Self::Streaming | Self::Background | Self::Blur | Self::Dim | Self::Effect | Self::Speech => Chapter::Look,
             Self::Regex | Self::HiddenTags => Chapter::Text,
+            Self::Backup | Self::Bin | Self::Folder | Self::Origin => Chapter::Library,
+            Self::Counter | Self::Usage | Self::Version => Chapter::Hood,
         }
     }
 
@@ -94,7 +115,7 @@ impl Place {
 }
 
 /// What can be looked for besides the connections, and more words each of them answers to.
-const PLACES: [(Place, &str, &str); 8] = [
+const PLACES: [(Place, &str, &str); 15] = [
     (Place::Streaming, "Streaming", "stream reveal replies whole finished written words"),
     (Place::Background, "Background", "image wallpaper upload picture"),
     (Place::Blur, "Blur", "background"),
@@ -103,6 +124,13 @@ const PLACES: [(Place, &str, &str); 8] = [
     (Place::Speech, "Dialogue colour", "quotes color speech"),
     (Place::Regex, "Regex scripts", "find replace"),
     (Place::HiddenTags, "Hidden tags", "cards"),
+    (Place::Backup, "Back up the library", "backup zip export"),
+    (Place::Bin, "Recently deleted", "trash bin restore chats"),
+    (Place::Folder, "Library location", "data folder move"),
+    (Place::Origin, "Bring it up to date with WackChatter 3", "copy renew import 3.3"),
+    (Place::Counter, "Token counter", "tokenizer"),
+    (Place::Usage, "Record usage for TokenTrail", "stats log"),
+    (Place::Version, "What’s new", "version update about licences"),
 ];
 
 /// What the search says of it.
@@ -127,7 +155,9 @@ impl App {
             let one = &source.connection;
             entry(Place::Connection(one.id.clone()), one.name.as_str().into(), "")
         });
-        let rest = PLACES.iter().map(move |(place, label, words)| entry(place.clone(), (*label).into(), words));
+        let copied = self.view.safe.origin.is_some();
+        let rest = PLACES.iter().filter(move |(place, ..)| copied || *place != Place::Origin);
+        let rest = rest.map(move |(place, label, words)| entry(place.clone(), (*label).into(), words));
         let there = self.has(Tool::Settings);
         std::iter::once(new).chain(each).chain(rest).filter(move |_| there)
     }
@@ -159,6 +189,7 @@ impl App {
         if self.settings.chapter != chapter {
             self.keep_connection();
             self.settings = Settings { chapter, ..Settings::default() };
+            self.tend_safe();
         }
     }
 
@@ -182,6 +213,8 @@ pub fn view(app: &App) -> El {
         Chapter::Connections => connections::view(app),
         Chapter::Look => look::view(app),
         Chapter::Text => texts::view(app),
+        Chapter::Library => safe::view(app),
+        Chapter::Hood => hood::view(app),
     };
     let comes = Effect { offset: Vec2::new(10.0, 0.0), ..Effect::opacity(0.0) };
     let page = col().key(chapter.name()).w_full().pt(14.0).pr(AFTER).pb(68.0).pl(BEFORE).child(inside);

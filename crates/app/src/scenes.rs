@@ -1,7 +1,7 @@
 //! What `--snap` and the tests draw: made-up chats, read by the real engine.
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::channel;
@@ -14,9 +14,9 @@ use wackchatter_engine::model::{Level, Own};
 use wackchatter_engine::models::sample::market;
 use wackchatter_engine::{
     Act, Amend, Arrange, Cached, ChatLine, Command, Effect, Engine, Folders, Hang, Leaf, Live, Picked, Pictures,
-    Prompt, Reasoning, Recast, Row, Shelve, Sketching, Stage, State, Tome, Transcript, Tune, View,
+    Prompt, Reasoning, Recast, Row, Safe, Shelve, Sketching, Stage, State, Tome, Transcript, Tune, View,
 };
-use wackchatter_library::{Job, Library, sample};
+use wackchatter_library::{Binned, Job, Library, Spot, Verdict, sample};
 use wackchatter_story::js;
 use wackchatter_story::lore::{Fired, Lore, Owner, Placement, Reason, Skipped, Which, Why};
 use wackchatter_story::markdown::read_arriving;
@@ -83,6 +83,13 @@ pub const SCENES: &[Scene] = &[
     ("look", |app| looking(app, Effect::Fireflies)),
     ("rain", |app| looking(app, Effect::Rain)),
     ("leaves", |app| looking(app, Effect::Leaves)),
+    ("library settings", |app| kept(app, Some("/Volumes/Post/Stories"))),
+    ("under the hood", |app| {
+        app.margin.tool = Some(Tool::Settings);
+        app.show(read(sample::LAMP_ROOM, false));
+        app.open_chapter(Chapter::Hood, &mut Tx::default());
+        app.unfold_hood();
+    }),
     ("text settings", |app| written(app, None)),
     ("regex script", |app| written(app, Some("tags"))),
     ("preset", |app| {
@@ -570,6 +577,42 @@ fn looking(app: &mut App, effect: Effect) {
     app.pictures = Some(pictures);
     app.show(view);
     app.open_chapter(Chapter::Look, &mut Tx::default());
+}
+
+/// The library as somebody's could be, with a few chats in the bin and a folder to move it to.
+fn kept(app: &mut App, folder: Option<&str>) {
+    const DAY: i64 = 86_400_000;
+    let now = jiff::Timestamp::now().as_millisecond();
+    let mut view = read(sample::LAMP_ROOM, false);
+    let binned = |title: &str, character: &str, messages, days| Binned {
+        id: title.into(),
+        title: title.into(),
+        character: character.into(),
+        messages,
+        deleted: now - days * DAY,
+    };
+    let bin = [
+        binned("Before the storm", "Mira Vale.png", 214, 0),
+        binned("A quiet crossing", "Orsolya Reed.png", 38, 3),
+        binned("Who keeps the keys", "The Warden.png", 9, 12),
+    ];
+    let usual = PathBuf::from("/Users/sam/Library/Application Support/WackChatter/Library");
+    let verdict =
+        |folder: &str| Verdict { path: folder.into(), spot: Spot::Free { same_disk: false }, warnings: Vec::new() };
+    view.safe = Arc::new(Safe {
+        root: usual.clone(),
+        usual: Some(usual),
+        size: Some((177_524_736, 412)),
+        bin: Some(bin.into()),
+        origin: Some(("/Users/sam/wackchatter/data".into(), now - 6 * DAY)),
+        verdict: folder.map(|folder| Arc::new((folder.to_owned(), verdict(folder)))),
+        ..Safe::default()
+    });
+    Arc::make_mut(&mut view.desk).backed_up = Some(now - 2 * DAY);
+    app.margin.tool = Some(Tool::Settings);
+    app.show(view);
+    app.open_chapter(Chapter::Library, &mut Tx::default());
+    app.name_folder(folder.unwrap_or_default());
 }
 
 /// The settings about text, with one of the scripts open.

@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use wackchatter_story::chat::NotAChat;
+
 /// What can go wrong with a library, worded for the person whose library it is.
 #[derive(Debug)]
 pub enum Error {
@@ -19,6 +21,10 @@ pub enum Error {
         error: std::io::Error,
     },
     Database(rusqlite::Error),
+    /// Whoever wanted it didn't want it any more.
+    Stopped,
+    /// Another app has the library open.
+    InUse,
     /// Somebody else saved the chat, or deleted it, since it was read.
     Changed,
     /// Something else has the name already. `what` is what the two are.
@@ -30,6 +36,7 @@ pub enum Error {
     IntoItself(String),
     /// Nothing of this can be the name of a file.
     NoName(String),
+    NotAChat(NotAChat),
     /// Not one this app can show.
     NotAPicture(PathBuf),
     /// Readable, and not what it should be.
@@ -64,10 +71,16 @@ impl std::fmt::Display for Error {
             Self::Overlapping => f.write_str("A library can't be copied into itself. Pick a folder outside it."),
             Self::File { path, error } => write!(f, "{} couldn't be read or written: {error}", path.display()),
             Self::Database(error) => write!(f, "The chats couldn't be read or written: {error}"),
+            Self::Stopped => f.write_str("Stopped before it was done."),
+            Self::InUse => f.write_str(
+                "The chats are open somewhere else, and moving them now could damage them. Close every other \
+                 WackChatter and try again.",
+            ),
             Self::Changed => f.write_str("Another WackChatter changed this chat in the meantime. Open it again to go on."),
             Self::Taken { what, name } => write!(f, "There is a {what} called “{name}” already."),
             Self::IntoItself(name) => write!(f, "“{name}” can't go into itself."),
             Self::NoName(name) => write!(f, "“{name}” can't be the name of a file."),
+            Self::NotAChat(why) => why.fmt(f),
             Self::NotAPicture(path) => {
                 write!(f, "{} isn't a picture this app can show.", path.file_name().unwrap_or_default().display())
             }

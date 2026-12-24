@@ -13,6 +13,8 @@ use std::time::Duration;
 use wackchatter_library::{Connection, Job, Kind, Pick};
 use wackcore::catalog::{Catalog, Listing, Match};
 use wackcore::logos;
+/// The licence of the logos, which has to come with them.
+pub use wackcore::logos::LICENSE as LOGOS;
 pub use wackcore::logos::{Brand, Ground};
 use wackcore::providers::Offer as Listed;
 use wackcore::providers::url::is_local_url;

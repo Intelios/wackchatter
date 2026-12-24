@@ -102,7 +102,7 @@ pub fn write(root: &Path, endless: bool) -> Result<Library> {
     }
     transaction.commit()?;
     database.close().map_err(|(_, error)| error)?;
-    backup::stamp(root, None, backup::now(), &[])?;
+    backup::stamp(root, &backup::Stamp { made: backup::now(), ..Default::default() })?;
     Library::open(root)
 }
 

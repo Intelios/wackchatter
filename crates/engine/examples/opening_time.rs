@@ -6,10 +6,10 @@ use std::sync::mpsc::channel;
 use std::time::Instant;
 
 use wackchatter_engine::{Command, Engine, Folders, View};
-use wackchatter_library::Library;
+use wackchatter_library::Whereabouts;
 
 fn main() {
-    let root = Library::default_root().expect("say which library in WACKCHATTER_LIBRARY");
+    let root = Whereabouts::find().map(|place| place.root()).expect("say which library in WACKCHATTER_LIBRARY");
     // Somewhere of its own, so that a run can be timed with and without it.
     let cache = std::env::var_os("WACKCHATTER_CACHE").map(std::path::PathBuf::from);
     let (wake, woken) = channel();

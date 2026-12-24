@@ -206,7 +206,7 @@ impl Service {
     }
 
     /// Puts a chat into the library that isn't in it yet, and opens it.
-    fn add(&mut self, chat: Chat) -> library::Result<()> {
+    pub(super) fn add(&mut self, chat: Chat) -> library::Result<()> {
         let Some(stock) = &mut self.stock else { return Ok(()) };
         stock.chats.create(&chat)?;
         self.open.push(Open::new(chat, &stock.shelf, &self.portraits, &mut self.patterns));
@@ -258,6 +258,7 @@ impl Service {
         self.open.retain(|open| open.chat.id != id);
         self.inspector.forget(Some(id));
         self.list();
+        self.binned();
         if self.current.as_deref() == Some(id) {
             self.current = None;
             self.show();

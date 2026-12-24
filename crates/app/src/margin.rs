@@ -143,6 +143,10 @@ impl App {
         match tool {
             Tool::Card => self.view.chat.as_ref().is_some_and(|chat| !chat.reading.sections.is_empty()),
             Tool::Inspect => self.view.chat.is_some(),
+            // Somebody who moves the library from there is still there when it has arrived.
+            Tool::Settings if matches!(self.view.library, Library::Copying(_) | Library::Opening) => {
+                !self.view.safe.root.as_os_str().is_empty()
+            }
             _ => matches!(self.view.library, Library::Open(_)),
         }
     }

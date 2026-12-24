@@ -103,7 +103,11 @@ The whole chat is one list, and it has to stay as fast as it is. Run `scroll_cos
 - What a model is asked that isn't a reply is an errand (`service/errands.rs`). It is stopped once nobody waits for it, and its tokens are written down like a reply's.
 - Presets and lorebooks are known by the name of their file: `library::named`.
 - Names are listed in a browser's order, accents included: `story::alphabet::Alphabetical`.
-- **`library::backup::renew` makes the copy of a 3.x library again** and keeps what was done here since. Any new kind of file 4.0 writes has to be added to its `keep`.
+- **`library::backup::renew` makes the copy of a 3.x library again** and keeps what was done here since. Files are merged by themselves (`backup/merge.rs`): the copy notes each one's date, so a file that differs from it was changed here, one that is newer there was changed there, and where both are true both stay. What lives inside `chats.db`, the settings, the keys, `unsaved.json` and the bin is brought by its `keep`, and something new in one of those has to be added there.
+- **Where the library is stands outside it** (`library::Whereabouts`, a note beside the usual folder; `WACKCHATTER_LIBRARY` wins over it). A move is whole in its new place before the note is written, and the old folder only goes after that. A library that isn't where the note says is `Library::Away`: never open or make another one in its stead.
+- **A deleted chat is a file in the bin** until somebody throws it out. A backup is a zip whose folder can be opened as a library; it takes a copy of `chats.db` through SQLite, never the file itself.
+- **In a folder that is synced, `chats.db` keeps no write-ahead log.** iCloud and the rest upload the two files apart.
+- Care for the library runs on the engine's own thread where nobody can do anything beside it (moving, renewing), and on another where they can (packing, measuring).
 - What couldn't be read of a chat's cast is told when it opens (`Cast::problems`, `Cast::lacks`).
 - How long each part of a reply took goes into the message, as 3.3 writes it. What was sent is kept for the last ten, in memory only.
 

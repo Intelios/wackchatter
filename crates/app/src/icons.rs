@@ -71,6 +71,7 @@ icons! { "1.7";
 // The family before that one, which 3.x still had in the list of characters and a few other places.
 icons! { "1.75";
     NOTES: r#"<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><path d="M12 7.75h.01"/>"#;
+    BOX: r#"<path d="M4 8l8-4 8 4v8l-8 4-8-4z"/><path d="M4 8l8 4 8-4M12 12v8"/>"#;
     BRUSH: r#"<path d="M14 4l6 6-8 8H6v-6z"/><path d="M4 20l2-2"/>"#;
     FOLDER: r#"<path d="M3 7.5A1.5 1.5 0 0 1 4.5 6h4l2 2.5h9A1.5 1.5 0 0 1 21 10v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18Z"/>"#;
     UNFOLD: r#"<path d="m9 18 6-6-6-6"/>"#;

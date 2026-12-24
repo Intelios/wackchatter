@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use wackchatter_engine::{Act, Command, Engine, Folders, Outside, Transcript, View};
-use wackchatter_library::{Library, sample};
+use wackchatter_library::{Library, Whereabouts, sample};
 use wackchatter_story::chat::Chat;
 
 /// Long enough for a machine with other things to do.
@@ -101,7 +101,9 @@ impl Home {
         // Nobody outside the test is ever asked anything.
         let nearby = vec![("Next door".to_owned(), self.provider.address.clone())];
         let outside = Outside { almanac: Some(self.provider.address.clone()), nearby, ..Outside::default() };
-        Folders { cache: Some(self.folder.path().join("cache")), usage: Some(self.folder.path().join("home")), outside }
+        let at = |name: &str| Some(self.folder.path().join(name));
+        let place = Some(Whereabouts::new(self.root(), at("library.json")));
+        Folders { cache: at("cache"), usage: at("home"), place, outside }
     }
 
     pub fn root(&self) -> PathBuf {

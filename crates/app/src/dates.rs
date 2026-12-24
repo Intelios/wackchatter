@@ -64,6 +64,18 @@ impl Dates {
         Some(self.at(sent)?.strftime(self.time("%-H:%M", "%-I:%M %p")).to_string())
     }
 
+    /// The day alone, for something from a while ago.
+    pub fn day(&self, at: i64) -> Option<String> {
+        let at = self.at(at)?;
+        let date = match (at.date().year() == self.today.year(), self.month_first) {
+            (true, false) => "%-d %b",
+            (true, true) => "%b %-d",
+            (false, false) => "%-d %b %Y",
+            (false, true) => "%b %-d, %Y",
+        };
+        Some(at.strftime(date).to_string())
+    }
+
     /// Everything, for a tooltip.
     pub fn full(&self, sent: i64) -> Option<String> {
         let at = self.at(sent)?;

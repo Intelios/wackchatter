@@ -381,7 +381,8 @@ pub fn range(
 }
 
 /// A thin pill with a sign, which only has a line around it.
-pub fn quiet(sign: &'static Icon, label: &'static str, ink: Color, theme: &Theme) -> El {
+pub fn quiet(sign: &'static Icon, label: impl Into<Cow<'static, str>>, ink: Color, theme: &Theme) -> El {
+    let label = label.into();
     row()
         .h(30.0)
         .items_center()
@@ -393,7 +394,7 @@ pub fn quiet(sign: &'static Icon, label: &'static str, ink: Color, theme: &Theme
         .hover_fill(theme.hover)
         .hover_motion(QUICK, QUICK)
         .cursor(Cursor::Pointer)
-        .label_static(label)
+        .label(label.to_string())
         .child(icon(sign, icons::TINY, ink).group_color(theme.text))
         .child(text(label).font(body(12.5, 400.0)).color(ink).group_color(theme.text).nowrap())
 }

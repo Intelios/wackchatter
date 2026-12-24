@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 use wackchatter_story::chat::{Chat, Loose, Message, Sender};
 use wackchatter_story::js;
 
-use crate::{Error, Result, SCHEMA, files};
+use crate::{Error, Result, SCHEMA, bin, files};
 
 /// The two tables a transcript is kept in, as 3.3 makes them. Made-up libraries need them; a real
 /// one came with its own.
@@ -62,7 +62,9 @@ impl Chats {
         // This one goes for the connection, not for the file. Without it a chat that is deleted
         // leaves its messages behind, where nobody sees them.
         database.pragma_update(None, "foreign_keys", true)?;
-        database.pragma_update(None, "journal_mode", "wal")?;
+        // A log of its own beside the file is quicker, and one more thing that syncing gets wrong.
+        let journal = if crate::place::synced(&path).is_some() { "delete" } else { "wal" };
+        database.pragma_update(None, "journal_mode", journal)?;
         // What has been saved is on the disk, even when the power goes a moment later.
         database.pragma_update(None, "synchronous", "full")?;
         Ok(Self { database, bin: root.join("backups") })
@@ -187,11 +189,15 @@ impl Chats {
     /// there was no such chat.
     pub fn delete(&mut self, id: &str, now: i64) -> Result<bool> {
         let Some(chat) = self.get(id)? else { return Ok(false) };
-        let title = files::name(&chat.title).unwrap_or_else(|| "untitled".into());
-        // The time comes first, so that a list of them is in order.
-        files::write(&self.bin.join(format!("{now}__{title}__{id}.json")), chat.to_json().as_bytes())?;
+        files::write(&self.bin.join(bin::file_name(&chat, now)), chat.to_json().as_bytes())?;
         self.remove(id)?;
         Ok(true)
+    }
+
+    /// Writes the whole database into a new file, as it is at this moment.
+    pub(crate) fn copy_to(&self, path: &Path) -> Result<()> {
+        self.database.execute("VACUUM INTO ?", [path.to_string_lossy()])?;
+        Ok(())
     }
 
     /// Takes a chat out with nothing left of it.

@@ -14,6 +14,7 @@ mod models;
 mod people;
 mod personas;
 mod presets;
+mod safe;
 mod scripts;
 
 use std::collections::HashSet;
@@ -26,7 +27,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tokio::runtime::Runtime;
-use wackchatter_library::{self as library, ChatSummary, Job, Pick};
+use wackchatter_library::{self as library, ChatSummary, Job, Pick, Whereabouts};
 use wackchatter_story::dice::Formula;
 use wackchatter_story::preset::Effort;
 use wackchatter_story::prompt::{Guidance, Kind};
@@ -50,6 +51,7 @@ use self::models::{Described, NEARBY, Shop};
 pub use self::personas::Recast;
 use self::presets::Scales;
 pub use self::presets::Tune;
+use self::safe::{Found, Packing};
 pub use self::scripts::{Amend, Rules, Tried};
 use crate::almanac::Almanac;
 use crate::background::Background;
@@ -67,6 +69,7 @@ use crate::people::{Cabinet, Person, Somebody};
 use crate::pictures::Pictures;
 use crate::portrait::Portraits;
 use crate::reply::End;
+use crate::safe::{Care, Safe};
 use crate::sheet::Sheet;
 use crate::transcript::{Speaker, Transcript};
 
@@ -121,6 +124,18 @@ pub enum Command {
     },
     /// Change what there is to hang behind everything.
     Gallery(Hang),
+    /// Look after the library as a whole.
+    Library(Care),
+    /// Write a chat into a file.
+    ExportChat {
+        chat: String,
+        to: PathBuf,
+    },
+    /// Read one from a file, as one with this character.
+    ImportChat {
+        card: String,
+        from: PathBuf,
+    },
     /// Change something about the characters, or how they are listed.
     Characters(Arrange),
     /// Read this card closely, or close it.
@@ -225,6 +240,7 @@ pub struct View {
     pub market: Arc<Market>,
     pub background: Background,
     pub gallery: Arc<Gallery>,
+    pub safe: Arc<Safe>,
     /// The persona a model is making, or has made.
     pub sketch: Option<Arc<Sketching>>,
     /// How many tokens the last text had that was to be counted.
@@ -246,6 +262,8 @@ pub enum Library {
         root: PathBuf,
         from_3x: Option<PathBuf>,
     },
+    /// Somebody moved it into this folder, and it can't be found there now.
+    Away(PathBuf),
     /// How far a copy is, from 0 to 1.
     Copying(f32),
     Open(PathBuf),
@@ -327,6 +345,8 @@ pub struct Folders {
     pub cache: Option<PathBuf>,
     /// For the usage log.
     pub usage: Option<PathBuf>,
+    /// Where to look for the library, for somebody who moves it.
+    pub place: Option<Whereabouts>,
     pub outside: Outside,
 }
 
@@ -381,6 +401,8 @@ enum Step {
     Learned(Result<(), String>),
     /// Whether the server at this place in the list of nearby ones is running.
     Nearby(usize, Running),
+    /// Something about the library as a whole.
+    Found(Found),
     Quit,
 }
 
@@ -475,6 +497,9 @@ struct Service {
     album: Album,
     /// The script that is tried out, and on what.
     trial: Option<(String, String)>,
+    /// Where to look for the library.
+    place: Option<Whereabouts>,
+    packing: Option<Packing>,
     /// The model last asked, with its connection still open.
     model: Option<Kept>,
     stock: Option<Stocked>,
@@ -528,6 +553,8 @@ impl Service {
             lectern: Lectern::default(),
             album: Album::default(),
             trial: None,
+            place: folders.place,
+            packing: None,
             model: None,
             stock: None,
             open: Vec::new(),
@@ -592,6 +619,7 @@ impl Service {
                         self.found(at, running);
                         Ok(())
                     }
+                    Step::Found(found) => self.found_out(found),
                     Step::Quit => break 'open,
                 };
                 if let Err(error) = done {
@@ -609,6 +637,7 @@ impl Service {
                 self.save();
             }
         }
+        self.stop_packing();
         self.close();
         if let Ok(runtime) = self.runtime {
             // Nothing is being written any more, so there is nothing to wait for.
@@ -647,6 +676,9 @@ impl Service {
             Command::Recap(what) => self.retell(what),
             Command::Script(what) => self.amend(what)?,
             Command::Set { place, value } => self.put(&place, value),
+            Command::Library(what) => self.care(what)?,
+            Command::ExportChat { chat, to } => self.export_chat(&chat, &to)?,
+            Command::ImportChat { card, from } => self.import_chat(card, &from)?,
             Command::Gallery(what) => self.hang(what)?,
             Command::Characters(what) => self.arrange(what)?,
             Command::Study(card) => self.study(card),
@@ -689,6 +721,11 @@ impl Service {
         self.close();
         let stock = match Stocked::new(root.clone()) {
             Ok(stock) => stock,
+            // It was moved there, so that is no reason to begin with another one.
+            Err(library::Error::NoLibrary(_)) if !safe::home(self.place.as_ref(), &root) => {
+                self.shared.show(|view| view.library = Library::Away(root));
+                return Ok(());
+            }
             Err(library::Error::NoLibrary(_)) => {
                 let from_3x = library::Library::from_3x();
                 self.shared.show(|view| view.library = Library::Missing { root, from_3x });
@@ -708,6 +745,7 @@ impl Service {
             *view = View { library: Library::Open(root), background, desk, heard: view.heard, ..View::default() };
         });
         self.show_rules();
+        self.show_safe();
         self.show_gallery(None);
         self.fetch_background();
         self.unpack_presets()?;

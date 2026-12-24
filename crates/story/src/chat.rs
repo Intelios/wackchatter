@@ -8,6 +8,7 @@
 mod branch;
 mod changes;
 mod wire;
+pub use wire::NotAChat;
 
 use serde_json::{Map, Value};
 
