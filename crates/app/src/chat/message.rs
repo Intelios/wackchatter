@@ -13,6 +13,7 @@ use wackchatter_story::prompt::Kind;
 
 use super::blocks::{After, Setting};
 use super::editor;
+use super::menu;
 use super::notes;
 use super::words::Voice;
 use crate::app::App;
@@ -20,6 +21,7 @@ use crate::controls::{QUICK, words};
 use crate::dates::Dates;
 use crate::faces::{Size, face};
 use crate::icons::{self, icon};
+use crate::island::Marks;
 use crate::popup::Popup;
 use crate::theme::{GLIDE, SETTLE, Theme, body, display};
 
@@ -37,6 +39,8 @@ pub struct Sight<'a> {
     pub dates: &'a Dates,
     /// How wide the column of messages is.
     pub width: f32,
+    /// What somebody looks for in it.
+    pub marks: Marks<'a>,
 }
 
 /// How this one stands.
@@ -152,7 +156,7 @@ pub fn piece(said: &Arc<Row>, n: usize, stance: &Stance, edits: Edits<'_>, sight
     let voice = Voice::new(&said.speaker.colors.speech, said.yours, theme);
     let texts = Cell::new(0);
     let mut setting = Setting::message(theme, &voice, &texts);
-    setting.growing = stance.growing;
+    (setting.growing, setting.marks) = (stance.growing, sight.marks);
 
     let width = sight.width - Size::MEDIUM.across - BESIDE_FACE - if said.yours { 2.0 * BUBBLE[0] } else { 0.0 };
     let blocks = &said.pieces[n];
@@ -195,7 +199,12 @@ pub fn piece(said: &Arc<Row>, n: usize, stance: &Stance, edits: Edits<'_>, sight
         let above = if said.yours { TOOLS_ABOVE } else { TOOLS_ABOVE.max(after) };
         inside = inside.child(tools(said, stance, theme).mt(above));
     }
-    let whole = placed(said, first, last, stance, inside, theme);
+    let whole = if stance.growing || edited {
+        placed(said, first, last, stance, inside, theme)
+    } else {
+        let inside = menu::on_words(inside, said);
+        menu::on_the_rest(placed(said, first, last, stance, inside, theme), said)
+    };
     match stance.turned.filter(|turn| turn.way == Way::Said) {
         Some(turn) => col().w_full().child(turn.arrive(whole)),
         None => whole,

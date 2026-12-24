@@ -239,6 +239,7 @@ pub fn cut(size: [f32; 2]) -> Cut {
 }
 
 /// Every size one is seen at here.
+#[cfg(any(debug_assertions, test))]
 pub const SIZES: [[f32; 2]; 2] = [[110.0, 150.0], [64.0, 86.0]];
 
 /// One line about them.

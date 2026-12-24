@@ -347,7 +347,7 @@ fn made(app: &App, card: &Arc<str>, page: El, back: El) -> El {
         .on_edit_opt(|app: &mut App| app.personas.drafting.take().map(|take| &mut take.name))
         .on_input_change(|app: &mut App, _: &mut Tx| app.change_draft(false));
     let called = labelled("Name", called, Some("What {{user}} expands to, and the label on your messages."), theme);
-    let about = lines(field(&take.text, TEXT, FIELD, "", theme), FIELD, 8.0)
+    let about = lines(field(&take.text, TEXT, FIELD, "", theme), FIELD, 8.0, theme)
         .label_static("Description")
         .on_edit_opt(|app: &mut App| app.personas.drafting.take().map(|take| &mut take.text))
         .on_input_change(|app: &mut App, _: &mut Tx| app.change_draft(true));

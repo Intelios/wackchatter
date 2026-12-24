@@ -12,6 +12,7 @@ mod colors;
 mod controls;
 mod dates;
 mod dots;
+mod drops;
 mod faces;
 mod fonts;
 mod icons;
@@ -21,16 +22,19 @@ mod line;
 mod lorebooks;
 mod margin;
 mod memory;
+mod menus;
 mod personas;
 mod popup;
 mod preset;
 mod reader;
+#[cfg(any(debug_assertions, test))]
 mod scenes;
 mod settings;
 #[cfg(test)]
 mod tests;
 mod theme;
 mod welcome;
+mod zoom;
 
 use std::time::Duration;
 
@@ -75,7 +79,7 @@ fn main() {
 
 /// How the window is drawn, on a screen or for a picture.
 fn window(spec: AppSpec<App>) -> rune::App<App> {
-    ending(spec.with_init(App::new))
+    menus::add(ending(spec.with_init(App::new)))
         // Colours were picked in a browser, which mixes them this way.
         .srgb_blend(true)
         // And it drew letters as they are, where a Mac makes them a little heavier.
@@ -96,13 +100,19 @@ fn spec() -> AppSpec<App> {
     spec.min_size = Some((760.0, 520.0));
     spec.fonts = fonts::FONTS;
     spec.families = fonts::FAMILIES;
-    spec.scenes = scenes::SCENES;
+    // Rune draws them only in a build that has them.
+    #[cfg(any(debug_assertions, test))]
+    {
+        spec.scenes = scenes::SCENES;
+    }
     spec.poll = Some(|app, _, tx| app.poll(tx));
     spec.on_key = Some(App::key);
     spec
 }
 
 fn view(app: &App, cx: &mut Cx<App>) -> El {
+    // Before anything asks how large the window is.
+    app.enlarge(cx);
     app.note(cx);
     cx.foreground(app.look.theme.text);
     cx.press_cursor(Cursor::Pointer);
@@ -131,8 +141,8 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
     let size = [cx.window_width(), cx.window_height()];
     let menus = menus.chain(reader::over(app, size[1])).chain(chat::notes::over(app, size));
     let menus = menus.chain(characters::over(app)).chain(personas::over(app)).chain(colors::over(app));
-    el().w_full()
-        .h_full()
+    drops::takes(el().w_full().h_full())
+        .on_spellcheck(app.view.desk.spells, |app: &mut App, on, _| app.set_to("spellcheck", on))
         .child(backdrop::view(app, cx).key("backdrop"))
         .children(backdrop::weather(app, false))
         .child(island::view(app, cx).key("island").paint_order(3))
@@ -143,4 +153,5 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
         .children(under_island.map(|el| el.key("under the island").paint_order(2)))
         .children(menus.map(|menu| menu.paint_order(4)))
         .children(choice::view(app, cx).into_iter().map(|list| list.paint_order(5)))
+        .children(drops::view(app).map(|over| over.paint_order(6)))
 }

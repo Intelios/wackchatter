@@ -184,7 +184,7 @@ fn field(writing: &Writing, n: usize, running: bool, theme: &Theme) -> El {
         .no_focus_ring()
         .color(theme.text)
         .caret(theme.text, theme.selection)
-        .spellcheck(true)
+        .spellcheck(theme.spells)
         .return_inserts_newline(true)
         .label(name)
         .on_edit_opt(|app: &mut App| app.memory.writing.as_mut().map(|writing| &mut writing.edit))

@@ -5,6 +5,7 @@ use rune::{
     Anim, Color, Cursor, El, FileDialogOptions, Icon, TextEdit, TextStyle, Tx, col, el, oklcha, row, text, text_input,
 };
 use wackchatter_engine::{Recast, Somebody};
+use wackchatter_library::PICTURES;
 use wackchatter_story::prompt::{PersonaPlace, Role};
 
 use super::list::said;
@@ -93,7 +94,7 @@ impl App {
 
     fn pick_face(&mut self, tx: &mut Tx) {
         let Some(id) = self.personas.editor.as_ref().map(|editor| editor.id.clone()) else { return };
-        let pictures = ["png", "jpg", "jpeg", "gif", "webp"].map(str::to_owned);
+        let pictures = PICTURES.map(str::to_owned);
         let filters = vec![("Pictures".into(), pictures.into())];
         let options = FileDialogOptions { title: "Pick a picture".into(), filters, ..FileDialogOptions::default() };
         tx.open_file(options, move |app: &mut App, picked, tx| match picked {
@@ -163,6 +164,11 @@ fn identity(app: &App, one: &Somebody, editor: &Editor) -> El {
         .label_static(about)
         .help(about)
         .on_press(|app: &mut App, tx: &mut Tx| app.pick_face(tx))
+        .key("portrait")
+        .accepts_extensions(&PICTURES)
+        .on_drop_files(|app: &mut App, files, _: &mut Tx| {
+            app.change_persona(|_| Some(Recast::Face(files.first()?.clone())))
+        })
         .child(shade);
 
     let name = field(&editor.name, NAME, TextStyle { line_height: 28.0, ..display(19.0, 700.0) }, theme)
@@ -226,7 +232,7 @@ fn description(one: &Somebody, editor: &Editor, theme: &Theme) -> [El; 2] {
         .py(12.0)
         .radius(13.0)
         .wrap_anywhere()
-        .spellcheck(true)
+        .spellcheck(theme.spells)
         .placeholder("Who you are in the story.", theme.faint)
         .label_static("Description")
         .on_edit_opt(|app: &mut App| app.personas.editor.as_mut().map(|editor| &mut editor.description))

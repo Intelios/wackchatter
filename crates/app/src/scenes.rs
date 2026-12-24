@@ -13,10 +13,10 @@ use wackchatter_engine::memory::{Recap, Remembering};
 use wackchatter_engine::model::{Level, Own};
 use wackchatter_engine::models::sample::market;
 use wackchatter_engine::{
-    Act, Amend, Arrange, Cached, ChatLine, Command, Effect, Engine, Folders, Hang, Leaf, Live, Picked, Pictures,
+    Act, Amend, Arrange, Cached, ChatLine, Command, Effect, Engine, Folders, Hang, Leaf, Live, Offer, Picked, Pictures,
     Prompt, Reasoning, Recast, Row, Safe, Shelve, Sketching, Stage, State, Tome, Transcript, Tune, View,
 };
-use wackchatter_library::{Binned, Job, Library, Spot, Verdict, sample};
+use wackchatter_library::{Binned, Job, Library, Parcel, Spot, Verdict, sample};
 use wackchatter_story::js;
 use wackchatter_story::lore::{Fired, Lore, Owner, Placement, Reason, Skipped, Which, Why};
 use wackchatter_story::markdown::read_arriving;
@@ -83,6 +83,27 @@ pub const SCENES: &[Scene] = &[
     ("look", |app| looking(app, Effect::Fireflies)),
     ("rain", |app| looking(app, Effect::Rain)),
     ("leaves", |app| looking(app, Effect::Leaves)),
+    ("finding", |app| {
+        let find = Command::Find(Some("the lamp".into()));
+        app.show(read_after(sample::LAMP_ROOM, false, [find]));
+        app.find_words("the lamp");
+    }),
+    ("held files", |app| {
+        let offer = [
+            (Parcel::Character, "Orsolya Reed"),
+            (Parcel::Lorebook, "The causeway"),
+            (Parcel::Picture, "harbour"),
+            (Parcel::Unknown, "letter.txt"),
+        ];
+        let parcels = offer.map(|(kind, name)| (kind, name.to_owned())).to_vec();
+        app.show(View { offer: Some(Offer { files: Vec::new(), parcels }.into()), ..read(sample::LAMP_ROOM, false) });
+        app.drops.over = true;
+    }),
+    ("zoomed in", |app| {
+        let mut view = read(sample::LAMP_ROOM, false);
+        Arc::make_mut(&mut view.desk).zoom = 1.5;
+        app.show(view);
+    }),
     ("library settings", |app| kept(app, Some("/Volumes/Post/Stories"))),
     ("under the hood", |app| {
         app.margin.tool = Some(Tool::Settings);

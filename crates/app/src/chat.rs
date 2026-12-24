@@ -8,6 +8,7 @@ mod copying;
 mod editor;
 mod ink;
 mod live;
+mod menu;
 mod message;
 pub mod notes;
 mod plan;
@@ -28,8 +29,7 @@ pub use self::ink::inked;
 pub use self::live::dots_width;
 use self::message::{Edits, Sight, Stance, Wait, piece};
 pub use self::message::{FADES, Part, Turn, Way, face_of, more_of};
-use self::plan::Place;
-pub use self::plan::Plan;
+pub use self::plan::{Place, Plan};
 #[cfg(test)]
 pub use self::words::balanced;
 pub use self::words::{Voice, along_letters, selectable};
@@ -83,6 +83,11 @@ pub fn view(app: &App, chat: &Arc<Transcript>, cx: &Cx<App>) -> El {
         .virtual_row_estimates_version(version)
         .virtual_fill(VirtualFill::Lazy)
         .virtual_overscan(BEYOND[0], BEYOND[1])
+        // For whoever looks for something from here on.
+        .on_visible_rows(|app: &mut App, rows| {
+            app.island.find.seen = rows;
+            false
+        })
         // Always the same number: with a new one Rune lets go of what is selected, and a chat changes
         // with every word of a reply. It checks the two ends itself.
         .virtual_document_copy(0, {
@@ -161,7 +166,7 @@ fn build(app: &App, place: usize) -> El {
     let width = app.width.get();
     let Some((said, at)) = app.plan.at(place) else { return troubles(chat, theme, width) };
     let dates = app.dates.borrow();
-    let sight = Sight { theme, dates: &dates, width };
+    let sight = Sight { theme, dates: &dates, width, marks: app.island.find.marks(said, at) };
     let coming = chat.live.as_ref().filter(|live| live.row.is_some());
     if let Some(live) = coming.filter(|_| at.message == chat.rows.len()) {
         return live::view(app, live, said, at.piece, name_of(said, at).into_owned(), sight);
@@ -189,9 +194,11 @@ fn build(app: &App, place: usize) -> El {
         // It is another with every key that is pressed.
         return piece(said, at.piece, &stance, edits, sight).key(name_of(said, at).into_owned());
     }
-    memo(name_of(said, at), (said.revision, app.look.revision, &stance, dates.today(), width.to_bits()), || {
-        piece(said, at.piece, &stance, edits, sight)
-    })
+    memo(
+        name_of(said, at),
+        (said.revision, app.look.revision, &stance, dates.today(), width.to_bits(), sight.marks.stamp()),
+        || piece(said, at.piece, &stance, edits, sight),
+    )
 }
 
 /// What went wrong, where the reply would have been, with the way out beside it.

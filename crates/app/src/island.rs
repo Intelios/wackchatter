@@ -7,6 +7,7 @@
 //! pill under it, for a moment. The tools fold out beside it while the pointer is there.
 
 mod cast;
+mod find;
 mod model;
 mod options;
 mod others;
@@ -33,6 +34,8 @@ pub use self::options::{armed, count};
 pub use self::others::ring;
 
 use self::cast::Cast;
+use self::find::Find;
+pub use self::find::Marks;
 use self::model::Models;
 use self::options::face_of;
 use self::search::Search;
@@ -51,7 +54,8 @@ const ABOVE: f32 = 12.0;
 const HEIGHT: f32 = 50.0;
 /// How it goes from one shape to the next.
 const MORPH: Anim = Anim::new(Curve::tween(0.6, GLIDE));
-/// Where the buttons that close, hide and zoom the window end, with a little room after them.
+/// Where the buttons that close, hide and zoom the window end, with a little room after them. They stay as
+/// large as they are when everything else is drawn larger.
 const CLEAR: f32 = 92.0;
 /// From the other side of the window.
 const EDGE: f32 = 12.0;
@@ -65,6 +69,8 @@ const NOTICE: f64 = 3.2;
 enum Shape {
     Rest,
     Writing,
+    /// Somebody looks for words in the chat.
+    Finding,
     Open(Pane),
 }
 
@@ -74,6 +80,7 @@ impl Shape {
         match app.popup {
             // Without a chat there is nobody to say anything about.
             Some(Popup::Island(pane)) if pane != Pane::Cast || chat.is_some() => Self::Open(pane),
+            _ if app.island.find.open && chat.is_some() => Self::Finding,
             _ if chat.is_some_and(|chat| Doing::of(chat, app.view.recap.as_deref()).is_some()) => Self::Writing,
             _ => Self::Rest,
         }
@@ -83,6 +90,7 @@ impl Shape {
         match self {
             Self::Rest => "island at rest",
             Self::Writing => "island writing",
+            Self::Finding => "island finding",
             Self::Open(Pane::Cast) => "island of chats",
             Self::Open(Pane::Persona) => "island of personas",
             Self::Open(Pane::Model(_)) => "island of models",
@@ -100,6 +108,8 @@ impl Shape {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Stand {
     window: f32,
+    /// How much of it the buttons at its start take.
+    clear: f32,
     /// Where the chat's part of the window begins, and how wide that is.
     left: f32,
     room: f32,
@@ -110,7 +120,7 @@ pub struct Stand {
 impl Stand {
     /// Whether the wings have room beside something this wide.
     fn seats(&self, wide: f32) -> bool {
-        CLEAR + self.wings[0] + wide + self.wings[1] + EDGE <= self.window
+        self.clear + self.wings[0] + wide + self.wings[1] + EDGE <= self.window
     }
 
     /// How far beside the middle of the chat something this wide stands. The wings have their room
@@ -118,7 +128,7 @@ impl Stand {
     fn aside(&self, wide: f32) -> f32 {
         let [before, after] = if self.seats(wide) { self.wings } else { [0.0; 2] };
         let middle = self.left + (self.room - wide) / 2.0;
-        middle.min(self.window - EDGE - after - wide).max(CLEAR + before) - middle
+        middle.min(self.window - EDGE - after - wide).max(self.clear + before) - middle
     }
 }
 
@@ -133,6 +143,7 @@ pub struct Island {
     cast: Cast,
     models: Models,
     search: Search,
+    pub find: Find,
     /// Where the caret was before it opened.
     from: Option<String>,
     /// Other chats that something goes on in, in the order they joined.
@@ -156,6 +167,7 @@ impl Default for Island {
             cast: Cast::default(),
             models: Models::default(),
             search: Search::default(),
+            find: Find::default(),
             from: None,
             others: Vec::new(),
             notice: None,
@@ -246,8 +258,19 @@ pub struct Notice {
 }
 
 impl Notice {
-    fn new(sign: &'static Icon, title: impl Into<Cow<'static, str>>, text: impl Into<Arc<str>>) -> Self {
+    pub fn new(sign: &'static Icon, title: impl Into<Cow<'static, str>>, text: impl Into<Arc<str>>) -> Self {
         Self { sign, title: title.into(), text: text.into(), bad: false, stays: false, opens: None }
+    }
+
+    /// Leads somewhere when it is pressed.
+    pub fn leads(self, opens: Option<fn(&mut App, &mut Tx)>) -> Self {
+        Self { opens, ..self }
+    }
+
+    /// Some of it went wrong as well.
+    fn but(self, why: &Arc<str>) -> Self {
+        let title = format!("{} {}", self.title, self.text);
+        Self { title: title.into(), ..Self::problem(why) }
     }
 
     /// Something was written down of the chat, or why nothing was.
@@ -310,7 +333,7 @@ impl App {
     pub fn stand(&self) -> Stand {
         let window = self.window.get();
         let (left, room) = self.margin.room(window);
-        Stand { window, left, room, wings: wings::reach(self) }
+        Stand { window, clear: CLEAR / self.zoomed.get(), left, room, wings: wings::reach(self) }
     }
 
     /// Opens it on something, whatever it was open on before.
@@ -368,8 +391,12 @@ impl App {
         });
         let retold = recap.and_then(|recap| Notice::retold(recap));
         // Without a library there is no island, and the page says it.
+        let arrived = self.view.arrived.as_ref().filter(|now| before.arrived.as_ref() != Some(now));
+        let arrived = arrived.map(|arrived| Notice::arrived(arrived));
         if let Some(why) = refused.filter(|_| matches!(self.view.library, Library::Open(_))) {
-            self.tell(Notice::problem(&why), now);
+            self.tell(arrived.map_or_else(|| Notice::problem(&why), |arrived| arrived.but(&why)), now);
+        } else if let Some(arrived) = arrived {
+            self.tell(arrived, now);
         } else if failed.is_some() {
             self.tell(Notice::failed(), now);
         } else if let Some(again) = again_now {
@@ -453,6 +480,7 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
         (Shape::Open(Pane::Persona), _) => Some(persona::view(app)),
         (Shape::Open(Pane::Model(job)), _) => Some(model::view(app, job, cx)),
         (Shape::Open(Pane::Search), _) => Some(search::view(app, cx)),
+        (Shape::Finding, _) => Some(morphs(find::view(app))),
         (Shape::Open(Pane::Recap), _) => app.view.recap.as_ref().map(|recap| recap::view(app, recap, cx)),
         _ => None,
     };
@@ -482,16 +510,17 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
     anchor.child(whole.child(body).children(below).children(notice(app, stand)))
 }
 
-/// What the island opens to, as it comes out of the shape before.
+/// What the island opens to.
 fn pane(wide: f32) -> El {
+    let pane = col().w(wide).padding(14.0).gap(10.0);
+    morphs(pane.on_escape(|app: &mut App, tx: &mut Tx| app.fold_island(tx)))
+}
+
+/// Comes out of the shape before, and goes into the next.
+fn morphs(pane: El) -> El {
     let insertion = Effect { scale: 0.94, blur: 4.0, ..Effect::opacity(0.0) };
     let fades = |after: f32| Curve::tween(0.2, Easing::EASE).delay(after);
-    col()
-        .w(wide)
-        .padding(14.0)
-        .gap(10.0)
-        .on_escape(|app: &mut App, tx: &mut Tx| app.fold_island(tx))
-        .transition(Transition { insertion, removal: insertion, ..Transition::none() })
+    pane.transition(Transition { insertion, removal: insertion, ..Transition::none() })
         .transition_motion(Curve::tween(0.5, GLIDE), Curve::tween(0.5, GLIDE))
         .transition_opacity_motion(fades(0.07), fades(0.0))
 }

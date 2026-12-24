@@ -65,6 +65,8 @@ pub fn tint(colors: &[Rgb]) -> Tint {
 /// Every colour on screen.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
+    /// Whether words that are misspelled are marked where somebody writes them.
+    pub spells: bool,
     pub character: Tint,
     pub you: Tint,
     /// Behind everything.
@@ -127,6 +129,7 @@ impl Theme {
         let white = |alpha| oklcha(1.0, 0.0, 0.0, alpha);
         let black = |alpha| oklcha(0.0, 0.0, 0.0, alpha);
         Self {
+            spells: true,
             background: character.at(0.15, 0.02, 1.0),
             island: character.at(0.095, 0.012, 1.0),
             island_edge: white(0.07),

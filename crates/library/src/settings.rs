@@ -153,6 +153,17 @@ impl Settings {
         self.text("tokenizerEncoding").unwrap_or("auto")
     }
 
+    /// How large everything is drawn. Nothing in 3.x, where that was the browser's to know.
+    pub fn zoom(&self) -> f32 {
+        let zoom = self.get("zoom").and_then(Value::as_f64).unwrap_or(1.0) as f32;
+        if zoom.is_finite() { zoom.clamp(0.5, 2.0) } else { 1.0 }
+    }
+
+    /// Whether misspelled words are marked where somebody writes them. The same.
+    pub fn spells(&self) -> bool {
+        self.get("spellcheck").and_then(Value::as_bool).unwrap_or(true)
+    }
+
     /// How lore is looked for.
     pub fn lore(&self) -> lore::Settings {
         lore::Settings::read(self.get("worldInfo").unwrap_or(&Value::Null))

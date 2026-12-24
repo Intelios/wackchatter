@@ -86,7 +86,7 @@ pub fn view(said: &Row, part: Part, edit: &TextEdit, theme: &Theme) -> El {
         .color(theme.text)
         .caret(accent, line)
         .spans(inked(&edit.text, &voice, None, theme))
-        .spellcheck(true)
+        .spellcheck(theme.spells)
         .return_inserts_newline(true)
         .reveal_caret_on_focus(true)
         .no_focus_ring()

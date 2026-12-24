@@ -1,6 +1,15 @@
-//! Finding words in a text, whatever their capitals.
+//! Finding words in a text, whatever their capitals, and however its quotes are written.
 
 use std::ops::Range;
+
+/// Nobody who looks for something knows which quotes a model wrote.
+fn plain(letter: char) -> char {
+    match letter {
+        '‘' | '’' => '\'',
+        '“' | '”' | '„' => '"',
+        letter => letter,
+    }
+}
 
 /// A text to look for words in.
 pub struct Haystack {
@@ -19,7 +28,7 @@ impl Haystack {
         let mut small = String::with_capacity(text.len());
         let mut from = Vec::with_capacity(text.len() + 1);
         for (at, letter) in text.char_indices() {
-            small.extend(letter.to_lowercase());
+            small.extend(plain(letter).to_lowercase());
             from.resize(small.len(), at);
         }
         from.push(text.len());
@@ -28,7 +37,7 @@ impl Haystack {
 
     /// Everywhere these words are, from the start on. No two places overlap.
     pub fn find(&self, words: &str) -> Vec<Range<usize>> {
-        let words: String = words.chars().flat_map(char::to_lowercase).collect();
+        let words: String = words.chars().map(plain).flat_map(char::to_lowercase).collect();
         if words.is_empty() {
             return Vec::new();
         }
@@ -58,6 +67,12 @@ mod tests {
         assert_eq!(find("aaaa", "aa"), ["aa", "aa"], "none of them overlap");
         assert_eq!(find("(quiet) — .* isn't a pattern", ".*"), [".*"]);
         assert!(find("anything", "").is_empty() && find("", "a").is_empty());
+    }
+
+    #[test]
+    fn quotes_are_alike() {
+        assert_eq!(find("It’s “fine”, she said.", "it's \"fine\""), ["It’s “fine”"]);
+        assert_eq!(find("It's \"fine\".", "it’s “"), ["It's \""]);
     }
 
     #[test]

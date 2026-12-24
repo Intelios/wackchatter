@@ -186,7 +186,7 @@ impl Service {
     }
 }
 
-fn called(file: &Path) -> String {
+pub(super) fn called(file: &Path) -> String {
     file.file_name().unwrap_or(file.as_os_str()).to_string_lossy().into_owned()
 }
 

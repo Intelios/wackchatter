@@ -49,6 +49,25 @@ pub struct Item {
     pub blocks: Vec<Block>,
 }
 
+/// Every text in these blocks, in the order they are read, which is the order they are drawn in.
+pub fn texts(blocks: &[Block]) -> Vec<&str> {
+    fn gather<'b>(blocks: &'b [Block], all: &mut Vec<&'b str>) {
+        for block in blocks {
+            match block {
+                Block::Paragraph(words) | Block::Line(words) | Block::Heading(_, words) => all.push(&words.text),
+                Block::Code(code) => all.push(code),
+                Block::Quote(blocks) => gather(blocks, all),
+                Block::List(list) => list.items.iter().for_each(|item| gather(&item.blocks, all)),
+                Block::Table(rows) => all.extend(rows.iter().flatten().map(|cell| cell.text.as_str())),
+                Block::Rule => {}
+            }
+        }
+    }
+    let mut all = Vec::new();
+    gather(blocks, &mut all);
+    all
+}
+
 /// Text, and what is special about parts of it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Words {

@@ -22,7 +22,8 @@ pub struct BackgroundFile {
     pub modified: Option<i64>,
 }
 
-fn is_picture(name: &OsStr) -> bool {
+pub(crate) fn is_picture(name: impl AsRef<OsStr>) -> bool {
+    let name = name.as_ref();
     let ending = Path::new(name).extension().unwrap_or_default();
     !is_junk(name) && PICTURES.iter().any(|kind| ending.eq_ignore_ascii_case(kind))
 }

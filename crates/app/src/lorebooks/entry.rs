@@ -182,7 +182,7 @@ pub fn view(app: &App, editor: &Editor, entry: &Entry, place: El, window: f32) -
         .key(TEXT)
         .placeholder("What the model is told when this entry fires.", theme.faint)
         .label_static("Content")
-        .spellcheck(true)
+        .spellcheck(theme.spells)
         .on_edit_opt(|app: &mut App| app.lorebooks.editor.as_mut().map(|editor| &mut editor.text))
         .on_input_change(|app: &mut App, _: &mut Tx| {
             if let Some(content) = app.lorebooks.editor.as_ref().map(|editor| editor.text.text.clone()) {

@@ -192,7 +192,7 @@ impl App {
     }
 
     /// Puts a text in the field to try the script on.
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, test))]
     pub fn sample_script(&mut self, text: &str) {
         if let Some(editor) = &mut self.settings.text.editor {
             editor.sample = TextEdit::new(text);
@@ -378,7 +378,7 @@ fn form(app: &App, script: &Script, editor: &Editor) -> El {
     let find = field(&editor.find, "script pattern", code, "/pattern/flags", theme);
     let find = typed(find.label_static("Find"), |editor| &mut editor.find);
     let replace = field(&editor.replace, "script replacement", FIELD, "Leave empty to delete the match", theme);
-    let replace = lines(replace, FIELD, 2.0).spellcheck(false).label_static("Replace with");
+    let replace = lines(replace, FIELD, 2.0, theme).spellcheck(false).label_static("Replace with");
     let replace = typed(replace, |editor| &mut editor.replace);
 
     let (id, aim) = (script.id.clone(), target(script));
@@ -434,7 +434,7 @@ fn form(app: &App, script: &Script, editor: &Editor) -> El {
         .child(hint("0 is the newest message. Both ends are included.", theme));
 
     let trims = field(&editor.trims, "script trims", FIELD, "One per line", theme);
-    let trims = lines(trims, FIELD, 2.0).spellcheck(false).label_static("Trim from matches");
+    let trims = lines(trims, FIELD, 2.0, theme).spellcheck(false).label_static("Trim from matches");
     let trims = typed(trims, |editor| &mut editor.trims);
 
     let (id, how) = (script.id.clone(), MACROS.iter().position(|(how, _)| *how == script.substitute_regex));
@@ -475,7 +475,7 @@ fn tried(app: &App, script: &Script, editor: &Editor) -> El {
     let theme = &app.look.theme;
     let sample = "Paste a message to see what this script does to it";
     let edit = field(&editor.sample, "script sample", FIELD, sample, theme);
-    let edit = lines(edit, FIELD, 2.0)
+    let edit = lines(edit, FIELD, 2.0, theme)
         .spellcheck(false)
         .label_static("Try it")
         .on_edit_opt(|app: &mut App| app.settings.text.editor.as_mut().map(|editor| &mut editor.sample))

@@ -21,6 +21,7 @@ macro_rules! icons {
 
 icons! { "1.7";
     CHEVRON_DOWN: r#"<path d="m7 10 5 5 5-5"/>"#;
+    CHEVRON_UP: r#"<path d="m7 14 5-5 5 5"/>"#;
     CHEVRON_LEFT: r#"<path d="m14 6-6 6 6 6"/>"#;
     CHEVRON_RIGHT: r#"<path d="m10 6 6 6-6 6"/>"#;
     RESTORE: r#"<path d="M4 12a8 8 0 1 0 3-6.2"/><path d="M4 4v4h4"/>"#;

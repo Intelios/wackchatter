@@ -11,6 +11,7 @@ use wackchatter_story::markdown::{Block, Item, List, Words};
 
 use super::words::{Pen, Voice, draw, selectable, widths};
 use crate::icons::{self, icon};
+use crate::island::Marks;
 use crate::theme::Theme;
 
 /// What a message is written in.
@@ -62,6 +63,8 @@ pub struct Setting<'a> {
     pub color: Color,
     /// More is still coming at the end of it.
     pub growing: bool,
+    /// What somebody looks for in it.
+    pub marks: Marks<'a>,
     /// Texts drawn so far. Each is named after its number, so that copying knows which one it is in.
     texts: &'a Cell<usize>,
     name: char,
@@ -84,6 +87,7 @@ impl<'a> Setting<'a> {
             prose: PROSE,
             color: theme.soft,
             growing: false,
+            marks: Marks::default(),
             texts,
             name: MESSAGE,
         }
@@ -121,9 +125,12 @@ impl<'a> Setting<'a> {
         Self { growing: self.growing && last, ..self }
     }
 
-    fn name(&self) -> String {
+    /// Gives the next text its name, and marks what is looked for in it.
+    fn next(&self, text: El) -> El {
         let n = self.texts.replace(self.texts.get() + 1);
-        format!("{}{n}", self.name)
+        let marks = self.marks.of(n, self.pen.theme);
+        let text = text.key(format!("{}{n}", self.name));
+        if marks.is_empty() { text } else { text.text_highlights(marks) }
     }
 
     /// The room a block asks for above and below it, `deep` inside this many lists. The first of a
@@ -218,7 +225,7 @@ impl<'a> Setting<'a> {
     }
 
     fn text(&self, words: &Words, style: TextStyle) -> El {
-        self.end(draw(words, style, self.color, self.pen), words.text.len(), style).key(self.name()).w_full()
+        self.next(self.end(draw(words, style, self.color, self.pen), words.text.len(), style)).w_full()
     }
 
     /// Puts a blinking caret behind text that is still growing.
@@ -249,9 +256,12 @@ impl<'a> Setting<'a> {
             .fill(theme.code_block)
             .border(1.0, theme.line)
             .border_layout()
-            .child(col().w_full().scroll_x().child(
-                col().px(CODE_PAD).py(CODE_PAD).child(selectable(code, theme).key(self.name()).copy_breaks(2, 2)),
-            ))
+            .child(
+                col()
+                    .w_full()
+                    .scroll_x()
+                    .child(col().px(CODE_PAD).py(CODE_PAD).child(self.next(selectable(code, theme)).copy_breaks(2, 2))),
+            )
     }
 
     fn list(&self, list: &List, deep: usize, width: f32) -> El {
@@ -327,7 +337,7 @@ impl<'a> Setting<'a> {
             for (column, (words, width)) in cells.iter().zip(&columns).enumerate() {
                 let this = self.part(n + 1 == rows.len() && column + 1 == cells.len());
                 let written = draw(words, style(n), self.color, self.pen);
-                let words = this.end(written, words.text.len(), style(n)).key(self.name()).w(*width);
+                let words = self.next(this.end(written, words.text.len(), style(n))).w(*width);
                 line = line.child(
                     col()
                         .justify_center()

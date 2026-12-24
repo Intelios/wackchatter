@@ -18,6 +18,7 @@ use wackchatter_engine::{Row, Transcript};
 use super::message::{Edits, Sight, Stance, piece};
 use crate::dates::Dates;
 use crate::fonts::{FAMILIES, FONTS};
+use crate::island::Marks;
 use crate::theme::Theme;
 
 /// Threads to measure on, leaving some for the window and the engine.
@@ -137,6 +138,12 @@ impl Plan {
     pub fn at(&self, place: usize) -> Option<(&Arc<Row>, Place)> {
         let place = *self.places.get(place)?;
         Some((row(self.chat.as_ref()?, place.message)?, place))
+    }
+
+    /// What the row with this piece is called.
+    pub fn name_of(&self, place: Place) -> Option<String> {
+        let row = self.places.binary_search_by_key(&(place.message, place.piece), |one| (one.message, one.piece));
+        Some(super::name_at(self, row.ok()?)?.into_owned())
     }
 
     pub fn height(&self, place: usize) -> Option<f32> {
@@ -260,7 +267,8 @@ fn measure(pieces: &[(&Arc<Row>, usize)], (width, scale): Room) -> Vec<f32> {
 }
 
 fn view(page: &Page, _: &mut Cx<Page>) -> El {
-    let sight = Sight { theme: &page.theme, dates: &page.dates, width: page.width };
+    let marks = Marks::default();
+    let sight = Sight { theme: &page.theme, dates: &page.dates, width: page.width, marks };
     col().w(page.width).children(page.pieces.iter().enumerate().map(|(n, (said, at))| {
         let heights = Rc::clone(&page.heights);
         piece(said, *at, &Stance::default(), Edits::default(), sight).on_layout_any_exact(

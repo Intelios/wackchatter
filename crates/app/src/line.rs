@@ -182,6 +182,7 @@ impl Line {
     }
 
     /// As it is for somebody who has got this far.
+    #[cfg(any(debug_assertions, test))]
     pub fn begin(&mut self, text: &str) {
         self.draft.text = TextEdit::new(text);
         self.draft.text.set_caret(text.len());
@@ -507,7 +508,7 @@ fn writing(app: &App, chat: &Transcript, tallest: f32) -> El {
         .placeholder(placeholder, theme.faint)
         .caret(theme.me, theme.selection)
         .spans(inked(&shown.text, &Voice::One(theme.me), Some(theme.accent), theme))
-        .spellcheck(true)
+        .spellcheck(theme.spells)
         .no_focus_ring()
         .label_static("Your message")
         .read_only(chat.live.is_some())

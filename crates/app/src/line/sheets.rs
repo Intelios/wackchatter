@@ -377,7 +377,7 @@ fn one(card: &Card, snippet: &Snippet, armed: bool, words: &Words, guides: bool,
         });
     let (edits, changes) = (id(), id());
     let called = if snippet.name.is_empty() { if guides { "Guide" } else { "Command" } } else { &snippet.name };
-    let written = lines(field(&card.text, text_key, FIELD, words.text, theme), FIELD, 3.0)
+    let written = lines(field(&card.text, text_key, FIELD, words.text, theme), FIELD, 3.0, theme)
         .label(format!("{called} text"))
         .on_edit_opt(move |app: &mut App| app.line.sheet.card(&edits).map(|card| &mut card.text))
         .on_input_change(move |app: &mut App, _: &mut Tx| {
@@ -473,7 +473,7 @@ fn settings(app: &App) -> El {
 
 fn unfold(app: &App, form: &Form) -> El {
     let theme = &app.look.theme;
-    let template = lines(field(&form.template, TEMPLATE, FIELD, "", theme), FIELD, 3.0)
+    let template = lines(field(&form.template, TEMPLATE, FIELD, "", theme), FIELD, 3.0, theme)
         .label_static("Guidance template")
         .spans(inked(&form.template.text, &Voice::Plain, None, theme))
         .on_edit_opt(|app: &mut App| app.form().map(|form| &mut form.template))

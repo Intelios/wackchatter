@@ -85,6 +85,10 @@ The whole chat is one list, and it has to stay as fast as it is. Run `scroll_cos
 - A drag that carries something only begins from the element that was pressed itself. A button on a row that can be dragged has to carry it too.
 - A field that says something else goes through `controls::refill`: a new `TextEdit` in its place would take the keyboard away from whoever is in it.
 - A button that asks for another press goes through `controls::disarms`, and forgets about it once somebody goes elsewhere.
+- **How large everything is** (`zoom.rs`) goes to Rune before the view asks for the window's size, and from then on every size is in those points. Only the Mac's own buttons stay as they are (`Stand::clear`). A narrow window is drawn smaller than somebody asked for rather than cut off.
+- What has a key of its own is in the menu bar too (`menus.rs`), and a message's buttons are in the menu under a right click (`chat/menu.rs`). Something new belongs in both places.
+- **A file let go anywhere goes where it belongs** (`drops.rs`). What it is, only its inside says (`library::Parcel`), and the engine looks. An element that takes files itself, as a persona's portrait does, wins over the window.
+- A field for prose says `spellcheck(theme.spells)`, which is somebody's to turn off. One for names, patterns or code says nothing.
 - A window in a test isn't in front until `window_focus(true)`, `frame` takes the length of a step, and what a test changes from outside goes through `window.update`. Tests can't see that something looks wrong: take a picture, and try the real window.
 
 ## The service (`engine::service`)
@@ -99,6 +103,7 @@ The whole chat is one list, and it has to stay as fast as it is. Run `scroll_cos
 - **Fields follow the engine only once it has heard everything the window sent** (`App::order`, `App::heard`), or they would undo what somebody is typing.
 - **A setting is changed with `Command::Set`,** whose place has a `/` in it for something inside a setting (`summary/auto`). Everything beside that stays.
 - **A regex is compiled and run in the engine only,** the one somebody is typing included. The window hears whether it works and what came of it (`Rules`).
+- **Words are looked for in the engine** (`engine::find`), in the whole chat as it is drawn. A `Hit` names a message by its place and revision, so one that is out of date marks nothing. The marks are only painted: a row never changes its height for them.
 - **A summary is written in as many parts as its model needs,** and each is on the disk before the next one is paid for (`service/memory.rs`). It goes on when somebody leaves the chat. Nobody can ask for a reply there meanwhile.
 - What a model is asked that isn't a reply is an errand (`service/errands.rs`). It is stopped once nobody waits for it, and its tokens are written down like a reply's.
 - Presets and lorebooks are known by the name of their file: `library::named`.

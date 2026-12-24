@@ -305,6 +305,25 @@ fn acts(app: &App, chat: &Transcript) -> El {
         .children([new, checkpoint, recap, export, import, delete, close])
 }
 
+impl App {
+    /// Writes the chat on screen into a file.
+    pub fn export_here(&mut self, tx: &mut Tx) {
+        let Some(chat) = &self.view.chat else { return };
+        if chat.live.is_some() || chat.remembering.is_some() {
+            self.tell(Notice::problem(&WAITS.into()), tx.clock());
+        } else {
+            export_chat(chat.chat.to_string(), format!("{}.json", files_name(&chat.title)), tx);
+        }
+    }
+
+    /// Reads one from a file, as another with whoever is on screen.
+    pub fn import_here(&mut self, tx: &mut Tx) {
+        if let Some(chat) = &self.view.chat {
+            import_chat(chat.card.to_string(), tx);
+        }
+    }
+}
+
 /// What a chat's file would be called.
 fn files_name(title: &str) -> String {
     let name: String = title.chars().map(|c| if matches!(c, '/' | ':' | '\\') { '-' } else { c }).collect();

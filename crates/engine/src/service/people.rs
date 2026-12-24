@@ -78,6 +78,8 @@ impl Stocked {
             coloured: settings.dialogue_colors(),
             reveals: self.reveals(),
             tokenizer: settings.tokenizer().into(),
+            zoom: settings.zoom(),
+            spells: settings.spells(),
             logs: self.logs(),
             backed_up: settings.get("lastBackupAt").and_then(|at| at.as_str()).and_then(milliseconds),
             hidden_tags: settings.hidden_tags().map(str::to_owned).collect(),

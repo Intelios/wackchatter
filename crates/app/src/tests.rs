@@ -4,6 +4,7 @@ mod characters;
 #[path = "../../engine/tests/common/mod.rs"]
 mod common;
 mod cost;
+mod find;
 mod inspect;
 mod island;
 mod line;
@@ -15,6 +16,7 @@ mod preset;
 mod reader;
 mod replies;
 mod settings;
+mod window;
 
 use std::sync::Arc;
 

@@ -11,14 +11,13 @@ use rune::{Anim, Curve, Effect, El, Transition, Tx, Vec2, col};
 use wackchatter_engine::{Arrange, Command, Cut, Person};
 
 pub use self::list::over;
-use self::list::{List, about_button, strip};
-use self::sheet::{Page, whole};
+use self::list::{List, about_button};
+use self::sheet::Page;
 use crate::app::App;
 use crate::colors::Whose;
 use crate::controls::scrolls;
 use crate::inspect::grouped;
 use crate::margin::{AFTER, BEFORE, Tool};
-use crate::reader;
 use crate::theme::SETTLE;
 
 /// What somebody is doing with them.
@@ -122,8 +121,10 @@ fn page(card: &str) -> String {
 }
 
 /// Every part of somebody's picture that is seen anywhere.
+#[cfg(any(debug_assertions, test))]
 pub fn cuts(person: &Person) -> impl Iterator<Item = Cut> {
-    [strip(person), whole(person)].into_iter().chain(reader::SIZES.map(reader::cut))
+    use crate::reader::{SIZES, cut};
+    [list::strip(person), sheet::whole(person)].into_iter().chain(SIZES.map(cut))
 }
 
 /// The tags on somebody's card, but for those nobody wants to see.

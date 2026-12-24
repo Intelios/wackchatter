@@ -7,10 +7,12 @@ mod books;
 mod characters;
 mod chats;
 mod errands;
+mod find;
 mod gallery;
 mod inspect;
 mod memory;
 mod models;
+mod parcels;
 mod people;
 mod personas;
 mod presets;
@@ -58,6 +60,7 @@ use crate::background::Background;
 use crate::bench::{Bench, Working};
 use crate::books::Bookcase;
 use crate::cast::Shelf;
+use crate::find::Finding;
 use crate::gallery::{Gallery, Hang};
 use crate::inspect::{Inspection, Look};
 use crate::ledger::Ledger;
@@ -65,6 +68,7 @@ use crate::memory::{Habits, Memory, Recap};
 use crate::model::{self, Own};
 use crate::models::{Market, Running};
 use crate::open::Open;
+use crate::parcels::{Arrived, Offer};
 use crate::people::{Cabinet, Person, Somebody};
 use crate::pictures::Pictures;
 use crate::portrait::Portraits;
@@ -113,6 +117,8 @@ pub enum Command {
     Lore(Shelve),
     /// Look at the memory of the chat on screen, or that is enough of it.
     Memory(bool),
+    /// Look for these words in the chat on screen, for as long as somebody does.
+    Find(Option<Arc<str>>),
     /// "Previously on…".
     Recap(Retell),
     /// Work on the regex scripts.
@@ -126,6 +132,10 @@ pub enum Command {
     Gallery(Hang),
     /// Look after the library as a whole.
     Library(Care),
+    /// Say what these files are, which somebody holds over the window. `None` when they don't any more.
+    Offer(Option<Vec<PathBuf>>),
+    /// Take them into the library, each where it belongs.
+    TakeIn(Vec<PathBuf>),
     /// Write a chat into a file.
     ExportChat {
         chat: String,
@@ -234,6 +244,8 @@ pub struct View {
     pub memory: Option<Arc<Memory>>,
     /// What happened in a chat, once somebody asked.
     pub recap: Option<Arc<Recap>>,
+    /// Where the words are that somebody looks for in the chat on screen.
+    pub finding: Option<Arc<Finding>>,
     /// The regex scripts.
     pub rules: Arc<Rules>,
     /// The connections, and the models on them. Empty until somebody could want to see it.
@@ -241,6 +253,9 @@ pub struct View {
     pub background: Background,
     pub gallery: Arc<Gallery>,
     pub safe: Arc<Safe>,
+    /// What somebody holds over the window.
+    pub offer: Option<Arc<Offer>>,
+    pub arrived: Option<Arc<Arrived>>,
     /// The persona a model is making, or has made.
     pub sketch: Option<Arc<Sketching>>,
     /// How many tokens the last text had that was to be counted.
@@ -309,6 +324,10 @@ pub struct Desk {
     pub reveals: bool,
     /// How tokens are counted: `auto`, or by one of OpenAI's two lists.
     pub tokenizer: Arc<str>,
+    /// How large everything is drawn, where 1 is as it was designed.
+    pub zoom: f32,
+    /// Whether misspelled words are marked.
+    pub spells: bool,
     /// Whether what replies took is written down for TokenTrail.
     pub logs: bool,
     /// When a backup was made last, in milliseconds since 1970.
@@ -495,6 +514,9 @@ struct Service {
     scales: Scales,
     lectern: Lectern,
     album: Album,
+    seeker: find::Seeker,
+    /// How often something was let go over the window.
+    arrivals: u64,
     /// The script that is tried out, and on what.
     trial: Option<(String, String)>,
     /// Where to look for the library.
@@ -552,6 +574,8 @@ impl Service {
             scales: Scales::default(),
             lectern: Lectern::default(),
             album: Album::default(),
+            seeker: find::Seeker::default(),
+            arrivals: 0,
             trial: None,
             place: folders.place,
             packing: None,
@@ -630,6 +654,7 @@ impl Service {
             self.weigh();
             self.show_books();
             self.show_memory();
+            self.show_finding();
             if let Some(heard) = heard {
                 self.shared.show(|view| view.heard = heard);
             }
@@ -673,10 +698,13 @@ impl Service {
             }
             Command::Lore(what) => self.shelve(what)?,
             Command::Memory(open) => self.look_at_memory(open),
+            Command::Find(words) => self.seeker.words = words.filter(|words| !words.is_empty()),
             Command::Recap(what) => self.retell(what),
             Command::Script(what) => self.amend(what)?,
             Command::Set { place, value } => self.put(&place, value),
             Command::Library(what) => self.care(what)?,
+            Command::Offer(files) => self.offer(files),
+            Command::TakeIn(files) => self.take_in_files(files),
             Command::ExportChat { chat, to } => self.export_chat(&chat, &to)?,
             Command::ImportChat { card, from } => self.import_chat(card, &from)?,
             Command::Gallery(what) => self.hang(what)?,

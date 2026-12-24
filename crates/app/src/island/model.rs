@@ -70,6 +70,7 @@ impl App {
     }
 
     /// Looks for a model as if somebody had typed this.
+    #[cfg(any(debug_assertions, test))]
     pub fn look_for_model(&mut self, words: &str) {
         self.island.models.edit = TextEdit::new(words);
         self.island.models.hot = None;

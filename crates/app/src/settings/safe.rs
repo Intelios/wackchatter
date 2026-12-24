@@ -62,12 +62,12 @@ impl App {
     }
 
     /// For the pictures of it.
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, test))]
     pub fn name_folder(&mut self, folder: &str) {
         refill(&mut self.settings.safe.folder, folder);
     }
 
-    fn make_backup(&mut self, tx: &mut Tx) {
+    pub fn make_backup(&mut self, tx: &mut Tx) {
         let options = FileDialogOptions {
             title: "Back up the library".into(),
             file_name: Some(format!("{}.zip", backup_name())),

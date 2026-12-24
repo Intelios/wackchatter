@@ -265,7 +265,7 @@ pub fn view(app: &App, editor: &Editor, place: El, cx: &Cx<App>) -> El {
 fn written(editor: &Editor, notes: bool, window: f32, theme: &Theme) -> El {
     let field = controls::written(&editor.text, TALL * window, theme)
         .key(TEXT)
-        .spellcheck(true)
+        .spellcheck(theme.spells)
         .label_static(if notes { "Notes" } else { "Text" })
         .on_edit_opt(|app: &mut App| app.preset.editor.as_mut().map(|editor| &mut editor.text))
         .on_input_key(move |app: &mut App, event: &KeyEvent, tx: &mut Tx| {

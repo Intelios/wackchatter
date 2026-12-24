@@ -35,7 +35,7 @@ pub struct Hood {
 
 impl App {
     /// For the pictures of it.
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, test))]
     pub fn unfold_hood(&mut self) {
         self.settings.hood = Hood { news: true, licences: true };
     }

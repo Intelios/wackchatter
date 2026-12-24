@@ -20,6 +20,7 @@ use crate::choice::Choosing;
 use crate::colors::Colors;
 use crate::dates::Dates;
 use crate::dots::Dots;
+use crate::drops::Drops;
 use crate::inspect::Inspect;
 use crate::island::{Island, Notice};
 use crate::line::Line;
@@ -58,6 +59,8 @@ pub struct App {
     /// How wide its column was when it was last drawn, and the window.
     pub width: Cell<f32>,
     pub window: Cell<f32>,
+    /// How large everything was drawn, where 1 is as it was designed.
+    pub zoomed: Cell<f32>,
     pub dates: RefCell<Dates>,
     /// Somebody asked their Mac to keep things still.
     pub still: Cell<bool>,
@@ -101,6 +104,8 @@ pub struct App {
     pub popup: Option<Popup>,
     /// The list somebody is choosing from, which may be over that.
     pub choosing: Option<Choosing>,
+    /// What is held over the window.
+    pub drops: Drops,
 }
 
 /// What the window is woken for, by a name of its own. A timer without one stays when another is
@@ -135,6 +140,7 @@ impl App {
             plan: Plan::default(),
             width: Cell::new(0.0),
             window: Cell::new(0.0),
+            zoomed: Cell::new(1.0),
             dates: RefCell::new(Dates::new(&Zoned::now(), None, true)),
             still: Cell::new(false),
             behind: Cell::new(false),
@@ -163,6 +169,7 @@ impl App {
             settings: Settings::default(),
             popup: None,
             choosing: None,
+            drops: Drops::default(),
         }
     }
 
@@ -235,6 +242,7 @@ impl App {
         self.light_line(tx);
         changed |= self.fade(tx);
         changed |= self.move_island(tx);
+        changed |= self.follow_find(tx);
         changed |= self.follow_inspect(tx);
         changed |= self.look_for_pictures();
         self.show_new_folder(tx);
@@ -302,6 +310,7 @@ impl App {
         if is.as_ref().map(|chat| &chat.chat) != was.as_ref().map(|chat| &chat.chat) {
             self.unfolded.clear();
             (self.turning, self.turned, self.armed, self.saying, self.lit) = (None, None, None, false, None);
+            self.leave_find();
             self.popup = self.popup.take().filter(|popup| matches!(popup, Popup::Island(_)));
             self.choosing = None;
             if is.is_none() {
@@ -336,6 +345,7 @@ impl App {
         self.tend_safe();
         self.close_edits();
         self.plan.show(self.view.chat.as_ref());
+        self.tend_find();
         let light = |speaker: &Arc<Speaker>| -> Vec<Rgb> { speaker.colors.aura.clone() };
         let character = is.as_ref().map(|chat| light(&chat.character)).unwrap_or_default();
         let you = match &is {
@@ -344,13 +354,14 @@ impl App {
             None => self.somebody().map(|you| light(&you.who)),
         };
         let you = you.unwrap_or_default();
-        let theme = Theme::new(&character, &you);
+        let theme = Theme { spells: self.view.desk.spells, ..Theme::new(&character, &you) };
         if theme != self.look.theme {
             self.look = Look { theme, revision: self.look.revision + 1 };
         }
     }
 
     /// The same for scenes and tests, whose clock hasn't moved yet.
+    #[cfg(any(debug_assertions, test))]
     pub fn show(&mut self, view: View) {
         self.show_at(view, 0.0);
     }
@@ -417,6 +428,11 @@ impl App {
     pub fn key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
         match event.key {
             Key::Command('k') => self.turn_search(tx),
+            Key::Command('f') => self.find_in_chat(tx),
+            Key::Command('g' | 'G') => self.find_next(!event.mods.shift, tx),
+            Key::Command('=' | '+') => self.zoom_by(1, tx),
+            Key::Command('-' | '_') => self.zoom_by(-1, tx),
+            Key::Command('0') => self.zoom_by(0, tx),
             _ => return false,
         }
         true

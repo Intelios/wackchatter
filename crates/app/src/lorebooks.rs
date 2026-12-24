@@ -249,7 +249,7 @@ impl App {
     }
 
     /// For the pictures of it.
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, test))]
     pub fn unfold_lore(&mut self, folds: &[&'static str]) {
         self.lorebooks.unfolded.extend(folds);
     }

@@ -161,7 +161,7 @@ impl App {
     }
 
     /// For the pictures of it.
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, test))]
     pub fn unfold_memory(&mut self, folds: &[&'static str], changes: bool) {
         self.memory.unfolded.extend(folds);
         self.memory.changes = changes;

@@ -101,8 +101,8 @@ pub fn field(edit: &TextEdit, key: impl Into<String>, font: TextStyle, hint: &'s
 }
 
 /// One that has room for this many lines from the start.
-pub fn lines(field: El, font: TextStyle, count: f32) -> El {
-    field.min_h(count * font.line_height + 16.0).spellcheck(true)
+pub fn lines(field: El, font: TextStyle, count: f32, theme: &Theme) -> El {
+    field.min_h(count * font.line_height + 16.0).spellcheck(theme.spells)
 }
 
 /// Has a button that asks for another press forget about it once somebody goes elsewhere, with the

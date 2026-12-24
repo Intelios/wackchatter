@@ -19,6 +19,7 @@ use wackchatter_engine::Command;
 pub use self::connections::Connections;
 use self::hood::Hood;
 use self::look::Look;
+#[cfg(any(debug_assertions, test))]
 pub use self::look::background_cut;
 use self::safe::Safe;
 use self::texts::Text;
