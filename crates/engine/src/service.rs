@@ -3,6 +3,7 @@
 //! One thing happens at a time here, in the order it was asked for. Only replies are written
 //! elsewhere, and what comes of them comes in through the same queue.
 
+mod beginning;
 mod books;
 mod characters;
 mod chats;
@@ -83,13 +84,15 @@ const PAUSE: Duration = Duration::from_millis(400);
 /// Something the window wants done.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
-    /// Open the library in this folder, and the chat last used in it.
+    /// Open the library in this folder. Where there is nothing yet, one is made.
     OpenLibrary(PathBuf),
-    /// Copy a 3.x library, then open the copy.
+    /// Copy a 3.x library to where ours is, which nobody has put anything into yet, and open the copy.
     CopyLibrary {
         from: PathBuf,
         to: PathBuf,
     },
+    /// Take in what SillyTavern has in this folder.
+    ComeFromTavern(PathBuf),
     OpenChat(String),
     /// Open the chat last used with a character, by the name of their card's file, or a first one.
     GoTo(String),
@@ -167,6 +170,8 @@ pub enum Command {
     /// Look back at the replies of the chat on screen, and at one of them closely. `None` is enough
     /// of that.
     Inspect(Option<Look>),
+    /// Show in TokenTrail what was spent here, on whoever is on screen if anybody is.
+    Stats,
     /// Try again to write down what couldn't be.
     Save,
 }
@@ -224,6 +229,9 @@ pub enum Act {
 #[derive(Clone, Debug, Default)]
 pub struct View {
     pub library: Library,
+    /// Nobody is in the library. While that is `None` and there is nobody either, they are still being
+    /// read.
+    pub beginning: Option<Arc<Beginning>>,
     /// Every chat, the last one used first.
     pub chats: Arc<[ChatLine]>,
     /// Every character, by name.
@@ -272,14 +280,9 @@ pub struct View {
 pub enum Library {
     #[default]
     Opening,
-    /// There is none yet. `from_3x` is one that could be copied.
-    Missing {
-        root: PathBuf,
-        from_3x: Option<PathBuf>,
-    },
     /// Somebody moved it into this folder, and it can't be found there now.
     Away(PathBuf),
-    /// How far a copy is, from 0 to 1.
+    /// How far something is that nobody can do anything beside, from 0 to 1.
     Copying(f32),
     Open(PathBuf),
     Failed(Arc<str>),
@@ -291,6 +294,23 @@ pub struct ChatLine {
     pub chat: ChatSummary,
     pub character: Arc<Speaker>,
     pub state: State,
+    /// The first thing they say in their last reply, or nothing.
+    pub said: Arc<str>,
+}
+
+/// A library nobody is in yet, and nothing was ever said in.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Beginning {
+    /// The 3.x library on this Mac, which could come along.
+    pub from_3x: Option<Older>,
+}
+
+/// A 3.x library.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Older {
+    pub root: PathBuf,
+    /// How many characters and chats are in it, once they have been counted.
+    pub holds: Option<(usize, usize)>,
 }
 
 /// Whether anything is going on in a chat.
@@ -366,6 +386,8 @@ pub struct Folders {
     pub usage: Option<PathBuf>,
     /// Where to look for the library, for somebody who moves it.
     pub place: Option<Whereabouts>,
+    /// The library of 3.x, for somebody who has just begun.
+    pub older: Option<PathBuf>,
     pub outside: Outside,
 }
 
@@ -521,6 +543,8 @@ struct Service {
     trial: Option<(String, String)>,
     /// Where to look for the library.
     place: Option<Whereabouts>,
+    /// The library of 3.x, if there is one.
+    older: Option<PathBuf>,
     packing: Option<Packing>,
     /// The model last asked, with its connection still open.
     model: Option<Kept>,
@@ -578,6 +602,7 @@ impl Service {
             arrivals: 0,
             trial: None,
             place: folders.place,
+            older: folders.older,
             packing: None,
             model: None,
             stock: None,
@@ -678,11 +703,13 @@ impl Service {
     fn carry_out(&mut self, command: Command) -> library::Result<()> {
         match command {
             Command::OpenLibrary(root) => self.open_library(root)?,
-            Command::CopyLibrary { from, to } => self.copy_library(from, to)?,
+            Command::CopyLibrary { from, to } => self.copy_library(&from, to)?,
+            Command::ComeFromTavern(folder) => self.come_from_tavern(&folder)?,
             Command::OpenChat(id) => self.open_chat(&id)?,
             Command::GoTo(card) => self.go_to(&card)?,
             Command::NewChat(card) => self.new_chat(&card)?,
             Command::DeleteChat(id) => self.delete_chat(&id)?,
+            Command::Stats => self.open_stats(),
             Command::CloseChat => self.look_away(),
             Command::PlayAs(persona) => self.become_somebody(persona, true),
             Command::Chat { chat, act } => self.act(&chat, act)?,
@@ -727,36 +754,19 @@ impl Service {
         Ok(())
     }
 
-    fn copy_library(&mut self, from: PathBuf, to: PathBuf) -> library::Result<()> {
-        self.shared.show(|view| (view.library, view.problem) = (Library::Copying(0.0), None));
-        let shared = Arc::clone(&self.shared);
-        let mut shown = 0.0;
-        let copied = library::copy(&from, &to, |done| {
-            // Often enough to look smooth.
-            if done - shown >= 0.01 {
-                shown = done;
-                shared.show(|view| view.library = Library::Copying(done));
-            }
-        });
-        if let Err(error) = copied {
-            self.shared.show(|view| view.library = Library::Missing { root: to, from_3x: Some(from) });
-            return Err(error);
-        }
-        self.open_library(to)
-    }
-
     fn open_library(&mut self, root: PathBuf) -> library::Result<()> {
         self.close();
         let stock = match Stocked::new(root.clone()) {
+            Err(library::Error::NoLibrary(_)) if safe::home(self.place.as_ref(), &root) => {
+                library::Library::create(&root).and_then(|_| Stocked::new(root.clone()))
+            }
+            other => other,
+        };
+        let stock = match stock {
             Ok(stock) => stock,
             // It was moved there, so that is no reason to begin with another one.
             Err(library::Error::NoLibrary(_)) if !safe::home(self.place.as_ref(), &root) => {
                 self.shared.show(|view| view.library = Library::Away(root));
-                return Ok(());
-            }
-            Err(library::Error::NoLibrary(_)) => {
-                let from_3x = library::Library::from_3x();
-                self.shared.show(|view| view.library = Library::Missing { root, from_3x });
                 return Ok(());
             }
             Err(error) => {
@@ -765,8 +775,6 @@ impl Service {
             }
         };
         let background = Background::new(&stock.shelf.settings);
-        // The chat first: its words are what everybody is waiting for, and the list can follow.
-        let last = stock.chats.list()?.first().map(|chat| chat.id.clone());
         self.stock = Some(stock);
         let desk = self.desk();
         self.shared.show(|view| {
@@ -777,9 +785,6 @@ impl Service {
         self.show_gallery(None);
         self.fetch_background();
         self.unpack_presets()?;
-        if let Some(last) = last {
-            self.open_chat(&last)?;
-        }
         if let Some(stock) = &mut self.stock {
             stock.meet_everybody(&self.portraits)?;
             self.fetch_faces();

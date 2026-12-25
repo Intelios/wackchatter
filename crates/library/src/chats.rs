@@ -10,8 +10,8 @@ use wackchatter_story::js;
 
 use crate::{Error, Result, SCHEMA, bin, files};
 
-/// The two tables a transcript is kept in, as 3.3 makes them. Made-up libraries need them; a real
-/// one came with its own.
+/// The two tables a transcript is kept in, as 3.3 makes them, for a library that doesn't come from
+/// there.
 pub(crate) const TABLES: &str = "
     CREATE TABLE chats (
         id TEXT PRIMARY KEY, character_id TEXT, kind TEXT NOT NULL DEFAULT 'direct', title TEXT NOT NULL,
@@ -22,6 +22,7 @@ pub(crate) const TABLES: &str = "
         name TEXT NOT NULL, is_user INTEGER NOT NULL, is_system INTEGER NOT NULL, hidden_by TEXT, persona_id TEXT,
         swipe_id INTEGER NOT NULL DEFAULT 0, swipes TEXT NOT NULL, swipe_info TEXT NOT NULL,
         PRIMARY KEY (chat_id, id)) WITHOUT ROWID;
+    CREATE INDEX idx_chats_character ON chats(character_id, modified DESC);
     CREATE UNIQUE INDEX idx_messages_order ON messages(chat_id, position);
     CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     INSERT INTO meta VALUES ('schema_version', '18');";
@@ -46,6 +47,8 @@ pub struct ChatSummary {
     pub messages: usize,
     /// How its last message starts.
     pub last: String,
+    /// How the last thing starts that wasn't said by you, hidden messages left out.
+    pub reply: String,
 }
 
 impl Chats {
@@ -77,7 +80,10 @@ impl Chats {
             "SELECT id, character_id, title, created, modified,
                     (SELECT count(*) FROM messages WHERE chat_id = chats.id),
                     (SELECT substr(json_extract(swipes, '$[' || swipe_id || ']'), 1, 200)
-                       FROM messages WHERE chat_id = chats.id ORDER BY position DESC LIMIT 1)
+                       FROM messages WHERE chat_id = chats.id ORDER BY position DESC LIMIT 1),
+                    (SELECT substr(json_extract(swipes, '$[' || swipe_id || ']'), 1, 600)
+                       FROM messages WHERE chat_id = chats.id AND NOT is_user AND NOT is_system
+                      ORDER BY position DESC LIMIT 1)
                FROM chats WHERE kind = 'direct' ORDER BY modified DESC, id",
         )?;
         let rows = query.query_map([], |row| {
@@ -89,6 +95,7 @@ impl Chats {
                 modified: whole(row, 4)?,
                 messages: usize::try_from(row.get::<_, i64>(5)?).unwrap_or(0),
                 last: row.get::<_, Option<String>>(6)?.unwrap_or_default(),
+                reply: row.get::<_, Option<String>>(7)?.unwrap_or_default(),
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)

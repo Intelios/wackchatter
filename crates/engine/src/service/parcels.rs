@@ -61,15 +61,20 @@ impl Service {
                 Err(why) => refused.push(why),
             }
         }
-        if !arrived.is_empty() {
-            self.arrivals += 1;
-            let arrived = Arrived { number: self.arrivals, parcels: arrived.into() };
-            self.shared.show(|view| view.arrived = Some(Arc::new(arrived)));
-        }
+        self.arrive(arrived);
         if !refused.is_empty() {
             self.refuse(&refused.join(" "));
         }
         self.offer(None);
+    }
+
+    /// Tells what came into the library.
+    pub(super) fn arrive(&mut self, parcels: Vec<(Parcel, String)>) {
+        if !parcels.is_empty() {
+            self.arrivals += 1;
+            let arrived = Arrived { number: self.arrivals, parcels: parcels.into() };
+            self.shared.show(|view| view.arrived = Some(Arc::new(arrived)));
+        }
     }
 
     fn take_in_file(&mut self, kind: Parcel, file: &Path) -> Result<(), String> {

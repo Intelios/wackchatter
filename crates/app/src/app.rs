@@ -21,6 +21,7 @@ use crate::colors::Colors;
 use crate::dates::Dates;
 use crate::dots::Dots;
 use crate::drops::Drops;
+use crate::home::Home;
 use crate::inspect::Inspect;
 use crate::island::{Island, Notice};
 use crate::line::Line;
@@ -87,6 +88,8 @@ pub struct App {
     lit: Option<(Arc<str>, f64)>,
     /// It is on its way out.
     fades: bool,
+    /// What there is while no chat is.
+    pub home: Home,
     pub line: Line,
     pub island: Island,
     /// What stands beside the chat, and what somebody looks at there.
@@ -155,6 +158,7 @@ impl App {
             dots: None,
             lit: None,
             fades: false,
+            home: Home::default(),
             line: Line::default(),
             island: Island::default(),
             margin: Margin::default(),
@@ -228,6 +232,7 @@ impl App {
             self.seen = number;
             let (turns, bench, persona) = (self.turns, Arc::clone(&self.view.bench), self.persona_shown());
             self.show_at(view, tx.clock());
+            self.hand_on_keyboard(tx);
             let changes = self.margin.tool == Some(Tool::Preset) && self.view.bench.changes != bench.changes;
             if self.turns != turns || changes || self.persona_shown() != persona {
                 // Rune moves nothing on its own for news from another thread. Asked for motion and
@@ -316,6 +321,7 @@ impl App {
             if is.is_none() {
                 self.characters.forget_place();
             }
+            self.home.leave();
         } else if let (Some(is), Some(was)) = (&is, &was) {
             self.arrive(is, was);
         }
@@ -328,7 +334,9 @@ impl App {
             // Whatever was open in them is in another library.
             (self.preset, self.characters, self.reader) = Default::default();
             (self.lorebooks, self.memory, self.personas) = Default::default();
+            self.home = Home::default();
         }
+        self.tend_home();
         self.tend_line();
         self.tend_sheet();
         self.tend_island(&before, now);
@@ -346,9 +354,15 @@ impl App {
         self.close_edits();
         self.plan.show(self.view.chat.as_ref());
         self.tend_find();
+        self.wear_colors();
+    }
+
+    /// Has everything be in the colours of whoever is on screen.
+    pub fn wear_colors(&mut self) {
         let light = |speaker: &Arc<Speaker>| -> Vec<Rgb> { speaker.colors.aura.clone() };
-        let character = is.as_ref().map(|chat| light(&chat.character)).unwrap_or_default();
-        let you = match &is {
+        let chat = self.view.chat.as_ref();
+        let character = chat.map(|chat| &chat.character).or_else(|| self.host()).map(light).unwrap_or_default();
+        let you = match chat {
             Some(chat) => chat.persona.as_ref().map(light),
             // Without a chat you are whoever the next one begins with.
             None => self.somebody().map(|you| light(&you.who)),
@@ -429,11 +443,12 @@ impl App {
         match event.key {
             Key::Command('k') => self.turn_search(tx),
             Key::Command('f') => self.find_in_chat(tx),
+            Key::Command('H') => self.go_home(tx),
             Key::Command('g' | 'G') => self.find_next(!event.mods.shift, tx),
             Key::Command('=' | '+') => self.zoom_by(1, tx),
             Key::Command('-' | '_') => self.zoom_by(-1, tx),
             Key::Command('0') => self.zoom_by(0, tx),
-            _ => return false,
+            _ => return self.home_key(event, tx),
         }
         true
     }

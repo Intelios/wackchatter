@@ -28,6 +28,7 @@ mod reply;
 mod safe;
 mod service;
 mod sheet;
+mod stats;
 mod transcript;
 
 pub use background::Background;
@@ -42,8 +43,8 @@ pub use pieces::Pieces;
 pub use portrait::Portrait;
 pub use safe::{Care, Safe};
 pub use service::{
-    Act, Amend, Arrange, Change, ChatLine, Choose, Command, Desk, Engine, Folders, Leaf, Library, Outside, Picked,
-    Recast, Remember, Retell, Rules, Shelve, Sketching, State, Tried, Tune, View,
+    Act, Amend, Arrange, Beginning, Change, ChatLine, Choose, Command, Desk, Engine, Folders, Leaf, Library, Older,
+    Outside, Picked, Recast, Remember, Retell, Rules, Shelve, Sketching, State, Tried, Tune, View,
 };
 pub use sheet::{Fold, Notes, Reading, Sheet, Text, Update};
 pub use transcript::{

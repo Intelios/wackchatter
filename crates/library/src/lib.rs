@@ -6,7 +6,7 @@
 //!
 //! [`copy`](fn@copy) is how a 3.x library gets here. It writes only to the copy, and leaves a
 //! `wackchatter.json` in it, without which nothing here opens a library: a 3.x one can't be opened
-//! by mistake. [`renew`] fetches 3.x's once more and keeps what was written here since. It goes by
+//! by mistake. [`Library::create`] makes one with nobody in it. [`renew`] fetches 3.x's once more and keeps what was written here since. It goes by
 //! when things were changed, so whatever writes to a library has to leave a date behind that says so.
 
 mod backgrounds;
@@ -25,13 +25,14 @@ mod place;
 pub mod png;
 pub mod sample;
 mod settings;
+mod tavern;
 mod vault;
 mod zip;
 
 use std::path::{Path, PathBuf};
 
 pub use backgrounds::{BackgroundFile, PICTURES};
-pub use backup::{Copied, Kept, copy, renew};
+pub use backup::{Copied, Kept, begin_with, copy, count, renew};
 pub use bin::{Binned, read_chat, write_chat};
 use characters::Characters;
 pub use characters::{Character, CharacterFile};
@@ -46,6 +47,7 @@ pub use personas::Persona;
 use personas::Personas;
 pub use place::{Holds, Moved, Spot, Verdict, Whereabouts, inspect, relocate, warnings};
 pub use settings::{Job, Pick, Settings};
+pub use tavern::Tavern;
 pub use vault::backup_name;
 use wackchatter_story::js;
 use wackchatter_story::lore::Book;
@@ -82,6 +84,19 @@ impl Library {
         library.chats()?;
         backup::note_files(&library.root)?;
         Ok(library)
+    }
+
+    /// Makes one with nobody in it in `root`, which has to be new or empty.
+    pub fn create(root: impl Into<PathBuf>) -> Result<Self> {
+        let root = root.into();
+        backup::create(&root)?;
+        Self::open(root)
+    }
+
+    /// Whether nobody has been put into it yet, and nothing was ever said.
+    pub fn is_fresh(&self) -> Result<bool> {
+        let nobody = self.character_files()?.is_empty() && self.personas()?.is_empty();
+        Ok(nobody && self.chats()?.list()?.is_empty())
     }
 
     /// The 3.x library this one was copied from, and when that was in milliseconds since 1970.

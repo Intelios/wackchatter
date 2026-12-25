@@ -40,7 +40,8 @@ The designer's rule since 3.0: the app never holds a model back. It caps no repl
 | `cargo test --release -p wackchatter scroll_cost -- --ignored --nocapture` | What scrolling costs, frame by frame. `--profile quick` builds sooner and measures nearly the same. |
 | `RUNE_FRAME_LOG=frames.jsonl cargo run --profile quick -p wackchatter --features frame-log` | The real window, with what every frame of it took written to that file. |
 | `cargo run -p wackchatter -- --snap chat.png --scene chat --size 1680x1050 --settle` | A picture of a made-up chat, without a window. `--list-scenes` names the others. A release build doesn't have these flags. |
-| `cargo run -p wackchatter-library --example sample -- <folder>` | The made-up library, written to a folder. `--endless` adds the chat of 10,000 messages. |
+| `cargo test --release -p wackchatter home_cost -- --ignored --nocapture` | The same for Home, with the pointer going along the line. |
+| `cargo run -p wackchatter-library --example sample -- <folder>` | The made-up library, written to a folder. `--endless` adds the chat of 10,000 messages, `--village` enough people to fill Home. |
 | `rune bundle -p wackchatter --format app --sign-identity -` | The app to double-click, in `target/bundle`. |
 
 `WACKCHATTER_LIBRARY` points the app and the benchmarks at another library.
@@ -91,6 +92,21 @@ The whole chat is one list, and it has to stay as fast as it is. Run `scroll_cos
 - A field for prose says `spellcheck(theme.spells)`, which is somebody's to turn off. One for names, patterns or code says nothing.
 - A window in a test isn't in front until `window_focus(true)`, `frame` takes the length of a step, and what a test changes from outside goes through `window.update`. Tests can't see that something looks wrong: take a picture, and try the real window.
 
+## Home (`home.rs`)
+
+What there is while no chat is, and what the app opens on. The designer picked "The line-up" for it, and Welcome with it.
+
+- **Whoever was talked to last stands in front**, then everybody else who was, then those nobody has met, the newest first. It is made of the chats and people the engine lists (`lineup::line`), and says of a character what goes on in any of their chats.
+- **Only widths move.** A picture is cut once for an open strip and lies still behind it, so opening one never reads, scales or lays out a picture. Sizes are rounded up (`strip::STEP`), or dragging the window would cut every one of them again and again.
+- **One shade over a picture, never two.** Every layer costs the graphics chip as much as the strip is large: a second shade and a ground under each picture took a third of the frame. Run `home_cost` after changing a strip.
+- The gap before a strip belongs to it. Whoever goes along the line would point at nobody between any two otherwise, and all of them would close and open again.
+- The page has the colours of whoever is in front (`App::host`). Pointing at somebody else changes only their own strip.
+- The wings stay out wherever there is room beside the island. In a chat the first button is the way home, and ⇧⌘H is.
+- What isn't built yet is there, dimmed, and says so. Take its `later` away in `home/foot.rs` once it is.
+- **It never says that it is up to date** until something looks (step 11). The version stands at the bottom left, and what is said about updates goes beside it.
+- **Welcome is there while `View::beginning` is.** The engine makes an empty library by itself where there is none, and `beginning` says that nobody is in it. While that is `None` and there is nobody either, they are still being read, and nothing is drawn.
+- To look at Welcome, start the app with `HOME` set to an empty folder. With your own, it finds your 3.x library and counts what is in it.
+
 ## The service (`engine::service`)
 
 - **One thing happens at a time, in the order it was asked for.** Only replies are written elsewhere, and what comes of them comes in through the same queue. Several chats can be written in at once, whether anybody looks or not.
@@ -105,12 +121,15 @@ The whole chat is one list, and it has to stay as fast as it is. Run `scroll_cos
 - **A regex is compiled and run in the engine only,** the one somebody is typing included. The window hears whether it works and what came of it (`Rules`).
 - **Words are looked for in the engine** (`engine::find`), in the whole chat as it is drawn. A `Hit` names a message by its place and revision, so one that is out of date marks nothing. The marks are only painted: a row never changes its height for them.
 - **A summary is written in as many parts as its model needs,** and each is on the disk before the next one is paid for (`service/memory.rs`). It goes on when somebody leaves the chat. Nobody can ask for a reply there meanwhile.
+- What somebody says for a line on Home is `story::quote`: the first thing said aloud, never what is done.
 - What a model is asked that isn't a reply is an errand (`service/errands.rs`). It is stopped once nobody waits for it, and its tokens are written down like a reply's.
 - Presets and lorebooks are known by the name of their file: `library::named`.
 - Names are listed in a browser's order, accents included: `story::alphabet::Alphabetical`.
 - **`library::backup::renew` makes the copy of a 3.x library again** and keeps what was done here since. Files are merged by themselves (`backup/merge.rs`): the copy notes each one's date, so a file that differs from it was changed here, one that is newer there was changed there, and where both are true both stay. What lives inside `chats.db`, the settings, the keys, `unsaved.json` and the bin is brought by its `keep`, and something new in one of those has to be added there.
 - **Where the library is stands outside it** (`library::Whereabouts`, a note beside the usual folder; `WACKCHATTER_LIBRARY` wins over it). A move is whole in its new place before the note is written, and the old folder only goes after that. A library that isn't where the note says is `Library::Away`: never open or make another one in its stead.
 - **A deleted chat is a file in the bin** until somebody throws it out. A backup is a zip whose folder can be opened as a library; it takes a copy of `chats.db` through SQLite, never the file itself.
+- **Copying a 3.x library over a new one is `backup::begin_with`.** What somebody already did in the new one stays, as when it is brought up to date.
+- **SillyTavern's folder is found from anywhere in it** (`library::Tavern`): its root, `data`, somebody's folder in that, or an old `public`. Cards, presets and lorebooks come along, each through the same way in as a dropped file. Its chats, personas and regex scripts don't yet.
 - **In a folder that is synced, `chats.db` keeps no write-ahead log.** iCloud and the rest upload the two files apart.
 - Care for the library runs on the engine's own thread where nobody can do anything beside it (moving, renewing), and on another where they can (packing, measuring).
 - What couldn't be read of a chat's cast is told when it opens (`Cast::problems`, `Cast::lacks`).
@@ -248,4 +267,4 @@ These rules were checked against SillyTavern where they apply. Breaking one corr
 
 ## TokenTrail
 
-Usage goes to `~/.wackchatter/usage/v2/` as described in [the contract](docs/tokentrail-integration.md). TokenTrail reads these files and the library, and never writes to them. `library.json` and `runtime.json` beside it are 3.3's: leave them alone until 4.0 takes its place. With `WACKCHATTER_LIBRARY` set, nothing is written there, so set it for whatever is only a try.
+Usage goes to `~/.wackchatter/usage/v2/` as described in [the contract](docs/tokentrail-integration.md). Stats on Home opens it by its link (`engine::stats`). TokenTrail reads these files and the library, and never writes to them. `library.json` and `runtime.json` beside it are 3.3's: leave them alone until 4.0 takes its place. With `WACKCHATTER_LIBRARY` set, nothing is written there, so set it for whatever is only a try.

@@ -9,6 +9,7 @@ use wackchatter_library::{Character, CharacterFile, Persona, Settings};
 use wackchatter_story::card::{intro, named};
 use wackchatter_story::palette::Choice;
 use wackchatter_story::prompt::{PersonaPlace, Role};
+use wackchatter_story::quote::quote;
 use wackchatter_story::scene::SOMEBODY;
 use wackchatter_story::tokens::Counter;
 
@@ -16,8 +17,10 @@ use crate::open::{character, speaker};
 use crate::portrait::Portraits;
 use crate::transcript::Speaker;
 
-/// Enough of a description to find its first sentence in.
+/// Enough of a description to find its first sentence in, and of a greeting for what is said in it.
 const BEGINNING: usize = 1_000;
+/// How much of what somebody says is quoted, in letters.
+pub(crate) const QUOTE: usize = 150;
 /// How many personas are remembered as used last, as in 3.x.
 const RECENT: usize = 8;
 /// Where the strip behind somebody in the list is cut out of their portrait unless they say
@@ -32,6 +35,8 @@ pub struct Person {
     pub who: Arc<Speaker>,
     /// One line about them, or nothing.
     pub intro: Arc<str>,
+    /// The first thing they say to anybody, or nothing.
+    pub hello: Arc<str>,
     pub facts: Arc<Facts>,
     /// From one star to five, once somebody gave them any.
     pub rating: Option<u8>,
@@ -71,6 +76,8 @@ pub struct Facts {
     pub modified: Option<i64>,
     /// How the description starts, its macros as they are.
     beginning: String,
+    /// The same of the greeting.
+    greeting: String,
 }
 
 /// A persona.
@@ -129,6 +136,7 @@ impl Facts {
             linked: linked.filter(|name| !name.is_empty()).map(str::to_owned),
             modified: modified.and_then(since),
             beginning: beginning(card.text("description")).to_owned(),
+            greeting: beginning(card.text("first_mes")).to_owned(),
         }
     }
 }
@@ -146,8 +154,9 @@ impl Person {
         let settings = eyes.settings;
         let who = character(&card, name, eyes.portraits.known(&facts.path), settings);
         let intro = intro(&named(&facts.beginning, name, &eyes.you)).into();
+        let hello = quote(&facts.greeting, name, &eyes.you, QUOTE).into();
         let (rating, crop, colors) = (settings.rating(&card), settings.crop(&card), settings.character_color(&card));
-        Self { card, who, intro, facts, rating, crop, colors }
+        Self { card, who, intro, hello, facts, rating, crop, colors }
     }
 
     /// Whoever's card this file is, if it can be read. `before` is who they were when it was last
@@ -311,6 +320,7 @@ mod tests {
             card: "a.png".into(),
             who,
             intro: "".into(),
+            hello: "".into(),
             facts: Arc::new(facts),
             rating: None,
             crop: None,

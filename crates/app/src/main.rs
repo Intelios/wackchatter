@@ -15,6 +15,7 @@ mod dots;
 mod drops;
 mod faces;
 mod fonts;
+mod home;
 mod icons;
 mod inspect;
 mod island;
@@ -33,7 +34,6 @@ mod settings;
 #[cfg(test)]
 mod tests;
 mod theme;
-mod welcome;
 mod zoom;
 
 use std::time::Duration;
@@ -66,7 +66,8 @@ fn main() {
             let outside = Outside { early: true, ..Outside::default() };
             let place = Whereabouts::find();
             let root = place.as_ref().map(Whereabouts::root);
-            let folders = Folders { cache: Library::cache_root(), usage: Library::usage_root(), place, outside };
+            let (cache, usage, older) = (Library::cache_root(), Library::usage_root(), Library::from_3x());
+            let folders = Folders { cache, usage, place, older, outside };
             app.start(root, folders, wake);
         });
     }
@@ -120,6 +121,8 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
     // The keyboard gets to every button, and a press on one doesn't take the caret from where somebody writes.
     cx.web_focus();
     cx.keyboard_focus_only();
+    // Once what had the keyboard is gone nothing has it, or it would be some button far from there.
+    cx.no_focus_rescue();
     cx.help_look(popup::help(&app.look.theme));
     let (left, room) = app.margin.room(cx.window_width());
     let page = col().w(room).ml(left).h_full();
@@ -128,7 +131,7 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
             let messages = glides(chat::view(app, chat, cx), &app.margin.messages);
             page.child(messages).child(glides(line::view(app, chat, cx), &app.margin.line))
         }
-        None => page.child(welcome::view(app)),
+        None => page.child(home::view(app, cx)),
     };
     // Whatever comes and goes before it, it stays the same page, and isn't laid out and faded in anew.
     let page = page.key("page");

@@ -122,6 +122,7 @@ fn the_keyboard_gets_to_every_button() {
     // On from the composer, and around to the island, which brings its wings out.
     let island = ["Chats", "Model: up. Change it", "Switch persona", "Search everything"];
     for name in ["Send"].into_iter().chain(island).chain([
+        "Home",
         "Characters",
         "Lorebooks",
         "Personas",
@@ -220,7 +221,7 @@ fn the_island_stays_clear_of_the_buttons_that_close_the_window() {
     let left = |real: &Real, key: &str| real.place(key).expect("it is there")[0];
     // There is no room for it in the middle of what is left of the chat, and the left wing comes before it.
     let clear = |real: &Real, key: &str| {
-        let (wing, island) = (left(real, "Characters") - 8.0, left(real, key));
+        let (wing, island) = (left(real, "Home") - 8.0, left(real, key));
         assert!((wing - 92.0).abs() < 1.5 && island > wing + 50.0, "{wing} {island}");
     };
     clear(&real, "island at rest");

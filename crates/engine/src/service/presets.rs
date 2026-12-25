@@ -1,6 +1,6 @@
 //! What becomes of the presets: which is in use, what is changed of it, and what that would take.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::Value;
@@ -71,8 +71,14 @@ pub(super) struct Scales {
 }
 
 /// What a file that somebody picked is called, without its ending.
-fn stem(path: &std::path::Path) -> String {
+pub(super) fn stem(path: &Path) -> String {
     path.file_stem().unwrap_or_default().to_string_lossy().into_owned()
+}
+
+/// The preset in a file and what it is called, if there is one in it.
+pub(super) fn read_preset(path: &Path) -> library::Result<Option<(String, Preset)>> {
+    let text = std::fs::read_to_string(path).map_err(|error| Error::File { path: path.to_owned(), error })?;
+    Ok(js::parse(&text).ok().and_then(Preset::import).map(|preset| (stem(path), preset)))
 }
 
 impl Stocked {
@@ -170,13 +176,11 @@ impl Service {
                 }
             }
             Tune::Import(path) => {
-                let text = std::fs::read_to_string(&path).map_err(|error| Error::File { path: path.clone(), error })?;
-                let preset = js::parse(&text).ok().and_then(Preset::import);
-                let Some(preset) = preset else {
+                let Some((name, preset)) = read_preset(&path)? else {
                     self.refuse(&format!("There is no chat preset in {}.", stem(&path)));
                     return Ok(());
                 };
-                let name = stock.shelf.library.add_preset(&stem(&path), &preset)?;
+                let name = stock.shelf.library.add_preset(&name, &preset)?;
                 self.took_in(name, "Imported")?;
             }
             Tune::Delete => {

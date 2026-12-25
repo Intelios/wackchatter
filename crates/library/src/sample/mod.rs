@@ -5,6 +5,7 @@
 
 mod long;
 mod preset;
+mod village;
 
 use std::fs;
 use std::path::Path;
@@ -17,6 +18,7 @@ use wackchatter_story::js::date;
 use wackchatter_story::preset::Preset;
 
 pub use self::preset::{LONG_EVENINGS, preset};
+pub use self::village::village;
 use crate::{Error, Library, Result, backup, chats, png};
 
 /// A chat with the formatting a chat usually has.

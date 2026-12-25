@@ -7,14 +7,17 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
+use jiff::Timestamp;
 use rune::Tx;
 use wackchatter_engine::inspect::{Block, Change, Gone, Inspection, Line, Look, Mark, Outcome, Sheet, Sign, Source};
 use wackchatter_engine::memory::{Recap, Remembering};
 use wackchatter_engine::model::{Level, Own};
 use wackchatter_engine::models::sample::market;
+use wackchatter_engine::models::{Market, Running, Server};
 use wackchatter_engine::{
-    Act, Amend, Arrange, Cached, ChatLine, Command, Effect, Engine, Folders, Hang, Leaf, Live, Offer, Picked, Pictures,
-    Prompt, Reasoning, Recast, Row, Safe, Shelve, Sketching, Stage, State, Tome, Transcript, Tune, View,
+    Act, Amend, Arrange, Beginning, Cached, ChatLine, Command, Cut, Effect, Engine, Folders, Hang, Leaf, Live, Offer,
+    Older, Picked, Pictures, Prompt, Reasoning, Recast, Row, Safe, Shelve, Sketching, Stage, State, Tome, Transcript,
+    Tune, View,
 };
 use wackchatter_library::{Binned, Job, Library, Parcel, Spot, Verdict, sample};
 use wackchatter_story::js;
@@ -30,6 +33,7 @@ use wackchatter_story::snippets::Snippet;
 use crate::app::App;
 use crate::characters::cuts;
 use crate::chat::Part;
+use crate::home;
 use crate::margin::Tool;
 use crate::personas::Page;
 use crate::popup::{Pane, Popup};
@@ -246,7 +250,34 @@ pub const SCENES: &[Scene] = &[
         let sketch = Sketching { number: 1, card: "Mira Vale.png".into(), came: None };
         app.show(View { sketch: Some(Arc::new(sketch)), ..app.view.clone() });
     }),
-    ("no chat", |app| app.show(View { chat: None, ..read(sample::LAMP_ROOM, false) })),
+    ("home", |app| at_home(app, true)),
+    ("home, pointing", |app| {
+        at_home(app, true);
+        app.home.point_at("Orsolya Reed.png");
+    }),
+    ("home, meeting", |app| {
+        at_home(app, true);
+        app.meet("Hester Quill.png");
+    }),
+    ("home without cards", |app| {
+        at_home(app, true);
+        let gone = ["Mira Vale.png", "Dagny Holt.png"];
+        let mut view = app.view.clone();
+        view.people = view.people.iter().filter(|one| !gone.contains(&&*one.card)).cloned().collect();
+        app.show(view);
+        app.home.point_at("Dagny Holt.png");
+    }),
+    ("home of a few", |app| at_home(app, false)),
+    ("home beside characters", |app| {
+        at_home(app, true);
+        app.open_tool(Some(Tool::Characters), &mut Tx::default());
+    }),
+    ("all chats", |app| {
+        at_home(app, true);
+        app.search_chats(&mut Tx::default());
+    }),
+    ("welcome", |app| app.show(nobody(Some(64), true))),
+    ("welcome without anything", |app| app.show(nobody(None, false))),
     ("waiting", |app| app.show(arriving(Stage::Waiting))),
     ("thinking", |app| app.show(arriving(Stage::Thinking))),
     ("writing", |app| app.show(arriving(Stage::Writing))),
@@ -526,7 +557,7 @@ fn meet(app: &mut App, chat: &str) {
     let all = [folder("Harbour"), folder("Harbour/Night shift"), folder("Empty shelf"), place];
     let all = all.into_iter().chain([rate("Mira Vale.png", 5), rate("Orsolya Reed.png", 3), rate(ARCHIVIST, 4)]);
     let all = all.map(Command::Characters).chain([Command::Study(Some(ARCHIVIST.into()))]);
-    let (view, pictures) = read_with(chat, false, all, true);
+    let (view, pictures) = read_with(chat, false, all, Shown::Tools);
     app.pictures = Some(pictures);
     app.show(view);
 }
@@ -534,7 +565,7 @@ fn meet(app: &mut App, chat: &str) {
 /// A long chat that was summed up three times, with somebody who looks at that.
 fn recalling() -> View {
     let looks = [Command::Memory(true)];
-    read_from(sample::LONG, false, |root| sum_up(root).expect("a chat to sum up"), looks, false).0
+    read_from(sample::LONG, false, |root| sum_up(root).expect("a chat to sum up"), looks, Shown::Nowhere).0
 }
 
 pub fn sum_up(root: &Path) -> wackchatter_library::Result<()> {
@@ -594,7 +625,7 @@ fn looking(app: &mut App, effect: Effect) {
     let picks = Command::Set { place: "background".into(), value: "builtin:stormy-lighthouse".into() };
     app.margin.tool = Some(Tool::Settings);
     let picks = [picks, Command::Gallery(Hang::Pair(Some(effect)))];
-    let (view, pictures) = read_with(sample::LAMP_ROOM, false, picks, true);
+    let (view, pictures) = read_with(sample::LAMP_ROOM, false, picks, Shown::Tools);
     app.pictures = Some(pictures);
     app.show(view);
     app.open_chapter(Chapter::Look, &mut Tx::default());
@@ -796,21 +827,80 @@ fn arriving(stage: Stage) -> View {
 }
 
 /// A made-up library with this chat open, and everything about it ready.
+/// Home, with a whole village or only with those who are in the library anyway.
+fn at_home(app: &mut App, village: bool) {
+    let more = |root: &Path| {
+        if village {
+            sample::village(root).expect("a village")
+        }
+    };
+    let (mut view, pictures) = read_from(sample::LAMP_ROOM, false, more, [], Shown::Home);
+    view.chat = None;
+    // When somebody was last there, in hours, and what goes on.
+    let since = [
+        ("Mira Vale.png", 1, State::Quiet),
+        ("Fenna Moor.png", 2, State::Writing),
+        ("Orsolya Reed.png", 4 * 24 + 12, State::Quiet),
+        ("Dagny Holt.png", 9 * 24, State::Unread),
+        ("The Archivist.png", 11 * 24, State::Quiet),
+        ("Bettina Crane.png", 16 * 24, State::Quiet),
+        ("Emil and the dog.png", 33 * 24, State::Quiet),
+        ("Corin Ash.png", 40 * 24, State::Quiet),
+    ];
+    let mut chats: Vec<ChatLine> = view.chats.to_vec();
+    for (n, line) in chats.iter_mut().enumerate() {
+        let Some((_, hours, state)) = since.iter().find(|(card, ..)| line.chat.character == *card) else { continue };
+        line.state = *state;
+        line.chat.modified = Timestamp::now().as_millisecond() - hours * 3_600_000 - n as i64;
+        if line.chat.id != sample::LONG {
+            line.chat.title = "New chat".into();
+        }
+    }
+    chats.sort_by_key(|line| std::cmp::Reverse(line.chat.modified));
+    view.chats = chats.into();
+    app.pictures = Some(pictures);
+    app.show(view);
+}
+
+/// A library nobody is in yet, beside one of 3.x with so many characters, and with a server on this computer.
+fn nobody(older: Option<usize>, near: bool) -> View {
+    let root = PathBuf::from("/Users/you/Library/Application Support/WackChatter/Library");
+    let from_3x = older.map(|people| Older { root: "/Users/you/wackchatter/data".into(), holds: Some((people, 57)) });
+    let server =
+        |name: &str, running| Server { name: name.into(), address: "http://localhost:11434/v1".into(), running };
+    let nearby = if near { vec![server("Ollama", Running::Yes(3))] } else { Vec::new() };
+    View {
+        library: wackchatter_engine::Library::Open(root.clone()),
+        beginning: Some(Arc::new(Beginning { from_3x })),
+        safe: Arc::new(Safe { root, ..Safe::default() }),
+        market: Arc::new(Market { nearby, ..Market::default() }),
+        ..View::default()
+    }
+}
+
 fn read(chat: &str, endless: bool) -> View {
     read_after(chat, endless, [])
 }
 
 /// The same, once all of this was done.
 fn read_after(chat: &str, endless: bool, before: impl IntoIterator<Item = Command>) -> View {
-    read_with(chat, endless, before, false).0
+    read_with(chat, endless, before, Shown::Nowhere).0
 }
 
-/// The same, with the pictures on the cards or without.
+/// Where the pictures on the cards are seen.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shown {
+    Nowhere,
+    Tools,
+    Home,
+}
+
+/// The same, with the pictures on the cards.
 fn read_with(
     chat: &str,
     endless: bool,
     before: impl IntoIterator<Item = Command>,
-    portraits: bool,
+    portraits: Shown,
 ) -> (View, Arc<Pictures>) {
     read_from(chat, endless, |_| (), before, portraits)
 }
@@ -821,7 +911,7 @@ fn read_from(
     endless: bool,
     change: impl FnOnce(&Path),
     before: impl IntoIterator<Item = Command>,
-    portraits: bool,
+    portraits: Shown,
 ) -> (View, Arc<Pictures>) {
     // Tests draw several at once.
     static SCENES: AtomicU32 = AtomicU32::new(0);
@@ -853,18 +943,25 @@ fn read_from(
     }
     let pictures = Arc::clone(engine.pictures());
     let mut asked = 0;
-    for person in view.people.iter().filter(|_| portraits) {
-        for cut in cuts(person) {
-            pictures.get(&person.facts.path, person.facts.modified, cut);
-            asked += 1;
+    let mut cut = |path: &Path, changed: Option<i64>, cuts: Vec<Cut>| {
+        let cuts: HashSet<Cut> = cuts.into_iter().collect();
+        asked += cuts.len() as u64;
+        cuts.into_iter().for_each(|cut| _ = pictures.get(path, changed, cut));
+        // Only so many wait at once, and the rest are forgotten.
+        while pictures.made() < asked {
+            woken.recv_timeout(Duration::from_secs(30)).expect("the pictures never came");
         }
+    };
+    for person in view.people.iter() {
+        let cuts = match portraits {
+            Shown::Nowhere => Vec::new(),
+            Shown::Tools => cuts(person).collect(),
+            Shown::Home => home::cuts(person, view.people.len()),
+        };
+        cut(&person.facts.path, person.facts.modified, cuts);
     }
-    for hung in view.gallery.pictures.iter().filter(|_| portraits) {
-        pictures.get(&hung.path, hung.changed, background_cut());
-        asked += 1;
-    }
-    while pictures.made() < asked {
-        woken.recv_timeout(Duration::from_secs(30)).expect("the pictures never came");
+    for hung in view.gallery.pictures.iter().filter(|_| portraits == Shown::Tools) {
+        cut(&hung.path, hung.changed, vec![background_cut()]);
     }
     // It writes down what it still has to on its way out.
     drop(engine);

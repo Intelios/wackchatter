@@ -184,9 +184,12 @@ impl Service {
         stock.look_again(&self.portraits);
         let (people, cabinet) = (Arc::clone(&stock.people), Arc::new(stock.cabinet()));
         match self.lines() {
-            Ok(chats) => self.shared.show(|view| {
-                (view.people, view.cabinet, view.desk, view.chats) = (people, cabinet, desk, chats);
-            }),
+            Ok(chats) => {
+                self.shared.show(|view| {
+                    (view.people, view.cabinet, view.desk, view.chats) = (people, cabinet, desk, chats);
+                });
+                self.see_who_is_here();
+            }
             Err(error) => self.refuse(&error.to_string()),
         }
         if self.studied.is_some() {

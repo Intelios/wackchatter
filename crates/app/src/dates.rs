@@ -59,6 +59,50 @@ impl Dates {
         })
     }
 
+    /// The same as somebody would say it, for a chat that was left then. A night goes on until five in the morning, and
+    /// belongs to the day it began on.
+    pub fn words(&self, left: i64) -> Option<String> {
+        self.words_at(left, &Timestamp::now())
+    }
+
+    /// The same where there is hardly any room: a day is enough for what wasn't today.
+    pub fn brief(&self, left: i64) -> Option<String> {
+        self.words(left).map(|words| brief(&words))
+    }
+
+    fn words_at(&self, left: i64, now: &Timestamp) -> Option<String> {
+        /// How long a month and a year are.
+        const LONG: [f64; 2] = [30.44, 365.25];
+        if now.as_millisecond().saturating_sub(left) < 45 * 60_000 {
+            return Some("Just now".into());
+        }
+        let begun = |at: &Zoned| if at.hour() < 5 { at.date().yesterday() } else { Ok(at.date()) };
+        let at = self.at(left)?;
+        let (day, today) = (begun(&at).ok()?, begun(&now.to_zoned(self.zone.clone())).ok()?);
+        let part = match at.hour() {
+            5..12 => "morning",
+            12..17 => "afternoon",
+            17..21 => "evening",
+            _ => "night",
+        };
+        let days = (today - day).get_days();
+        let ago = |long: f64, one: &str, many: &str| match (f64::from(days) / long) as u32 {
+            ..2 => one.to_owned(),
+            count => format!("{count} {many} ago"),
+        };
+        Some(match days {
+            ..=0 if part == "night" => "Tonight".into(),
+            ..=0 => format!("This {part}"),
+            1 if part == "night" => "Late last night".into(),
+            1 => format!("Yesterday {part}"),
+            2..7 => format!("{} {part}", day.strftime("%A")),
+            7..14 => format!("Last {}", day.strftime("%A")),
+            14..28 => format!("{} weeks ago", days / 7),
+            28..365 => ago(LONG[0], "Last month", "months"),
+            _ => ago(LONG[1], "Last year", "years"),
+        })
+    }
+
     /// Only the time, whichever day it was.
     pub fn clock(&self, sent: i64) -> Option<String> {
         Some(self.at(sent)?.strftime(self.time("%-H:%M", "%-I:%M %p")).to_string())
@@ -92,6 +136,15 @@ impl Dates {
     }
 }
 
+fn brief(words: &str) -> String {
+    match words.split_once(' ') {
+        Some((day, "morning" | "afternoon" | "evening" | "night")) if day != "This" => day.to_owned(),
+        Some(("Last", day)) if day.ends_with("day") => "Last week".into(),
+        Some(("Late", _)) => "Last night".into(),
+        _ => words.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,6 +160,52 @@ mod tests {
         assert_eq!(said("2026-12-23T23:59:00[Europe/London]"), "Yesterday");
         assert_eq!(said("2026-12-20T21:10:00[Europe/London]"), "20 Dec");
         assert_eq!(ago("2026-12-20T21:10:00[Europe/London]", "en-US").as_deref(), Some("Dec 20"));
+    }
+
+    #[test]
+    fn a_chat_was_left_when_somebody_would_say_it_was() {
+        // The same moments as in 3.3's own test, on a Friday morning.
+        let now = "2026-11-06T10:30:00[Europe/London]".parse::<Zoned>().expect("a time");
+        let dates = Dates::new(&now, Some("en-GB"), true);
+        for (left, said) in [
+            ("2026-11-06T10:00", "Just now"),
+            ("2026-11-06T07:00", "This morning"),
+            ("2026-11-06T01:00", "Late last night"),
+            ("2026-11-05T23:00", "Late last night"),
+            ("2026-11-05T15:00", "Yesterday afternoon"),
+            ("2026-11-02T19:00", "Monday evening"),
+            ("2026-11-03T02:00", "Monday night"),
+            ("2026-10-28T12:00", "Last Wednesday"),
+            ("2026-10-20T12:00", "2 weeks ago"),
+            ("2026-10-13T12:00", "3 weeks ago"),
+            ("2026-09-25T12:00", "Last month"),
+            ("2026-07-01T12:00", "4 months ago"),
+            ("2025-11-20T12:00", "11 months ago"),
+            ("2025-06-01T12:00", "Last year"),
+            ("2023-06-01T12:00", "3 years ago"),
+        ] {
+            let left = sent(&format!("{left}:00[Europe/London]"));
+            assert_eq!(dates.words_at(left, &now.timestamp()).as_deref(), Some(said));
+        }
+        for (words, said) in [
+            ("This afternoon", "This afternoon"),
+            ("Tonight", "Tonight"),
+            ("Late last night", "Last night"),
+            ("Yesterday evening", "Yesterday"),
+            ("Wednesday night", "Wednesday"),
+            ("Last Wednesday", "Last week"),
+            ("Last month", "Last month"),
+            ("2 weeks ago", "2 weeks ago"),
+        ] {
+            assert_eq!(brief(words), said);
+        }
+        // It is still the same night after midnight.
+        let now = "2026-11-06T01:30:00[Europe/London]".parse::<Zoned>().expect("a time");
+        let dates = Dates::new(&now, Some("en-GB"), true);
+        let said = |left: &str| dates.words_at(sent(left), &now.timestamp()).expect("a time");
+        assert_eq!(said("2026-11-05T19:00:00[Europe/London]"), "This evening");
+        assert_eq!(said("2026-11-06T00:20:00[Europe/London]"), "Tonight");
+        assert_eq!(said("2026-11-05T01:20:00[Europe/London]"), "Late last night");
     }
 
     fn sent(when: &str) -> i64 {

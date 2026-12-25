@@ -1,6 +1,6 @@
 //! What becomes of the lorebooks: making them, working on their entries, and who asks for which.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
@@ -8,6 +8,7 @@ use wackchatter_library::{self as library, Error, Job};
 use wackchatter_story::js;
 use wackchatter_story::lore::{Book, Entry};
 
+use super::presets::stem;
 use super::{Library, Service};
 use crate::books::{Bookcase, OpenBook, Tome};
 
@@ -64,6 +65,14 @@ pub struct Leaf {
     pub entry: Option<u64>,
 }
 
+/// The lorebook in a file and what it is called, if there is one in it.
+pub(super) fn read_book(path: &Path) -> library::Result<Option<(String, Book)>> {
+    let text = std::fs::read_to_string(path).map_err(|error| Error::File { path: path.to_owned(), error })?;
+    let holds = |json: &Value| json.get("entries").is_some_and(|all| all.is_object() || all.is_array());
+    let name = stem(path);
+    Ok(js::parse(&text).ok().filter(holds).map(|json| (name.clone(), Book::read(&json, &name))))
+}
+
 /// What this thread knows of whoever reads them.
 #[derive(Default)]
 pub(super) struct Lectern {
@@ -95,14 +104,11 @@ impl Service {
                 self.take_in_book(&name)?;
             }
             Shelve::Import(path) => {
-                let text = std::fs::read_to_string(&path).map_err(|error| Error::File { path: path.clone(), error })?;
-                let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-                let holds = |json: &Value| json.get("entries").is_some_and(|all| all.is_object() || all.is_array());
-                let Some(json) = js::parse(&text).ok().filter(holds) else {
-                    self.refuse(&format!("There is no lorebook in {name}."));
+                let Some((name, book)) = read_book(&path)? else {
+                    self.refuse(&format!("There is no lorebook in {}.", stem(&path)));
                     return Ok(());
                 };
-                let name = stock.shelf.library.add_lorebook(&name, &Book::read(&json, &name))?;
+                let name = stock.shelf.library.add_lorebook(&name, &book)?;
                 self.take_in_book(&name)?;
             }
             Shelve::Export { book, to } => {
@@ -173,7 +179,7 @@ impl Service {
     }
 
     /// Looks which books there are.
-    fn count_books(&mut self) -> library::Result<()> {
+    pub(super) fn count_books(&mut self) -> library::Result<()> {
         let Some(stock) = &mut self.stock else { return Ok(()) };
         let names = stock.shelf.library.lorebooks()?;
         if *stock.books != *names {

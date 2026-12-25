@@ -97,8 +97,9 @@ fn a_version_is_the_same_person_until_it_is_its_own() {
     let red = Choice { colors: Some(vec![[255.0, 0.0, 0.0]]), aura: Treatment::Solid, speech: Treatment::Solid };
     recast(&desk, "wren", Recast::Color(red.clone()));
     until(&mut desk, "wren", |one| one.colors == red);
-    let speech = desk.window.view.chat.as_ref().unwrap().persona.as_ref().unwrap().colors.speech.clone();
-    assert_eq!(speech, Speech::Colors(vec![[255.0, 0.0, 0.0]]));
+    // The chat follows a moment later.
+    let speech = Speech::Colors(vec![[255.0, 0.0, 0.0]]);
+    desk.window.until_chat(|chat| chat.persona.as_ref().is_some_and(|you| you.colors.speech == speech));
 
     recast(&desk, "sea", Recast::Vary("wren".into()));
     let sea = until(&mut desk, "sea", |one| one.who.portrait.is_some());

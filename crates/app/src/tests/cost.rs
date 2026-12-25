@@ -6,8 +6,9 @@
 //! a library, the longest chats in that. Only counts and times are printed.
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
@@ -257,6 +258,11 @@ fn drag(window: &mut Window, up: bool) -> Stretch {
     dragged
 }
 
+fn config() -> HeadlessStepperConfig {
+    let config = HeadlessStepperConfig::default().size(WINDOW.0, WINDOW.1).scale(2.0).fps(FPS.into());
+    config.dark(true).gpu_timestamps(true)
+}
+
 #[test]
 #[ignore = "a benchmark; needs a GPU"]
 fn scroll_cost() {
@@ -266,13 +272,7 @@ fn scroll_cost() {
     if let Some(root) = std::env::var_os("WACKCHATTER_LIBRARY") {
         chats.extend(longest(Path::new(&root), &[]));
     }
-    let config = HeadlessStepperConfig::default()
-        .size(WINDOW.0, WINDOW.1)
-        .scale(2.0)
-        .fps(FPS.into())
-        .dark(true)
-        .gpu_timestamps(true);
-    let mut window = crate::window(crate::spec()).headless_stepper(config).expect("a GPU");
+    let mut window = crate::window(crate::spec()).headless_stepper(config()).expect("a GPU");
     window.step_frames(10).expect("frames");
 
     println!("\nms a frame: the middle one, 99 in 100, and the worst; for the graphics chip, on average");
@@ -313,5 +313,61 @@ fn scroll_cost() {
             kept &= beside(&mut window);
         }
     }
+    println!("{}", if kept { "all kept" } else { "some missed" });
+}
+
+/// Goes along the line at Home with the pointer, as somebody does who looks for whom to talk to.
+#[test]
+#[ignore = "a benchmark; needs a GPU"]
+fn home_cost() {
+    let made_up = tempfile::tempdir().expect("a folder");
+    sample::write(made_up.path(), false).expect("a made-up library");
+    sample::village(made_up.path()).expect("a village");
+    let root = std::env::var_os("WACKCHATTER_LIBRARY").map_or_else(|| made_up.path().to_owned(), PathBuf::from);
+    let (wake, woken) = channel();
+    let mut window = crate::window(crate::spec()).headless_stepper(config()).expect("a GPU");
+    let started = Instant::now();
+    window.update(|app, _| app.start(Some(root), Folders::default(), Arc::new(move || _ = wake.send(()))));
+    let mut first = None;
+    while !(window.state().is_home() && !window.state().view.people.is_empty() && !window.state().is_busy()) {
+        window.step_frame().expect("a frame");
+        if first.is_none() && !window.state().view.people.is_empty() {
+            first = Some(started.elapsed());
+        }
+        assert!(started.elapsed() < Duration::from_secs(20), "Home never came");
+        let _ = woken.recv_timeout(Duration::from_millis(2));
+    }
+    let [first, all] = [first.unwrap_or_default(), started.elapsed()].map(|took| took.as_secs_f64() * 1000.0);
+    println!("\neverybody after {first:.0} ms, their pictures after {all:.0} ms");
+    window.step_frames(60).expect("frames");
+
+    println!("ms a frame: the middle one, 99 in 100, and the worst; for the graphics chip, on average");
+    let mut kept = true;
+    let resting = Stretch::of(&mut window, |window, step| (0..60).for_each(|_| step(window, Input::None)));
+    kept &= resting.report("nothing moves");
+    for (what, seconds) in [("along the line", 3.0), ("along it, quickly", 0.8)] {
+        let along = Stretch::of(&mut window, |window, step| {
+            let frames = (seconds * FPS) as usize;
+            for frame in (0..frames).chain((0..frames).rev()) {
+                let x = 520.0 + (WINDOW.0 - 600.0) * frame as f32 / frames as f32;
+                step(window, Input::Pointer(x, 400.0));
+            }
+        });
+        kept &= along.report(what);
+    }
+    let meeting = Stretch::of(&mut window, |window, step| {
+        for _ in 0..4 {
+            window.update(|app, _| app.meet_somebody());
+            (0..40).for_each(|_| step(window, Input::None));
+        }
+    });
+    kept &= meeting.report("somebody new");
+    let tools = Stretch::of(&mut window, |window, step| {
+        for tool in [Some(Tool::Preset), None, Some(Tool::Characters), None] {
+            window.update(|app, tx| app.open_tool(tool, tx));
+            (0..50).for_each(|_| step(window, Input::None));
+        }
+    });
+    kept &= tools.report("a tool beside it");
     println!("{}", if kept { "all kept" } else { "some missed" });
 }

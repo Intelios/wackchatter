@@ -214,7 +214,7 @@ fn share(width: f32) -> (f32, bool) {
 }
 
 /// What the field of a chat is called.
-fn field(chat: &str) -> String {
+pub fn field(chat: &str) -> String {
     format!("write {chat}")
 }
 

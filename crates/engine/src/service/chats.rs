@@ -12,6 +12,7 @@ use wackchatter_story::chat::{Chat, Place, Sender};
 use wackchatter_story::js;
 use wackchatter_story::macros::{Variables, write_variables};
 use wackchatter_story::prompt::Kind;
+use wackchatter_story::quote::quote;
 use wackchatter_story::random::Random;
 use wackchatter_story::scene::SOMEBODY;
 use wackchatter_story::snippets::{self, Of};
@@ -23,7 +24,7 @@ use crate::cast::{Cast, Shelf, Wanted};
 use crate::ledger::Whose;
 use crate::model::{Model, Own};
 use crate::open::{Open, character};
-use crate::people::{Person, you};
+use crate::people::{Person, QUOTE, you};
 use crate::reply::{Asked, End, Writing, listen};
 use crate::transcript::{Drafted, Transcript, unique};
 
@@ -124,9 +125,12 @@ impl Service {
     }
 
     /// Shows the list of chats as it is now.
-    pub(super) fn list(&self) {
+    pub(super) fn list(&mut self) {
         match self.lines() {
-            Ok(lines) => self.shared.show(|view| view.chats = lines),
+            Ok(lines) => {
+                self.shared.show(|view| view.chats = lines);
+                self.see_who_is_here();
+            }
             Err(error) => self.refuse(&error.to_string()),
         }
     }
@@ -145,7 +149,8 @@ impl Service {
                 character(&chat.character, name, None, settings)
             });
             chat.last = named(&chat.last, &character.name, &you);
-            ChatLine { character, state, chat }
+            let said = quote(&std::mem::take(&mut chat.reply), &character.name, &you, QUOTE).into();
+            ChatLine { character, state, said, chat }
         };
         Ok(stock.chats.list()?.into_iter().map(line).collect())
     }

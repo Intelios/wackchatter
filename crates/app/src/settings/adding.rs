@@ -6,7 +6,7 @@ use std::sync::Arc;
 use rune::{Cursor, El, GrowthSpec, Key, KeyEvent, TextEdit, TextStyle, Tx, col, el, row, text};
 use wackchatter_engine::models::{Market, Running, Server, Vendor, kind_at};
 use wackchatter_engine::{Choose, Command};
-use wackchatter_library::{Connection, Kind};
+use wackchatter_library::{Connection, Job, Kind};
 
 use super::connections::{boxed, mark, short};
 use super::{heading, hint};
@@ -14,6 +14,7 @@ use crate::app::App;
 use crate::controls::{FIELD, QUICK, field, labelled, off, plain, scrolls, solid};
 use crate::icons::{self, icon};
 use crate::island::count;
+use crate::popup::Pane;
 use crate::theme::{Theme, body};
 
 /// Who most people have a key of.
@@ -82,6 +83,13 @@ impl App {
             // It may only be somewhere else than usual.
             self.add_from(None, &server.address, tx);
         }
+    }
+
+    /// Connects to one of those, and asks which of its models whoever comes should speak through.
+    pub fn speak_through(&mut self, server: &Server, tx: &mut Tx) {
+        let (name, address) = (server.name.to_string(), server.address.to_string());
+        self.make_connection(made(name, Kind::Compatible, address), "");
+        self.open_island(Pane::Model(Job::Chat), tx);
     }
 
     fn connect(&mut self) {

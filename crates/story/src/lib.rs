@@ -24,6 +24,7 @@ pub mod palette;
 pub mod passage;
 pub mod preset;
 pub mod prompt;
+pub mod quote;
 pub mod random;
 pub mod recap;
 pub mod regex;

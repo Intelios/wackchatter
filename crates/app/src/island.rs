@@ -489,6 +489,7 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
         island.size.fit(size, stand);
     }
     island.opened.set(if shape.is_open() { 1.0 } else { 0.0 });
+    app.spread_wings();
 
     let rest = island.rest.wear(rest(app).key(Shape::Rest.key()), shape == Shape::Rest);
     let writing = writing::view(app, shape == Shape::Writing).key(Shape::Writing.key());

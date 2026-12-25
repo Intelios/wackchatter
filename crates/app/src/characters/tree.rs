@@ -120,6 +120,7 @@ mod tests {
             card: format!("{name}.png").into(),
             who: Arc::new(Speaker { name: name.into(), ..Speaker::default() }),
             intro: "".into(),
+            hello: "".into(),
             facts: Arc::new(facts),
             rating,
             crop: None,

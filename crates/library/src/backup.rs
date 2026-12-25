@@ -9,12 +9,15 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 use serde_json::{Value, json};
-use wackchatter_story::{js, random::Random};
+use wackchatter_story::{js, preset::Preset, random::Random};
 
 use crate::vault::modified;
 use crate::{Error, Library, Result, SCHEMA, STAMP, chats, is_junk};
 
 mod merge;
+
+/// The preset a new library comes with.
+const DEFAULT: &str = "Default";
 
 /// What a copy holds, counted in the copy.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -39,6 +42,17 @@ pub fn copy(from: &Path, to: &Path, mut progress: impl FnMut(f32)) -> Result<Cop
         return Err(Error::NoLibrary(from.to_owned()));
     }
     let from = &fs::canonicalize(from).map_err(Error::file(from))?;
+    let parent = vacant(to)?;
+    if parent.starts_with(from) || from.starts_with(parent.join(to.file_name().unwrap_or_default())) {
+        return Err(Error::Overlapping);
+    }
+    let copied = assemble(&parent, to, |staging| fill(from, staging, &mut progress))?;
+    progress(1.0);
+    Ok(copied)
+}
+
+/// The folder a new library goes into. `to` itself has to be new or empty.
+fn vacant(to: &Path) -> Result<PathBuf> {
     match fs::read_dir(to) {
         Ok(entries) => {
             if entries.flatten().any(|entry| !is_junk(&entry.file_name())) {
@@ -50,30 +64,78 @@ pub fn copy(from: &Path, to: &Path, mut progress: impl FnMut(f32)) -> Result<Cop
     }
     let parent = to.parent().ok_or(Error::Overlapping)?;
     fs::create_dir_all(parent).map_err(Error::file(parent))?;
-    let parent = fs::canonicalize(parent).map_err(Error::file(parent))?;
-    if parent.starts_with(from) || from.starts_with(parent.join(to.file_name().unwrap_or_default())) {
-        return Err(Error::Overlapping);
-    }
+    fs::canonicalize(parent).map_err(Error::file(parent))
+}
 
+/// Puts a library together beside `to`, and gives it its name once it is whole.
+fn assemble<T>(parent: &Path, to: &Path, fill: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
     let name = to.file_name().unwrap_or_default().to_string_lossy();
     let staging = parent.join(format!(".{name}.copying"));
-    // Left by a copy that was interrupted. It has never been anybody's library.
+    // Left by one that was interrupted. It has never been anybody's library.
     remove_folder(&staging)?;
     fs::create_dir(&staging).map_err(Error::file(&staging))?;
-    let result = fill(from, &staging, &mut progress);
-    let copied = match result {
-        Ok(copied) => copied,
-        Err(error) => {
-            remove_folder(&staging).ok();
-            return Err(error);
+    let whole = fill(&staging).and_then(|whole| {
+        if to.exists() {
+            remove_folder(to)?;
         }
-    };
-    if to.exists() {
-        remove_folder(to)?;
+        fs::rename(&staging, to).map_err(Error::file(to))?;
+        Ok(whole)
+    });
+    if whole.is_err() {
+        remove_folder(&staging).ok();
     }
-    fs::rename(&staging, to).map_err(Error::file(to))?;
-    progress(1.0);
-    Ok(copied)
+    whole
+}
+
+/// Makes a library with nobody in it in `root`, which has to be new or empty.
+pub(crate) fn create(root: &Path) -> Result<()> {
+    let parent = vacant(root)?;
+    assemble(&parent, root, |root| {
+        for folder in ["characters", "personas/avatars", "presets", "lorebooks", "backgrounds", "backups"] {
+            let folder = root.join(folder);
+            fs::create_dir_all(&folder).map_err(Error::file(&folder))?;
+        }
+        let made = now();
+        // What the usage log knows it by.
+        let marker = json!({ "app": "wackchatter", "version": 1, "created": js::date(made) });
+        let database = Connection::open(root.join("chats.db"))?;
+        database.execute_batch(chats::TABLES)?;
+        database.close().map_err(|(_, error)| error)?;
+        let settings = json!({ "presetId": DEFAULT });
+        for (name, text) in [
+            (".wackchatter".to_owned(), format!("{marker:#}\n")),
+            // Nobody chose it, so it isn't noted as something that was.
+            ("settings.json".to_owned(), format!("{settings:#}\n")),
+            (format!("presets/{DEFAULT}.json"), Preset::default().to_json()),
+        ] {
+            crate::files::write(&root.join(name), text.as_bytes())?;
+        }
+        stamp(root, &Stamp { made, files: Some(dates(root)?), ..Stamp::default() })
+    })
+}
+
+/// Copies the 3.x library in `from` to `to`, where there may be a library already that nobody has put
+/// anybody into. What was done there, such as making a connection, stays.
+pub fn begin_with(from: &Path, to: &Path, progress: impl FnMut(f32)) -> Result<Copied> {
+    match Library::open(to) {
+        Ok(library) if library.is_fresh()? => {
+            let (copied, kept) = renew(from, to, progress)?;
+            // Everything that was in it is in the new one, and nobody ever used it.
+            remove_folder(&kept.before)?;
+            Ok(copied)
+        }
+        _ => copy(from, to, progress),
+    }
+}
+
+/// How many characters and chats there are in the 3.x library in `from`, which stays as it is.
+pub fn count(from: &Path) -> Result<(usize, usize)> {
+    let characters = Library { root: from.to_owned() }.character_files()?.len();
+    let folder = std::env::temp_dir().join(format!("wackchatter-count-{}-{}", std::process::id(), now()));
+    fs::create_dir(&folder).map_err(Error::file(&folder))?;
+    let counted = copy_database(&from.join("chats.db"), &folder.join("chats.db"));
+    remove_folder(&folder)?;
+    Ok((characters, counted?.0))
 }
 
 pub(crate) fn remove_folder(folder: &Path) -> Result<()> {
@@ -279,7 +341,9 @@ fn keep(here: &Library, fresh: &Library) -> Result<Kept> {
         ids.push(chat.id);
     }
     let still: HashSet<&str> = list.iter().map(|chat| &*chat.id).collect();
-    for (id, _) in there.iter().filter(|(id, modified)| **modified <= since && !still.contains(&***id)) {
+    // Nothing of theirs was ever in a library that isn't a copy, so nobody took it out.
+    let gone = there.iter().filter(|(id, modified)| **modified <= since && !still.contains(&***id));
+    for (id, _) in gone.filter(|_| old.from.is_some()) {
         theirs.remove(id)?;
     }
 
@@ -299,8 +363,9 @@ fn keep(here: &Library, fresh: &Library) -> Result<Kept> {
             crate::files::write(&to, &fs::read(&from).map_err(Error::file(&from))?)?;
         }
     }
-    let base = old.files.as_ref().unwrap_or(&NONE);
-    merge::bring(here.root(), fresh.root(), base, new.files.as_ref().unwrap_or(&NONE), &mut kept)?;
+    let mut base = old.files.clone().unwrap_or_default();
+    base.retain(|file, _| old.from.is_some() || here.root().join(file).exists());
+    merge::bring(here.root(), fresh.root(), &base, new.files.as_ref().unwrap_or(&NONE), &mut kept)?;
     stamp(fresh.root(), &Stamp { ours: ids, ..new })?;
     Ok(kept)
 }

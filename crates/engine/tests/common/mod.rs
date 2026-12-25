@@ -103,7 +103,7 @@ impl Home {
         let outside = Outside { almanac: Some(self.provider.address.clone()), nearby, ..Outside::default() };
         let at = |name: &str| Some(self.folder.path().join(name));
         let place = Some(Whereabouts::new(self.root(), at("library.json")));
-        Folders { cache: at("cache"), usage: at("home"), place, outside }
+        Folders { cache: at("cache"), usage: at("home"), place, older: None, outside }
     }
 
     pub fn root(&self) -> PathBuf {

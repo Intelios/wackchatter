@@ -11,8 +11,9 @@ use crate::theme::{Theme, body, display, mono};
 /// How tokens can be counted, as the settings have it and as people read it.
 const COUNTERS: [(&str, &str); 3] = [("auto", "Auto"), ("o200k_base", "o200k"), ("cl100k_base", "cl100k")];
 
-const NEWS: [&str; 5] = [
+const NEWS: [&str; 6] = [
     "An app of its own, with no server and no browser",
+    "A new Home, with everybody you talk to side by side",
     "A whole chat in one scroll, from its first message to its last",
     "Replies go on when you leave a chat, in several at once",
     "Every model’s real context, price and reasoning levels",

@@ -5,6 +5,7 @@ mod characters;
 mod common;
 mod cost;
 mod find;
+mod home;
 mod inspect;
 mod island;
 mod line;
@@ -224,7 +225,7 @@ fn the_list_of_chats_closes_on_escape_and_on_a_press_beside_it() {
 
 #[test]
 fn a_still_window_draws_nothing() {
-    for scene in ["chat", "ferry", "unfolded"] {
+    for scene in ["chat", "ferry", "unfolded", "home of a few", "welcome"] {
         assert!(!window(scene, (1680.0, 1050.0)).animating(), "{scene} goes on moving");
     }
 }

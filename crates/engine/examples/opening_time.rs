@@ -5,7 +5,7 @@
 use std::sync::mpsc::channel;
 use std::time::Instant;
 
-use wackchatter_engine::{Command, Engine, Folders, View};
+use wackchatter_engine::{Command, Engine, Folders, Library, View};
 use wackchatter_library::Whereabouts;
 
 fn main() {
@@ -27,8 +27,8 @@ fn main() {
 
     let start = Instant::now();
     engine.send(Command::OpenLibrary(root));
-    until(&|view| view.chat.is_some());
-    println!("first chat ready after {:.1?}", start.elapsed());
+    until(&|view| matches!(view.library, Library::Open(_)));
+    println!("open after {:.1?}", start.elapsed());
     let view = until(&|view| !view.chats.is_empty());
     println!("{} chats listed after {:.1?}", view.chats.len(), start.elapsed());
 

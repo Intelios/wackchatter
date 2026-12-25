@@ -20,6 +20,11 @@ macro_rules! icons {
 }
 
 icons! { "1.7";
+    HOME: r#"<path d="M4 11 12 4l8 7"/><path d="M6 9.5V20h12V9.5"/>"#;
+    RETURN: r#"<path d="M19 5.5v5a3 3 0 0 1-3 3H5"/><path d="m9 9.5-4 4 4 4"/>"#;
+    STUDIO: r#"<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 10h16M10 10v10"/>"#;
+    ARENA: r#"<path d="M6 4l6 6 6-6M6 20l6-6 6 6"/><path d="M4 12h16"/>"#;
+    STATS: r#"<path d="M5 19V11M10 19V5M15 19v-6M20 19V8"/>"#;
     CHEVRON_DOWN: r#"<path d="m7 10 5 5 5-5"/>"#;
     CHEVRON_UP: r#"<path d="m7 14 5-5 5 5"/>"#;
     CHEVRON_LEFT: r#"<path d="m14 6-6 6 6 6"/>"#;

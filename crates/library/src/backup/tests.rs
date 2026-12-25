@@ -326,3 +326,61 @@ fn a_copy_from_before_files_were_noted_is_renewed_as_well() {
     renew(&both.from, &both.to, |_| ()).unwrap();
     assert_eq!(library.presets().unwrap(), ["New"]);
 }
+
+#[test]
+fn a_new_library_has_nobody_in_it() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("deep/Library");
+    let library = Library::create(&root).unwrap();
+    assert!(library.is_fresh().unwrap() && library.origin().is_none());
+    assert_eq!(
+        (library.presets().unwrap(), library.settings().unwrap().preset()),
+        (vec![DEFAULT.into()], Some(DEFAULT))
+    );
+    assert!(library.preset(DEFAULT).unwrap().is_some());
+    assert!(library.identity().starts_with("20"), "it goes by when it was made");
+    assert_eq!(fs::read_dir(root.parent().unwrap()).unwrap().count(), 1);
+    assert!(matches!(Library::create(&root), Err(Error::NotEmpty(_))));
+
+    // It works as any other does.
+    let mut chats = library.chats().unwrap();
+    let chat = sample::write(&folder.path().join("sample"), false).unwrap().chats().unwrap();
+    let chat = chat.get(sample::LAMP_ROOM).unwrap().unwrap();
+    chats.create(&chat).unwrap();
+    assert_eq!(chats.get(&chat.id).unwrap().unwrap(), chat);
+    assert!(!library.is_fresh().unwrap());
+}
+
+#[test]
+fn an_old_library_can_come_into_a_new_one() {
+    let folder = tempfile::tempdir().unwrap();
+    let from = original(folder.path());
+    let before = contents(&from);
+    fs::write(from.join("presets/Default.json"), Preset::default().to_json() + " ").unwrap();
+    assert_eq!(count(&from).unwrap(), (3, 4));
+    fs::remove_file(from.join("presets/Default.json")).unwrap();
+    assert!(before == contents(&from), "counting changes nothing");
+
+    // Somebody has made a connection already, and picked a model on it.
+    let to = folder.path().join("Library");
+    let library = Library::create(&to).unwrap();
+    let mut settings = library.settings().unwrap();
+    settings.set("zoom", 1.2);
+    settings.note_key("mine");
+    library.save_settings(&settings).unwrap();
+    library.set_key("mine", Key::new("sk-1").as_ref()).unwrap();
+    fs::remove_file(to.join("presets/Default.json")).unwrap();
+
+    let copied = begin_with(&from, &to, |_| ()).unwrap();
+    assert_eq!((copied.chats, copied.characters), (4, 3));
+    let library = Library::open(&to).unwrap();
+    assert_eq!(library.chats().unwrap().list().unwrap().len(), 4, "none of them was deleted here");
+    let settings = library.settings().unwrap();
+    assert_eq!((settings.preset(), settings.zoom()), (Some(sample::LONG_EVENINGS), 1.2));
+    assert_eq!(library.key("mine").unwrap().unwrap().reveal(), "sk-1");
+    assert_eq!(library.origin().unwrap().0, fs::canonicalize(&from).unwrap());
+    assert_eq!(fs::read_dir(folder.path()).unwrap().count(), 2, "and nothing is left of the new one");
+
+    // Once somebody is in it, nothing goes over it.
+    assert!(matches!(begin_with(&from, &to, |_| ()), Err(Error::NotEmpty(_))));
+}

@@ -16,8 +16,8 @@ use crate::background::built_in;
 use crate::kept::{Kept, Stamp};
 use crate::portrait::size;
 
-/// How many bytes of them are held on to: several screens of a list.
-const ROOM: usize = 32 << 20;
+/// How many bytes of them are held on to: Home, and several screens of a list.
+const ROOM: usize = 64 << 20;
 /// Whoever goes through a long list quickly leaves this many behind to be read, and no more.
 const WAITING: usize = 24;
 /// Each of them can need a hundred megabytes for a moment.
@@ -190,7 +190,8 @@ impl Pictures {
                 };
                 key
             };
-            let made = read(&key, self.kept.as_ref()).map_or(Made::Nothing, Made::Picture);
+            let (picture, keep) = read(&key, self.kept.as_ref());
+            let made = picture.clone().map_or(Made::Nothing, Made::Picture);
             {
                 let mut state = self.state();
                 state.made += 1;
@@ -199,6 +200,10 @@ impl Pictures {
                 state.make_room();
             }
             (self.wake)();
+            // Nobody waits for this. Without it the next run is a little slower, and that is all.
+            if let (Some(keep), Some(picture)) = (keep, picture) {
+                keep(&picture);
+            }
         }
     }
 
@@ -238,24 +243,30 @@ impl State {
     }
 }
 
-fn read((path, _, cut): &Key, kept: Option<&Kept>) -> Option<Pixels> {
+/// Writes a picture down for the next run.
+type Keeping<'a> = Box<dyn FnOnce(&Pixels) + 'a>;
+
+fn read<'a>((path, _, cut): &Key, kept: Option<&'a Kept>) -> (Option<Pixels>, Option<Keeping<'a>>) {
     // A background that comes with the app is in the app, and never on the disk.
     if let Some(bytes) = path.to_str().and_then(built_in) {
-        return cut.make(bytes).ok();
+        return (cut.make(bytes).ok(), None);
     }
-    let at = Stamp::of(path)?;
+    let Some(at) = Stamp::of(path) else { return (None, None) };
     let kept = kept.filter(|_| cut.strip);
     if let Some((about, picture)) = kept.and_then(|kept| kept.get(path, at))
         && about.get("cut") == Some(&cut.write())
     {
-        return Some(picture);
+        return (Some(picture), None);
     }
-    let picture = cut.make(&std::fs::read(path).ok()?).ok()?;
-    if let Some(kept) = kept {
-        // Without it the next run is a little slower, and that is all.
-        let _ = kept.put(path, at, Map::from_iter([("cut".to_owned(), cut.write())]), &picture);
-    }
-    Some(picture)
+    let picture = std::fs::read(path).ok().and_then(|bytes| cut.make(&bytes).ok());
+    let (path, cut) = (path.clone(), cut.write());
+    let keep = kept.map(|kept| {
+        let keep = move |picture: &Pixels| {
+            let _ = kept.put(&path, at, Map::from_iter([("cut".to_owned(), cut)]), picture);
+        };
+        Box::new(keep) as Keeping<'a>
+    });
+    (picture, keep)
 }
 
 #[cfg(test)]
@@ -325,20 +336,22 @@ mod tests {
         assert!(pictures.get(&path, Some(1), strip).is_some() && kept() == first);
         pictures.get(&path, Some(1), Cut::strip([10.0, 5.0], 90.0));
         woken();
-        assert_ne!(kept(), first);
         pictures.stop();
+        assert_ne!(kept(), first);
     }
 
     #[test]
     fn there_is_only_so_much_room() {
         let mut state = State::default();
         let large = || Made::Picture(Pixels::from_rgba(1024, 1024, vec![0; 4 << 20]));
-        for n in 0..10_u64 {
+        for n in 0..20_u64 {
             state.cuts.insert((PathBuf::from(n.to_string()), None, Cut::whole(1.0)), (large(), 100 - n));
         }
         state.make_room();
         let mut left: Vec<String> = state.cuts.keys().map(|(path, ..)| path.display().to_string()).collect();
         left.sort();
-        assert_eq!(left, ["0", "1", "2", "3", "4", "5", "6", "7"]);
+        let mut newest: Vec<String> = (0..16).map(|n| n.to_string()).collect();
+        newest.sort();
+        assert_eq!(left, newest);
     }
 }

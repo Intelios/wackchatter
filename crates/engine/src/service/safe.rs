@@ -12,6 +12,7 @@ use wackchatter_story::js;
 
 use super::{Library, Service, Shared, Step, now};
 use crate::safe::{Care, Safe};
+use crate::stats;
 
 /// The backup that is being made.
 pub(super) struct Packing {
@@ -25,8 +26,12 @@ pub(super) enum Found {
     /// How large a library is, and its bin.
     Size(PathBuf, Option<(u64, usize)>, Vec<Binned>),
     Verdict(String, Verdict),
+    /// How many characters and chats are in the library of 3.x.
+    Older(PathBuf, (usize, usize)),
     /// A backup is done, or why it isn't.
     BackedUp(library::Result<()>),
+    /// Nobody here knows what to do with a link to TokenTrail.
+    NoTokenTrail,
 }
 
 impl Service {
@@ -92,6 +97,19 @@ impl Service {
         let _ = std::thread::Builder::new().name("survey".into()).spawn(look);
     }
 
+    /// Asks for TokenTrail elsewhere: it can take a while to start.
+    pub(super) fn open_stats(&self) {
+        let (Some(stock), steps) = (&self.stock, self.steps.clone()) else { return };
+        let character = self.shared.look(|view| view.chat.as_ref().map(|chat| chat.card.to_string()));
+        let link = stats::link(&stock.identity, character.as_deref());
+        let ask = move || {
+            if !stats::open(&link) {
+                let _ = steps.send(Step::Found(Found::NoTokenTrail));
+            }
+        };
+        let _ = std::thread::Builder::new().name("stats".into()).spawn(ask);
+    }
+
     /// The bin has something new in it. Whoever has seen it wants to see that.
     pub(super) fn binned(&self) {
         if self.shared.look(|view| view.safe.bin.is_some()) {
@@ -110,6 +128,10 @@ impl Service {
             Found::Verdict(typed, verdict) => {
                 self.change_safe(|safe| safe.verdict = Some(Arc::new((typed, verdict))));
             }
+            Found::Older(root, holds) => self.counted(&root, holds),
+            Found::NoTokenTrail => self.refuse(
+                "TokenTrail isn’t on this Mac, or is too old to know WackChatter. It is at github.com/Intelios/TokenTrail.",
+            ),
             Found::BackedUp(result) => {
                 self.packing = None;
                 self.change_safe(|safe| safe.backing_up = None);
@@ -285,7 +307,7 @@ impl Service {
 }
 
 /// Shows how far something is that nobody can do anything beside.
-fn shows(shared: &Arc<Shared>) -> impl FnMut(f32) + use<> {
+pub(super) fn shows(shared: &Arc<Shared>) -> impl FnMut(f32) + use<> {
     shared.show(|view| (view.library, view.problem) = (Library::Copying(0.0), None));
     let (shared, mut shown) = (Arc::clone(shared), 0.0);
     move |done| {

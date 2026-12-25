@@ -1,13 +1,13 @@
 //! A reply arriving, and what can be done with the messages there are.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use serde_json::{Value, json};
-use wackchatter_engine::{Command, Live, Row, Stage, Transcript, View};
+use wackchatter_engine::{Command, Folders, Live, Row, Stage, Transcript, View};
 use wackchatter_library::sample::LAMP_ROOM;
 use wackchatter_story::prompt::Kind;
 
@@ -178,15 +178,20 @@ impl Real {
     pub fn prepared(chat: &str, settings: &Value, size: (f32, f32), change: impl FnOnce(&Path)) -> Self {
         let home = Home::new(settings);
         change(&home.root());
-        let (wake, woken) = channel();
-        let mut app = App::new();
-        app.start(Some(home.root()), home.folders(), Arc::new(move || _ = wake.send(())));
-        app.send(Command::OpenChat(chat.into()));
-        let window = crate::ending(crate::spec().with_init(move || app)).headless_runtime(size, Env::new(true, 2.0));
-        let mut real = Self { window, home, woken };
+        let mut real = Self::begun(home.root(), home, |folders| folders, size);
+        real.window.state.send(Command::OpenChat(chat.into()));
         real.until(|app| app.view.chat.as_ref().is_some_and(|open| *open.chat == *chat));
         real.draw(30);
         real
+    }
+
+    /// As it is when somebody opens the app: on the library in this folder, and in no chat.
+    pub fn begun(root: PathBuf, home: Home, change: impl FnOnce(Folders) -> Folders, size: (f32, f32)) -> Self {
+        let (wake, woken) = channel();
+        let mut app = App::new();
+        app.start(Some(root), change(home.folders()), Arc::new(move || _ = wake.send(())));
+        let window = crate::ending(crate::spec().with_init(move || app)).headless_runtime(size, Env::new(true, 2.0));
+        Self { window, home, woken }
     }
 
     pub fn draw(&mut self, frames: usize) {

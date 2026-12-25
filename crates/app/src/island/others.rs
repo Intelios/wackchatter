@@ -1,6 +1,8 @@
 //! Other chats that something goes on in: a portrait each, with a ring that goes out from it while a
 //! reply is written, and a dot once there is one to read.
 
+use std::sync::Arc;
+
 use rune::{Beat, Cursor, Easing, El, LoopSpec, Sequence, Tx, el, row, text};
 use wackchatter_engine::{ChatLine, State};
 
@@ -20,11 +22,13 @@ const PING: &[Beat] =
 /// All of them, after a line that sets them apart. Pressing one goes there.
 pub fn view(app: &App) -> Option<El> {
     let theme = &app.look.theme;
-    let others = &app.island.others;
+    let line = |id: &str| app.view.chats.iter().find(|line| line.chat.id == id);
+    // Home says it of whoever stands in the line there.
+    let elsewhere = |id: &&Arc<str>| line(id).is_some_and(|line| !app.is_in_line(&line.chat.character));
+    let others: Vec<&Arc<str>> = app.island.others.iter().filter(elsewhere).collect();
     if others.is_empty() {
         return None;
     }
-    let line = |id: &str| app.view.chats.iter().find(|line| line.chat.id == id);
     let faces = others.iter().filter_map(|id| line(id)).take(SHOWN).map(|line| {
         let what = if line.state == State::Writing { "is writing" } else { "has something new" };
         let what = format!("{} {what} · {}", line.character.name, line.chat.title);

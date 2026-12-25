@@ -85,3 +85,15 @@ fn it_opens_as_a_library() {
     assert_eq!(settings.regex_scripts().len(), 2);
     assert!(library.background("harbour.png").is_some() && library.background("../settings.json").is_none());
 }
+
+#[test]
+fn a_village_moves_in() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let library = write(folder.path(), false).expect("a library");
+    village(folder.path()).expect("more people");
+    assert_eq!(library.character_files().expect("cards").len(), 12);
+    let chats = library.chats().expect("a database").list().expect("chats");
+    let fenna = chats.iter().find(|chat| chat.character == "Fenna Moor.png").expect("a chat with Fenna");
+    assert_eq!((fenna.messages, fenna.title.as_str()), (84, "New chat"));
+    assert!(fenna.reply.contains("The one behind it is."));
+}

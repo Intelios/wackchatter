@@ -97,6 +97,8 @@ pub struct Margin {
     pub messages: Live<[f32; 2]>,
     pub line: Live<[f32; 2]>,
     pub island: Live<[f32; 2]>,
+    /// The same of Home, which fills all the room there is.
+    pub home: Live<[f32; 2]>,
     /// How much there is of the line between the chat and the tool.
     line_down: Live<f32>,
     apart: Apart,
@@ -115,7 +117,16 @@ impl Default for Margin {
     fn default() -> Self {
         let there = || Live::new([0.0, 0.0]);
         let line_down = Live::new(1.0);
-        Self { tool: None, wide: false, messages: there(), line: there(), island: there(), line_down, apart: Apart::No }
+        Self {
+            tool: None,
+            wide: false,
+            messages: there(),
+            line: there(),
+            island: there(),
+            home: there(),
+            line_down,
+            apart: Apart::No,
+        }
     }
 }
 
@@ -199,6 +210,10 @@ impl App {
         let (before, stood) = (self.margin.room(window), self.island.middle(self.stand()));
         change(&mut self.margin);
         let (after, stands) = (self.margin.room(window), self.island.middle(self.stand()));
+        if window == 0.0 {
+            // Nothing was ever drawn.
+            return;
+        }
         // Everything is laid out for its new place at once, and only moves there: a chat whose lines broke anew in
         // every frame would be a lot to look at, and a lot to work out.
         let begins = |(left, room), widest| left + column(room, widest).0;
@@ -206,6 +221,7 @@ impl App {
         self.margin.messages.snap(from(COLUMN));
         self.margin.line.snap(from(crate::line::WIDEST));
         self.margin.island.snap([stood - stands, 0.0]);
+        self.margin.home.snap([before.0 - after.0, 0.0]);
         self.margin.apart = Apart::Set;
         self.wake();
     }
@@ -216,7 +232,7 @@ impl App {
         match margin.apart {
             Apart::No => {}
             Apart::Drawn(at) if tx.clock() > at => {
-                for from in [&margin.messages, &margin.line, &margin.island] {
+                for from in [&margin.messages, &margin.line, &margin.island, &margin.home] {
                     from.set([0.0, 0.0]);
                 }
                 margin.line_down.set(1.0);

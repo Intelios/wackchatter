@@ -210,9 +210,11 @@ fn a_long_book_only_draws_what_is_seen() {
     // One far down stays in sight, beside it and once it is closed.
     real.window.update(|app, _| app.turn_entry(Some(400)));
     real.until_book(|open| open.entry == Some(400));
+    real.draw(10);
     assert!(real.has_button("Place 400") && !real.has_button("Place 0"));
     real.click("Close the entry");
     real.until_book(|open| open.entry.is_none());
+    real.draw(10);
     assert!(real.has_button("Place 400") && !real.has_button("Place 0"));
 
     // Carried one down with the keyboard.

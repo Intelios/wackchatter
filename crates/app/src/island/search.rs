@@ -1,5 +1,6 @@
 //! The island opened on anything at all, by its name. ⌘K gets there from anywhere.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use rune::{Cx, El, Icon, Key, KeyEvent, TextEdit, Tx};
@@ -25,11 +26,14 @@ pub struct Search {
     edit: TextEdit,
     /// The one Return opens.
     hot: usize,
+    /// Only chats are looked for, and all of them are there.
+    chats: bool,
 }
 
 /// Something that can be gone to.
 struct Found<'a> {
-    kind: &'static str,
+    /// What it is, or when it was.
+    kind: Cow<'static, str>,
     label: String,
     about: String,
     /// More words it answers to.
@@ -65,6 +69,28 @@ impl App {
         tx.focus_when_shown(FIELD, false);
     }
 
+    /// The same among the chats alone, every one of them.
+    pub fn search_chats(&mut self, tx: &mut Tx) {
+        self.search(tx);
+        self.island.search.chats = true;
+    }
+
+    /// Every chat, the last one used first.
+    fn all_chats(&self) -> impl Iterator<Item = Found<'_>> {
+        let dates = self.dates.borrow();
+        self.view.chats.iter().map(move |line| Found {
+            kind: dates.words(line.chat.modified).unwrap_or_default().into(),
+            label: line.character.name.clone(),
+            about: match line.chat.title.trim() {
+                "" | "New chat" => line.said.to_string(),
+                title => title.to_owned(),
+            },
+            words: "",
+            sign: Sign::Face { who: &line.character, yours: false },
+            to: To::Chat(line.chat.id.clone()),
+        })
+    }
+
     /// Everything there is, the likeliest first.
     fn places(&self) -> impl Iterator<Item = Found<'_>> {
         let view = &self.view;
@@ -79,7 +105,7 @@ impl App {
             }
         }
         let people = people.into_iter().map(|person| Found {
-            kind: "Character",
+            kind: "Character".into(),
             label: person.who.name.clone(),
             about: person.intro.to_string(),
             words: "",
@@ -89,7 +115,7 @@ impl App {
         // Chats with whoever is on screen, before those with others.
         let (near, far): (Vec<_>, Vec<_>) = view.chats.iter().partition(|line| Some(&*line.chat.character) == here);
         let chats = near.into_iter().chain(far).map(|line| Found {
-            kind: "Chat",
+            kind: "Chat".into(),
             label: line.chat.title.clone(),
             about: format!("{} · {}", line.character.name, count(line.chat.messages, "message")),
             words: "",
@@ -97,7 +123,7 @@ impl App {
             to: To::Chat(line.chat.id.clone()),
         });
         let tools = Tool::all().filter(|tool| self.has(*tool)).map(|tool| Found {
-            kind: "Tool",
+            kind: "Tool".into(),
             label: tool.name().to_owned(),
             about: String::new(),
             words: "",
@@ -105,7 +131,7 @@ impl App {
             to: To::Tool(tool),
         });
         let settings = self.settings().map(|Entry { place, label, about, words, sign }| Found {
-            kind: "Setting",
+            kind: "Setting".into(),
             label: label.into_owned(),
             about: about.to_owned(),
             words,
@@ -113,7 +139,7 @@ impl App {
             to: To::Setting(place),
         });
         let personas = by_use(&view.desk.personas, &view.desk.recent).into_iter().map(|one| Found {
-            kind: "Persona",
+            kind: "Persona".into(),
             label: one.title(),
             about: one.intro.to_string(),
             words: "",
@@ -127,6 +153,10 @@ impl App {
     /// the ones that only mention it.
     fn found(&self) -> Vec<Found<'_>> {
         let wanted = self.island.search.edit.text.trim().to_lowercase();
+        let chats = self.island.search.chats;
+        if chats && wanted.is_empty() {
+            return self.all_chats().collect();
+        }
         if wanted.is_empty() {
             let here = self.view.chat.as_ref().map(|chat| &*chat.card);
             let near = |found: &Found<'_>| match &found.to {
@@ -153,9 +183,12 @@ impl App {
                 rest.contains(&wanted).then_some(2)
             }
         };
-        let mut found: Vec<_> = self.places().filter_map(|found| Some((rank(&found)?, found))).collect();
+        let all: Box<dyn Iterator<Item = Found<'_>>> =
+            if chats { Box::new(self.all_chats()) } else { Box::new(self.places()) };
+        let mut found: Vec<_> = all.filter_map(|found| Some((rank(&found)?, found))).collect();
         found.sort_by_key(|(rank, _)| *rank);
-        found.into_iter().map(|(_, found)| found).take(SHOWN).collect()
+        let most = if chats { usize::MAX } else { SHOWN };
+        found.into_iter().map(|(_, found)| found).take(most).collect()
     }
 
     fn search_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -199,7 +232,12 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
     let search = &app.island.search;
     let found = app.found();
     let hot = search.hot.min(found.len().saturating_sub(1));
-    let field = field(&search.edit, FIELD, "Search everything", "Jump to a character, chat, persona or tool", theme)
+    let (label, hint) = if search.chats {
+        ("Search your chats", "Who with, or what it is called")
+    } else {
+        ("Search everything", "Jump to a character, chat, persona or tool")
+    };
+    let field = field(&search.edit, FIELD, label, hint, theme)
         .controls("list")
         .on_edit(|app: &mut App| &mut app.island.search.edit)
         .on_input_key(|app: &mut App, event: &KeyEvent, tx: &mut Tx| app.search_key(event, tx))
@@ -214,7 +252,7 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
             Sign::Icon(icon) => sign(icon, theme),
         };
         let to = found.to.clone();
-        let option = option(before, &found.label, &found.about, Some(end(found.kind, theme)), theme)
+        let option = option(before, &found.label, &found.about, Some(end(&*found.kind, theme)), theme)
             .key(format!("{to:?}"))
             .role("option")
             .label(found.label.clone())
