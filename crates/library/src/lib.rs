@@ -9,6 +9,7 @@
 //! by mistake. [`Library::create`] makes one with nobody in it. [`renew`] fetches 3.x's once more and keeps what was written here since. It goes by
 //! when things were changed, so whatever writes to a library has to leave a date behind that says so.
 
+mod arena;
 mod backgrounds;
 mod backup;
 mod bin;
@@ -32,6 +33,7 @@ mod zip;
 
 use std::path::{Path, PathBuf};
 
+pub use arena::Arena;
 pub use backgrounds::{BackgroundFile, PICTURES};
 pub use backup::{Copied, Kept, begin_with, copy, count, renew};
 pub use bin::{Binned, read_chat, write_chat};
@@ -50,7 +52,7 @@ pub use place::{Holds, Moved, Spot, Verdict, Whereabouts, inspect, relocate, war
 pub use sessions::SessionFolder;
 use sessions::Sessions;
 pub use sessions::older::Older;
-pub use settings::{Job, Pick, Settings, Thinks};
+pub use settings::{ArenaSettings, Contender, Cue, Job, Pick, Settings, Thinks};
 pub use tavern::Tavern;
 pub use vault::backup_name;
 use wackchatter_story::card::Card;

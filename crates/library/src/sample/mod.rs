@@ -3,6 +3,7 @@
 //! Tests, screenshots and benchmarks need chats that use every kind of formatting and chats of
 //! every length, and nobody's real ones belong in this repository.
 
+mod arena;
 mod long;
 mod preset;
 mod village;
@@ -17,6 +18,7 @@ use wackchatter_story::chat::{Chat, Message, Sender, Swipe};
 use wackchatter_story::js::date;
 use wackchatter_story::preset::Preset;
 
+pub use self::arena::arena;
 pub use self::preset::{LONG_EVENINGS, preset};
 pub use self::village::village;
 use crate::{Error, Library, Result, backup, chats, png};

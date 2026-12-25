@@ -27,6 +27,8 @@ pub enum Error {
     InUse,
     /// Somebody else saved the chat, or deleted it, since it was read.
     Changed,
+    /// This match of a tournament is over already.
+    Played,
     /// Something else has the name already. `what` is what the two are.
     Taken {
         what: &'static str,
@@ -77,6 +79,7 @@ impl std::fmt::Display for Error {
                  WackChatter and try again.",
             ),
             Self::Changed => f.write_str("Another WackChatter changed this chat in the meantime. Open it again to go on."),
+            Self::Played => f.write_str("This match has been played already."),
             Self::Taken { what, name } => write!(f, "There is a {what} called “{name}” already."),
             Self::IntoItself(name) => write!(f, "“{name}” can't go into itself."),
             Self::NoName(name) => write!(f, "“{name}” can't be the name of a file."),

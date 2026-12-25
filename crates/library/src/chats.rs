@@ -56,6 +56,10 @@ impl Chats {
         &self.database
     }
 
+    pub(crate) fn database_mut(&mut self) -> &mut Connection {
+        &mut self.database
+    }
+
     pub(crate) fn open(root: &Path) -> Result<Self> {
         let path = root.join("chats.db");
         let database = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
@@ -212,11 +216,12 @@ impl Chats {
         Ok(query.query_map([character], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Has every chat with a character know them by their new file. Nobody went on with any of them, so
-    /// they stay where they are in the list, and whoever has one open can still save it.
+    /// Has every chat with a character know them by their new file, and every round that was played with
+    /// them. Nobody went on with any of the chats, so they stay where they are in the list, and whoever has
+    /// one open can still save it.
     pub fn follow(&mut self, from: &str, to: &str) -> Result<()> {
         self.database.execute("UPDATE chats SET character_id = ?2 WHERE character_id = ?1", [from, to])?;
-        Ok(())
+        self.arena()?.follow(from, to)
     }
 
     /// Writes the whole database into a new file, as it is at this moment.
@@ -307,7 +312,7 @@ pub(crate) fn schema(database: &Connection) -> Result<Option<i64>> {
 }
 
 /// JavaScript wrote these numbers, and now and then wrote one as a fraction.
-fn whole(row: &Row<'_>, column: usize) -> rusqlite::Result<i64> {
+pub(crate) fn whole(row: &Row<'_>, column: usize) -> rusqlite::Result<i64> {
     row.get::<_, i64>(column).or_else(|_| row.get::<_, f64>(column).map(|n| n as i64))
 }
 

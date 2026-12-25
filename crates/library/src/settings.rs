@@ -6,6 +6,7 @@
 //! It also says which settings were made here, and not in the 3.x it was copied from. Those stay
 //! when the copy is renewed.
 
+mod arena;
 mod characters;
 mod colors;
 mod models;
@@ -19,6 +20,7 @@ use wackchatter_story::prompt::Guidance;
 use wackchatter_story::regex::Script;
 use wackchatter_story::{js, lore};
 
+pub use self::arena::{ArenaSettings, Contender, Cue};
 pub use self::models::{Job, Pick, Thinks};
 use crate::{Error, Result, files};
 

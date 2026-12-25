@@ -1,5 +1,5 @@
 //! Writes the made-up library to a folder of its own, to try the app on:
-//! `cargo run -p wackchatter-library --example sample -- <folder> [--endless] [--village]`, and then
+//! `cargo run -p wackchatter-library --example sample -- <folder> [--endless] [--village] [--arena]`, and then
 //! `WACKCHATTER_LIBRARY=<folder> cargo run -p wackchatter`.
 
 use wackchatter_library::sample;
@@ -15,7 +15,11 @@ fn main() {
     let more: Vec<String> = args.collect();
     let wants = |what: &str| more.iter().any(|arg| arg == what);
     let written = sample::write(&folder, wants("--endless"))
-        .and_then(|_| if wants("--village") { sample::village(&folder) } else { Ok(()) });
+        .and_then(|library| if wants("--village") { sample::village(&folder).map(|()| library) } else { Ok(library) })
+        .and_then(|library| {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+            if wants("--arena") { sample::arena(&library, now.as_millis() as i64) } else { Ok(()) }
+        });
     match written {
         Ok(()) => println!("Written to {}.", folder.display()),
         Err(error) => eprintln!("{error}"),

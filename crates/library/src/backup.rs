@@ -220,7 +220,7 @@ pub(crate) struct Stamp {
     pub made: i64,
     /// The files as they were in that one. Whatever is different here was done here.
     pub files: Option<Dates>,
-    /// The chats that were kept from the copy before this one.
+    /// The chats, rounds and tournaments that were kept from the copy before this one.
     pub ours: Vec<String>,
     /// The files of characters who were given another name here: what each was called there, and is here.
     pub names: BTreeMap<String, String>,
@@ -380,7 +380,7 @@ fn keep(here: &Library, fresh: &Library) -> Result<Kept> {
     let since = old.made;
     let ours: HashSet<&str> = old.ours.iter().map(String::as_str).collect();
 
-    let (mine, mut theirs) = (here.chats()?, fresh.chats()?);
+    let (mut mine, mut theirs) = (here.chats()?, fresh.chats()?);
     let list = mine.list()?;
     let there: HashMap<String, i64> = theirs.list()?.into_iter().map(|chat| (chat.id, chat.modified)).collect();
     let (mut kept, mut ids) = (Kept::default(), Vec::new());
@@ -410,6 +410,8 @@ fn keep(here: &Library, fresh: &Library) -> Result<Kept> {
     for (id, _) in gone.filter(|_| old.from.is_some()) {
         theirs.remove(id)?;
     }
+
+    ids.extend(mine.arena()?.bring(&mut theirs.arena()?, old.from.is_some().then_some(since), &ours)?);
 
     let mut settings = fresh.settings()?;
     settings.keep(&here.settings()?);

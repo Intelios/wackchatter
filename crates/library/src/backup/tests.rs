@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 
+use wackchatter_story::arena::Round;
+use wackchatter_story::arena::bracket::{Bracket, Match};
 use wackchatter_story::chat::{Chat, Sender};
 
 use super::*;
@@ -429,4 +431,61 @@ fn an_old_library_can_come_into_a_new_one() {
 
     // Once somebody is in it, nothing goes over it.
     assert!(matches!(begin_with(&from, &to, |_| ()), Err(Error::NotEmpty(_))));
+}
+
+#[test]
+fn a_renewed_copy_keeps_the_rounds_and_tournaments_of_both() {
+    let folder = tempfile::tempdir().unwrap();
+    let (from, to) = (folder.path().join("theirs"), folder.path().join("ours"));
+    let there = sample::write(&from, false).unwrap();
+    sample::arena(&there, now() - 1000).unwrap();
+    copy(&from, &to, |_| ()).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(5));
+
+    let at = |root: &Path| Library::open(root).unwrap().chats().unwrap();
+    let (rounds, cups) = {
+        let mut chats = at(&to);
+        let arena = chats.arena().unwrap();
+        (arena.rounds().unwrap(), arena.tournaments().unwrap())
+    };
+    // One more match in the one that isn't over, in the place that is next.
+    let play = |root: &Path, id: &str, left_won: bool| {
+        let mut chats = at(root);
+        let mut arena = chats.arena().unwrap();
+        let cup = arena.tournaments().unwrap().into_iter().find(|cup| cup.id == cups[1].id).unwrap();
+        let next = Bracket::of(&cup).next().map(|slot| (slot.stage, slot.place)).unwrap();
+        let one =
+            Match { id: id.into(), created: now(), stage: next.0, place: next.1, left_won, ..cup.matches[0].clone() };
+        arena.add_match(&cup.id, &one).unwrap();
+    };
+    let round = |root: &Path, id: &str| {
+        let round = Round { id: id.into(), created: now(), ..Round::clone(&rounds[0]) };
+        at(root).arena().unwrap().add_round(&round).unwrap();
+    };
+    round(&to, "here");
+    round(&from, "there");
+    at(&to).arena().unwrap().remove_contender("tune").unwrap();
+    at(&to).arena().unwrap().remove_tournament(&cups[0].id).unwrap();
+    play(&to, "ours", true);
+
+    let left = rounds.iter().filter(|round| round.mark("tune").is_none()).count();
+    let state = || {
+        let mut chats = at(&to);
+        let arena = chats.arena().unwrap();
+        let rounds = arena.rounds().unwrap();
+        let new: Vec<_> = rounds.iter().map(|round| &*round.id).filter(|id| ["here", "there"].contains(id)).collect();
+        assert_eq!(new, ["here", "there"]);
+        let cups = arena.tournaments().unwrap().into_iter().map(|cup| (cup.name, cup.matches.len()));
+        (rounds.len(), cups.collect::<Vec<_>>())
+    };
+    for time in 0..2 {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        renew(&from, &to, |_| ()).unwrap();
+        assert_eq!(state(), (left + 2, vec![("After the storm".into(), 2)]), "time {time}");
+    }
+    // Now 3.x goes on with the same tournament.
+    play(&from, "theirs", false);
+    renew(&from, &to, |_| ()).unwrap();
+    let twice = vec![("After the storm".into(), 2), ("After the storm (from WackChatter 4)".into(), 2)];
+    assert_eq!(state(), (left + 2, twice));
 }
