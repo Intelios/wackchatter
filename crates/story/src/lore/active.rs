@@ -17,6 +17,7 @@ use super::{Book, Entry, position};
 use crate::chat::Message;
 use crate::js;
 use crate::prompt::{Injection, Role};
+use crate::random::Dice;
 use crate::tokens::Counter;
 
 /// Where a book comes from.
@@ -441,25 +442,9 @@ fn one_of_each_group(
     losers
 }
 
-/// The numbers 3.3 rolls lore with (mulberry32), so a chat keeps what it had there.
-///
-/// Every number taken moves on the ones after it. So none is taken where the answer is known, or
-/// an entry that always comes in would change what another book picks.
-struct Dice(u32);
-
+/// Every number taken moves on the ones after it. So none is taken where the answer is known, or an
+/// entry that always comes in would change what another book picks.
 impl Dice {
-    fn new(seed: &str) -> Self {
-        Self(js::hash(seed).max(1))
-    }
-
-    /// The next one, from 0 up to but not including 1.
-    fn roll(&mut self) -> f64 {
-        self.0 = self.0.wrapping_add(0x6d2b_79f5);
-        let mut t = (self.0 ^ self.0 >> 15).wrapping_mul(1 | self.0);
-        t = t.wrapping_add((t ^ t >> 7).wrapping_mul(61 | t)) ^ t;
-        f64::from(t ^ t >> 14) / 4_294_967_296.0
-    }
-
     /// Whether an entry that comes in only some of the time does now.
     fn allows(&mut self, entry: &Entry) -> bool {
         let chance = entry.number("probability");

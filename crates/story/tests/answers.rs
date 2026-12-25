@@ -1,8 +1,16 @@
 //! The port against 3.3 itself. `tools/answers/run.ts` asked 3.3's code these questions and wrote
 //! down what it said. With `ANSWERS`, the questions come from another folder.
 
+use std::sync::Arc;
+
 use serde_json::{Value, json};
 use wackchatter_story::alphabet::Alphabetical;
+use wackchatter_story::arena::bracket::{Bracket, Match, Tournament, matches_in, shuffle, stages};
+use wackchatter_story::arena::merges::Merges;
+use wackchatter_story::arena::ratings::{Line, Move, Replay, Row};
+use wackchatter_story::arena::{
+    Mark, Record, Round, Side, Usage, Verdict, figures, intervals, ladder, pairing, series,
+};
 use wackchatter_story::card::openings::Openings;
 use wackchatter_story::card::reading::{self, Hits};
 use wackchatter_story::card::{Card, intro, sheet};
@@ -762,5 +770,223 @@ fn a_recap_is_asked_for_the_same_way() {
         let theirs = (answer["fits"] == true)
             .then(|| (answer["sent"].clone(), answer["total"].clone(), answer["dropped"].clone()));
         same("a recap", &ours, &theirs)
+    });
+}
+
+fn ids(value: &Value) -> Vec<Arc<str>> {
+    texts(value).into_iter().map(Into::into).collect()
+}
+
+/// The rounds `tools/answers/run.ts` asked about, put together as it does.
+fn fought(rounds: &Value) -> Vec<Arc<Round>> {
+    let round = |(at, round): (usize, &Value)| {
+        let word = |of: usize| round[of].as_str().unwrap();
+        let side = |who: usize, words: usize, used: &Value| Side {
+            contender: word(who).into(),
+            model: format!("model-{}{}", word(who), if at % 7 == 0 { "-new" } else { "" }).into(),
+            provider: "openrouter".into(),
+            text: vec!["word"; round[words].as_u64().unwrap() as usize].join("\n ").into(),
+            usage: used.is_array().then(|| Usage {
+                connection: if at % 5 == 0 { "free" } else { "paid" }.into(),
+                read: used[0].as_u64(),
+                written: used[1].as_u64(),
+                ..Usage::default()
+            }),
+        };
+        Arc::new(Round {
+            id: format!("r{at}").into(),
+            created: round[0].as_i64().unwrap(),
+            card: ["ada.png", "bo.png", "cy.png"][round[1].as_u64().unwrap() as usize].into(),
+            cue: "Hi.".into(),
+            left: side(2, 5, &round[7]),
+            right: side(3, 6, &round[8]),
+            verdict: Verdict::read(word(4)).unwrap(),
+        })
+    };
+    // Whoever reads them says in which order they were played, and not where they stand.
+    let mut rounds: Vec<_> = rounds.as_array().unwrap().iter().enumerate().map(round).collect();
+    rounds.reverse();
+    rounds
+}
+
+#[test]
+fn an_arena_comes_to_the_same() {
+    let record = |record: Record| json!([record.wins, record.losses, record.ties]);
+    let with = |mut list: Value, more: Value| {
+        list.as_array_mut().unwrap().extend(more.as_array().unwrap().iter().cloned());
+        list
+    };
+    let price = |connection: &str, model: &str| {
+        let read = model.len() as f64;
+        (connection != "free").then_some((read, read * 4.0))
+    };
+    let short = |number: f64| js::json_number((number * 1e9).round() / 1e9);
+    let upset = |upset: &figures::Upset| {
+        let (winner, loser) = upset.sides();
+        json!([upset.number, *winner.contender, *loser.contender, upset.gap])
+    };
+    ask("histories", "arena", |answer| {
+        let links = answer["merged"].as_object().unwrap();
+        let merges = Merges::new(links.iter().map(|(from, to)| (from.as_str(), to.as_str().unwrap())));
+        let (rounds, collapsed) = merges.view(&fought(&answer["rounds"]));
+        let mut pool = ids(&answer["pool"]);
+        let places: Vec<Arc<str>> = pool.clone();
+        pool.retain(|id| merges.is_own(id));
+        let replay = Replay::new(&rounds, &pool);
+        let rows = &replay.rows;
+        let marks = |marks: Vec<Mark>| -> String {
+            marks
+                .iter()
+                .map(|mark| match mark {
+                    Mark::Won => 'w',
+                    Mark::Lost => 'l',
+                    Mark::Tie => 't',
+                    Mark::Bad => 'b',
+                })
+                .collect()
+        };
+        let [left, right, verdict] = [0, 1, 2].map(|at| answer["preview"][at].as_str().unwrap());
+        let (mine, theirs) = replay.preview(left, right, Verdict::read(verdict).unwrap());
+        let went = |Move { before, after }| json!([before, after]);
+        let cards = ids(&answer["cards"]);
+        let draw =
+            pairing::draw(&pool, &cards, answer["cues"].as_u64().unwrap() as usize, &rounds, text(answer, "seed"));
+        let mut bands: Vec<_> =
+            intervals::intervals(&rounds).into_iter().map(|(id, band)| json!([*id, band.low, band.high])).collect();
+        let mut theirs_bands = answer["bands"].as_array().unwrap().clone();
+        [&mut bands, &mut theirs_bands].into_iter().for_each(|bands| bands.sort_by_key(|band| band.to_string()));
+        let met = figures::Matchups::of(&rounds);
+        let lately = figures::lately(&replay, answer["now"].as_i64().unwrap()).map(|lately| {
+            let everybody: Vec<_> = lately
+                .everybody
+                .iter()
+                .map(|sat| with(json!([*sat.contender, sat.change]), record(sat.record)))
+                .collect();
+            json!({ "everybody": everybody, "upset": lately.upset.as_ref().map(upset) })
+        });
+        let votes = figures::Votes::of(&replay.rounds);
+        let spend = figures::spend(&rounds, price);
+        let everybody = ["a1", "b2", "c3", "d4", "e5", "f6", "07", "18", "29", "gone", "g0"];
+        let own: Vec<_> = everybody.into_iter().filter(|id| merges.is_own(id)).collect();
+        let row = |row: &Row| {
+            let start = with(json!([*row.contender, *row.model, row.rating]), record(row.record));
+            with(start, json!([row.record.rejected, row.provisional]))
+        };
+        let line = |line: &Line| line.points.iter().map(|point| [point.rating, point.change]).collect::<Vec<_>>();
+        let versus = |a: &Row, b: &Row| {
+            let met = met.between(&a.contender, &b.contender);
+            with(record(met), json!([met.rejected]))
+        };
+        let on_board: Vec<&str> = rows.iter().map(|row| &*row.contender).collect();
+        let colours = series::colours(&on_board, &places.iter().map(|id| &**id).collect::<Vec<_>>());
+        let colours: Vec<_> = colours.iter().map(|colour| format!("var(--wc-series-{})", colour + 1)).collect();
+        let sittings: Vec<_> = figures::sittings(&replay.rounds).iter().map(|s| [s.from, s.to]).collect();
+        let form: Vec<_> = on_board.iter().map(|id| marks(figures::form(&replay.rounds, id, 10))).collect();
+        let best = |best: &figures::Best| {
+            let leaders = best.leaders.iter().map(|(id, won)| with(json!([**id]), record(*won)));
+            json!([*best.card, best.rounds, leaders.collect::<Vec<_>>()])
+        };
+        let length =
+            |length: &figures::Length| json!([*length.contender, length.words, short(length.record.share().unwrap())]);
+        let out = |(id, share): &(Arc<str>, f64)| json!([**id, short(*share)]);
+        let list = |list: &mut dyn Iterator<Item = Value>| Value::Array(list.collect());
+        let ours = [
+            ("collapsed", json!(collapsed)),
+            ("own", json!(own)),
+            ("rows", list(&mut rows.iter().map(row))),
+            ("lines", json!(replay.lines.iter().map(line).collect::<Vec<_>>())),
+            ("preview", json!([left, right, verdict, went(mine), went(theirs)])),
+            ("draw", json!(draw.map(|at| json!([*cards[at.card], at.cue, *pool[at.left], *pool[at.right]])))),
+            ("met", list(&mut rows.iter().map(|a| list(&mut rows.iter().map(|b| versus(a, b)))))),
+            ("colours", json!(colours)),
+            ("sittings", json!(sittings)),
+            ("lately", json!(lately)),
+            ("form", json!(form)),
+            ("best", list(&mut figures::best_per_card(&replay.rounds).iter().map(best))),
+            ("lengths", list(&mut figures::lengths(&replay.rounds).iter().map(length))),
+            ("votes", json!(votes.each)),
+            ("out", list(&mut votes.thrown_out.iter().map(out))),
+            ("upsets", list(&mut figures::upsets(&replay, 3, 0).iter().map(upset))),
+            ("spend", json!([short(spend.dollars), spend.tokens, spend.priced, spend.complete])),
+        ];
+        same("bands", &bands, &theirs_bands)?;
+        ours.iter().try_for_each(|(what, ours)| same(what, ours, &answer[*what]))
+    });
+}
+
+#[test]
+fn a_tournament_goes_the_same_way() {
+    ask("tournaments", "tournaments", |answer| {
+        let side = |id: &Value, at: usize| Side {
+            contender: id.as_str().unwrap().into(),
+            model: format!("{} in {at}", id.as_str().unwrap()).into(),
+            provider: "p".into(),
+            text: "".into(),
+            usage: None,
+        };
+        let tournaments: Vec<Tournament> = answer["tournaments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .enumerate()
+            .map(|(at, tournament)| Tournament {
+                id: format!("t{at}").into(),
+                created: at as i64,
+                name: "Cup".into(),
+                abandoned: false,
+                size: tournament["size"].as_u64().unwrap() as usize,
+                entrants: ids(&tournament["entrants"]),
+                stages: Vec::new(),
+                matches: tournament["matches"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|one| Match {
+                        id: "".into(),
+                        created: one[0].as_i64().unwrap(),
+                        stage: one[1].as_u64().unwrap() as usize,
+                        place: one[2].as_u64().unwrap() as usize,
+                        card: "".into(),
+                        cue: "".into(),
+                        left: side(&one[3], at),
+                        right: side(&one[4], at),
+                        left_won: one[5].as_bool().unwrap(),
+                        again: false,
+                    })
+                    .collect(),
+            })
+            .collect();
+        let mut picked = ids(&answer["picked"]);
+        shuffle(&mut picked, text(answer, "seed"));
+        same("shuffled", &picked, &ids(&answer["shuffled"]))?;
+        let brackets: Vec<_> = tournaments.iter().map(|tournament| {
+            let bracket = Bracket::of(tournament);
+            assert_eq!(bracket.stages.len(), stages(tournament.size));
+            assert!(bracket.stages.iter().enumerate().all(|(at, row)| row.len() == matches_in(tournament.size, at)));
+            json!({
+                "slots": bracket.slots().map(|slot| [slot.left, slot.right, slot.winner()].map(|id| id.map(|id| id.to_string()))).collect::<Vec<_>>(),
+                "champion": bracket.champion().map(|id| id.to_string()),
+                "next": bracket.next().map(|slot| [slot.stage, slot.place]),
+                "played": bracket.progress().0,
+            })
+        }).collect();
+        same("brackets", &json!(brackets), &answer["brackets"])?;
+        let texts = |ids: &[Arc<str>]| ids.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let rung = |rung: &ladder::Rung| {
+            let from = rung.from.iter().map(|(id, points, wins)| json!([**id, points, wins]));
+            json!([
+                *rung.contender,
+                rung.points,
+                rung.wins,
+                rung.losses,
+                rung.tournaments,
+                texts(&rung.titles),
+                *rung.model,
+                rung.furthest,
+                from.collect::<Vec<_>>(),
+            ])
+        };
+        let ladder: Vec<_> = ladder::ladder(&tournaments, &ids(&answer["pool"])).iter().map(rung).collect();
+        same("ladder", &json!(ladder), &answer["ladder"])
     });
 }

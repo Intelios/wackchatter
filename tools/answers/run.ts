@@ -1075,3 +1075,162 @@ await save(
   }),
   'app',
 );
+
+// --- The Arena ---
+
+const { replay, previewVerdict } = await from('src/features/arena/elo.ts');
+const { applyMerges, drawable } = await from('src/features/arena/merges.ts');
+const { drawRound } = await from('src/features/arena/pairing.ts');
+const { ratingIntervals } = await from('src/features/arena/intervals.ts');
+const { headToHead, matchupOf } = await from('src/features/arena/matchups.ts');
+const { viewSeries } = await from('src/features/arena/series.ts');
+const stats = await from('src/shell/arenaStats.ts');
+const { seedEntrants, bracketView } = await from('src/features/arena/tournament/bracket.ts');
+const { tournamentLadder } = await from('src/features/arena/tournament/ladder.ts');
+
+const FIGHTERS = ['a1', 'b2', 'c3', 'd4', 'e5', 'f6', '07', '18', '29', 'gone', 'g0'];
+const ARENA_CARDS = ['ada.png', 'bo.png', 'cy.png'];
+const VERDICTS = ['left', 'left', 'right', 'right', 'tie', 'bad'];
+const prices = (connection: string, model: string) =>
+  connection === 'free' ? null : { prompt: model.length / 1e6, completion: (model.length * 4) / 1e6 };
+/** To nine places, which is all that reading a number back is sure of. */
+const short = (number: number) => Number(number.toFixed(9));
+/** A round in as few letters as it takes: when, the card, who, how it went, how many words, and what they used. */
+type Fought = [number, number, string, string, string, number, number, (number | null)[]?, (number | null)[]?];
+const fought = ([created, card, left, right, verdict, words, others, ...used]: Fought, at: number) => {
+  const side = (contenderId: string, words: number, usage?: (number | null)[]) => ({
+    contenderId,
+    model: `model-${contenderId}${at % 7 === 0 ? '-new' : ''}`,
+    provider: 'openrouter',
+    text: many(words, (i) => (i % 9 ? 'word' : '\n word')).join(' '),
+    ...(usage && {
+      usage: {
+        connectionId: at % 5 ? 'paid' : 'free',
+        promptTokens: usage[0],
+        completionTokens: usage[1],
+        ms: 900,
+        firstTokenMs: 80,
+      },
+    }),
+  });
+  const [a, b] = [side(left, words, used[0]), side(right, others, used[1])];
+  return { id: `r${at}`, created, characterId: ARENA_CARDS[card], probe: 'Hi.', left: a, right: b, verdict };
+};
+await save(
+  'arena',
+  () => many(cases(24), (i) => {
+    const pool = shuffled(FIGHTERS.slice(0, 9)).slice(0, i % 10);
+    const here = shuffled(FIGHTERS).slice(0, 2 + Math.floor(random() * 9));
+    let clock = 1_700_000_000_000;
+    const rounds: Fought[] = many([0, 1, 5, 14, 40, 90][i % 6]!, () => {
+      clock += 1 + Math.floor(random() ** 3 * 3_600_000 * 3);
+      const [left, right] = shuffled(here);
+      const words = () => Math.floor(random() * 30);
+      const used = () => (random() < 0.7 ? [random() < 0.9 ? words() * 100 : null, words() * 10] : undefined);
+      const round = [clock, Math.floor(random() * 3), left!, right!, pick(VERDICTS), words(), words()];
+      return [...round, used() ?? null, used() ?? null] as unknown as Fought;
+    });
+    const merged = i % 3 ? {} : Object.fromEntries(many(1 + (i % 4), () => [pick(FIGHTERS), pick(FIGHTERS)]));
+    const [seed, now] = [`seed ${i}`, clock + Math.floor(random() * 30 * 3_600_000)];
+    const all = rounds.map((round, at) => fought(round.map((x) => x ?? undefined) as Fought, at));
+    const contenders = pool.map((id) => ({ id, name: id, model: null, enabled: true }));
+    const view = applyMerges(shuffled(all), contenders, merged);
+    const { rows, series } = replay(view.rounds, view.contenders);
+    const verdict = pick(VERDICTS);
+    const sides = { left: { contenderId: here[0] }, right: { contenderId: here[1] } };
+    const preview = previewVerdict(view.rounds, view.contenders, { ...sides, verdict });
+    const move = (m: { before: number; after: number }) => [m.before, m.after];
+    const cards = ARENA_CARDS.slice(0, 1 + (i % 3));
+    const probes = many(1 + (i % 4), (n) => ({ id: String(n), text: '' }));
+    const draw = drawRound({ contenders: view.contenders, cards, probes, rounds: view.rounds, seed });
+    const record = (r: Record<string, number>) => [r.wins, r.losses, r.ties];
+    const ordered = [...view.rounds].sort((a, b) => a.created - b.created);
+    const lately = stats.latestSitting(view.rounds, view.contenders, now);
+    const upset = (u: { number: number; winnerId: string; loserId: string; gap: number }) =>
+      [u.number, u.winnerId, u.loserId, u.gap];
+    const table = headToHead(view.rounds);
+    const seen = rows.map((r: { contenderId: string }) => r.contenderId);
+    const colours = viewSeries(seen, new Map(pool.map((id, at) => [id, at % 8])));
+    const { left, right, tie, bad, bothBad } = stats.voteMix(ordered);
+    const spend = stats.roundsCost(ordered, prices);
+    type Row = Record<string, number> & { contenderId: string; model: string; provisional: boolean };
+    return {
+      pool, merged, rounds, seed, now, cards, cues: probes.length,
+      collapsed: view.collapsed,
+      own: FIGHTERS.filter((id) => drawable(view.canonical, id)),
+      rows: rows.map((r: Row) => [r.contenderId, r.model, r.rating, ...record(r), r.rejected, r.provisional]),
+      lines: series.map((line: { points: { rating: number; delta: number }[] }) =>
+        line.points.map((point) => [point.rating, point.delta])),
+      preview: [here[0], here[1], verdict, move(preview.left), move(preview.right)],
+      draw: draw && [draw.characterId, Number(draw.probe.id), draw.left.id, draw.right.id],
+      bands: [...ratingIntervals(view.rounds).values()].map((b) => [b.contenderId, b.low, b.high]),
+      met: rows.map((a: Row) => rows.map((b: Row) => {
+        const met = matchupOf(table, a.contenderId, b.contenderId);
+        return [...record(met), met.rejected];
+      })),
+      colours: rows.map((r: Row) => colours.get(r.contenderId)),
+      sittings: stats.sittings(ordered).map((s: { from: number; to: number }) => [s.from, s.to]),
+      lately: lately && {
+        everybody: [...lately.records].map(([id, r]) => [id, lately.moves.get(id), ...record(r)]),
+        upset: lately.upset && upset(lately.upset),
+      },
+      form: rows.map((r: Row) => stats.form(ordered, r.contenderId).join('')),
+      best: stats.bestPerCard(ordered).map((b: { characterId: string; rounds: number; leaders: Row[] }) =>
+        [b.characterId, b.rounds, b.leaders.map((l) => [l.contenderId, ...record(l)])]),
+      lengths: stats.lengthVsWins(ordered).map((l: Row) => [l.contenderId, l.words, short(l.share!)]),
+      votes: [left, right, tie, bad],
+      out: bothBad.map((b: Row) => [b.contenderId, short(b.share!)]),
+      upsets: stats.upsets(ordered, view.contenders).map(upset),
+      spend: [short(spend.usd), spend.tokens, spend.priced, spend.complete],
+    };
+  }),
+);
+await save(
+  'tournaments',
+  () => many(cases(20), (i) => {
+    const pool = shuffled(FIGHTERS.slice(0, 9)).slice(0, i % 10);
+    let clock = 1_700_000_000_000;
+    const tournaments = many(i % 5, (n) => {
+      const size = pick([4, 4, 8]);
+      const entrants: string[] = seedEntrants(shuffled(FIGHTERS).slice(0, size), `seed ${i} ${n}`);
+      const plan = { id: `t${n}`, name: 'Cup', created: n, status: 'active', size, entrants, stages: [] };
+      const matches: Record<string, unknown>[] = [];
+      for (let left = Math.floor(random() * size); left > 0; left--) {
+        const next = bracketView({ ...plan, matches }).next!;
+        const flip = random() < 0.5;
+        const [a, b] = flip ? [next.rightId, next.leftId] : [next.leftId, next.rightId];
+        const side = (contenderId: string) => ({ contenderId, model: `${contenderId} in ${n}`, provider: 'p', text: '' });
+        clock += Math.floor(random() * 3) * 1000;
+        const { stage, matchIndex } = next;
+        const verdict = pick(['left', 'right']);
+        matches.push({ id: `${matches.length}`, created: clock, stage, matchIndex, left: side(a), right: side(b), verdict });
+      }
+      return { ...plan, matches };
+    });
+    const picked = shuffled(FIGHTERS);
+    type Slot = { leftId: string | null; rightId: string | null; winnerId: string | null };
+    return {
+      pool,
+      tournaments: tournaments.map((t) => ({
+        size: t.size,
+        entrants: t.entrants,
+        matches: t.matches.map((m: any) =>
+          [m.created, m.stage, m.matchIndex, m.left.contenderId, m.right.contenderId, m.verdict === 'left']),
+      })),
+      picked, seed: `seed ${i}`, shuffled: seedEntrants(picked, `seed ${i}`),
+      brackets: tournaments.map((t) => {
+        const view = bracketView(t);
+        return {
+          slots: view.stages.flat().map((s: Slot) => [s.leftId, s.rightId, s.winnerId]),
+          champion: view.championId,
+          next: view.next && [view.next.stage, view.next.matchIndex],
+          played: view.playedMatches,
+        };
+      }),
+      ladder: tournamentLadder(tournaments, pool.map((id) => ({ id }))).map((row: Record<string, any>) => [
+        row.contenderId, row.points, row.wins, row.losses, row.tournaments, row.titleIds, row.model, row.bestStage,
+        row.byTournament.map((b: Record<string, unknown>) => [b.tournamentId, b.points, b.wins]),
+      ]),
+    };
+  }),
+);

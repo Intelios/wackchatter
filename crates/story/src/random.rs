@@ -2,6 +2,8 @@
 
 use std::hash::{BuildHasher, Hasher};
 
+use crate::js;
+
 /// A stream of random numbers (SplitMix64).
 #[derive(Clone, Debug)]
 pub struct Random(u64);
@@ -54,6 +56,30 @@ impl Random {
 impl Default for Random {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// The numbers 3.3 draws from a word (mulberry32), so a chat keeps the lore it had there, and a
+/// history the same margins of error.
+#[derive(Clone, Debug)]
+pub struct Dice(u32);
+
+impl Dice {
+    pub fn new(seed: &str) -> Self {
+        Self(js::hash(seed).max(1))
+    }
+
+    /// The next one, from 0 up to but not including 1.
+    pub fn roll(&mut self) -> f64 {
+        self.0 = self.0.wrapping_add(0x6d2b_79f5);
+        let mut t = (self.0 ^ self.0 >> 15).wrapping_mul(1 | self.0);
+        t = t.wrapping_add((t ^ t >> 7).wrapping_mul(61 | t)) ^ t;
+        f64::from(t ^ t >> 14) / 4_294_967_296.0
+    }
+
+    /// One of `count` things, by index. `count` is more than none.
+    pub fn index(&mut self, count: usize) -> usize {
+        ((self.roll() * count as f64) as usize).min(count.saturating_sub(1))
     }
 }
 

@@ -5,6 +5,7 @@
 //! rules that keep other people's cards and presets working are pinned by tests beside the code.
 
 pub mod alphabet;
+pub mod arena;
 pub mod card;
 pub mod chat;
 pub mod color;
