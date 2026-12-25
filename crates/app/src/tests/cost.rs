@@ -367,13 +367,15 @@ fn home_cost() {
         }
     });
     kept &= meeting.report("somebody new");
-    let tools = Stretch::of(&mut window, |window, step| {
-        for tool in [Some(Tool::Preset), None, Some(Tool::Characters), None] {
-            window.update(|app, tx| app.open_tool(tool, tx));
-            (0..50).for_each(|_| step(window, Input::None));
-        }
-    });
-    kept &= tools.report("a tool beside it");
+    for (tool, what) in [(Tool::Preset, "the preset beside it"), (Tool::Characters, "everybody beside it")] {
+        let beside = Stretch::of(&mut window, |window, step| {
+            for tool in [Some(tool), None, Some(tool), None] {
+                window.update(|app, tx| app.open_tool(tool, tx));
+                (0..50).for_each(|_| step(window, Input::None));
+            }
+        });
+        kept &= beside.report(what);
+    }
     println!("{}", if kept { "all kept" } else { "some missed" });
 }
 
@@ -405,8 +407,9 @@ fn session_cost() {
         }
         window.runtime_mut().wheel(WINDOW.0 * 0.12, WINDOW.1 / 2.0, 1e8);
         window.step_frames(30).expect("frames");
-        let words =
-            "“You’ll have to knock,” says Hester, not looking up. The bell has been broken since spring. ".repeat(24);
+        let paragraph =
+            "“You’ll have to knock,” says Hester, not looking up. The bell has been broken since spring. ".repeat(4);
+        let words = format!("{paragraph}\n\n").repeat(6);
         let ends: Vec<usize> = words.char_indices().map(|(at, _)| at).step_by(12).collect();
         let writing = Stretch::of(&mut window, |window, step| {
             for end in ends {

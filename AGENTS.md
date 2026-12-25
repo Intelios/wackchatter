@@ -170,6 +170,7 @@ A model works on a card or a preset with its tools, and every edit shows at once
 ### The page (`crates/app/src/cocreator.rs`)
 
 - Three columns for a preset, two for a card, one with a switch in a narrow window. The side chat stands in the conversation's place while it is open.
+- **A text that is being written is drawn line by line** (`field::arriving`), so only its last line is laid out again for every word. In one piece it missed its frames. Measure with `session_cost`.
 - What changed is lit where it stands, and `Undo` stands beside it. Marks are only painted, so nothing moves when they go.
 - It has the app's lime and not a character's colours, as it is a place of its own like Home.
 

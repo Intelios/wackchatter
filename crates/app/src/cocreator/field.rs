@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use rune::text::{InlineAlign, InlineBox};
 use rune::{
-    Beat, Color, Cursor, El, LoopSpec, Sequence, Span, TextEdit, TextHighlight, TextStyle, Tx, col, el, rich, row,
-    text, text_input,
+    Beat, Color, Cursor, El, LoopSpec, Sequence, Span, TextEdit, TextHighlight, TextStyle, Tx, col, el, memo, rich,
+    row, text, text_input,
 };
 use serde_json::Value;
 use wackchatter_engine::Work;
@@ -253,7 +253,7 @@ pub fn words(app: &App, session: &Session, place: &str, label: &str, font: TextS
     let theme = &app.look.theme;
     let writing = session.live.as_ref().and_then(|live| live.writing.as_ref());
     if let Some(writing) = writing.filter(|writing| writing.place.as_deref() == Some(place)) {
-        return arriving(session.draft.text(place), writing, font, app.still.get(), theme);
+        return arriving(app, session.draft.text(place), writing, font);
     }
     let lit = session.marks.iter().find(|lit| *lit.place == *place);
     let state = &app.cocreator;
@@ -357,24 +357,51 @@ impl App {
 }
 
 /// A text while a model writes it, with what it is to take the place of under it.
-fn arriving(says: &str, writing: &Writing, font: TextStyle, still: bool, theme: &Theme) -> El {
+///
+/// Every line is a text of its own: only the last one grows, and laying a long one out anew for each
+/// word takes longer than a frame has.
+fn arriving(app: &App, says: &str, writing: &Writing, font: TextStyle) -> El {
+    let theme = &app.look.theme;
     let new = writing.bits.iter().filter(|(bit, at)| *bit == Bit::New && says.get(at.clone()).is_some());
     let new: Vec<Range<usize>> = new.map(|(_, at)| at.clone()).collect();
-    let end = new.last().map_or(says.len(), |at| at.end);
-    let last = new.last().cloned();
-    let words = rich(says, colors(says, new.into_iter(), theme)).span_radius(5.0);
-    let words = words.text_highlights(last.map(change_at));
-    let words = words.font(font).color(theme.text).wrap().wrap_anywhere().w_full();
-    let glow = rune::Shadow { blur: 14.0, color: theme.accent, ..rune::Shadow::default() };
-    let caret = el().w(9.0).h(19.0).radius(3.0).fill(theme.accent).box_shadow(glow);
-    let caret = if still { caret } else { caret.looping(LoopSpec::sequence(Sequence::new(BREATHES).repeating())) };
-    let room = InlineBox::new(17.0, 19.0).align(InlineAlign::Middle);
-    let words = words.inline(end, room, row().justify_center().child(caret));
+    let last = new.last().cloned().unwrap_or(says.len()..says.len());
+    let mut from = 0;
+    let lines = says.split('\n').enumerate().map(|(n, line)| {
+        let (start, end) = (from, from + line.len());
+        from = end + 1;
+        let is_in = |at: usize| (start..=end).contains(&at);
+        let here = new.iter().map(|at| at.start.max(start)..at.end.min(end)).filter(|at| at.start < at.end);
+        let new: Vec<_> = here.map(|at| at.start - start..at.end - start).collect();
+        let draw = |new: Vec<Range<usize>>| {
+            let begins = new.last().filter(|_| is_in(last.start)).cloned();
+            let words = rich(line, colors(line, new.into_iter(), theme)).span_radius(5.0);
+            let words = words.text_highlights(begins.map(change_at));
+            words.font(font).color(theme.text).wrap().wrap_anywhere().w_full().min_h(font.line_height)
+        };
+        let key = format!("line {n}");
+        if is_in(last.end) {
+            return draw(new)
+                .inline(last.end - start, InlineBox::new(17.0, 19.0).align(InlineAlign::Middle), {
+                    row().justify_center().child(caret(app.still.get(), theme))
+                })
+                .key(key);
+        }
+        let same = (line, new.clone(), is_in(last.start), app.look.revision, font.size.to_bits());
+        memo(key, same, || draw(new))
+    });
+    let lines = col().w_full().children(lines);
     let old = writing.instead_of.as_deref().map(|old| {
         text(old.to_owned()).font(font).color(theme.faint).opacity(0.75).wrap().wrap_anywhere().w_full().mt(8.0)
     });
     // It grows by itself, and nothing slides after it.
-    col().w_full().child(words).children(old).instant_changes()
+    col().w_full().child(lines).children(old).instant_changes()
+}
+
+/// Where it writes.
+fn caret(still: bool, theme: &Theme) -> El {
+    let glow = rune::Shadow { blur: 14.0, color: theme.accent, ..rune::Shadow::default() };
+    let caret = el().w(9.0).h(19.0).radius(3.0).fill(theme.accent).box_shadow(glow);
+    if still { caret } else { caret.looping(LoopSpec::sequence(Sequence::new(BREATHES).repeating())) }
 }
 
 const BREATHES: &[Beat] = &[Beat::new(0.0).opacity(1.0), Beat::new(0.55).opacity(0.45), Beat::new(1.1).opacity(1.0)];
