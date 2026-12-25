@@ -269,7 +269,7 @@ pub(crate) fn source(from: &[String]) -> Source {
         "worldInfoBefore" | "worldInfoAfter" | "worldInfoDepth" => Source::Lore,
         "charDescription" | "charPersonality" | "scenario" | "dialogueExamples" => Source::Card,
         "personaDescription" => Source::You,
-        "memories" | "summary" => Source::Memory,
+        "summary" => Source::Memory,
         _ => Source::Preset,
     }
 }
@@ -292,7 +292,6 @@ pub(crate) fn name(from: &[String], names: &Names) -> String {
             "worldInfoAfter" => "Lore, after the card",
             "worldInfoDepth" => "Lore, in the chat",
             "authorNote" => "Author’s note",
-            "memories" => "Story memory",
             "summary" => "Summary",
             "guides" => "Guides",
             "guidance" => "Guidance",

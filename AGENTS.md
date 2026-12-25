@@ -263,12 +263,11 @@ These rules were checked against SillyTavern where they apply. Breaking one corr
 - `hiddenBy` marks a message a memory hid. A person hiding or showing a message clears it.
 - **Regenerate isn't a swipe:** regenerate replaces the reply and drops its alternates, a swipe past the end adds one and keeps them. A failed reply undoes exactly what starting it did.
 
-## Story memory (`story::memory`, and `shared/nexus/` in 3.3)
+## Story memory (`story::memory`)
 
-- **One kind per chat**, in `memoryMode`: `classic`, `nexus` or `off`. They never go in together.
-- The classic summary is its own request, with no preset, lore or chat samplers, sized from its model's real context. The length somebody sets is something to aim at. What it covers is kept as **message fingerprints**, never ids. An automatic run starts only on growth seen in an open chat, and a failure never retries by itself.
-- Nexus canon keeps opaque ids, versioned names and append-only revisions with their sources. Deleted, disabled and hand-edited records survive extraction, and equal names never merge. Recall goes into the chat at depth 2 by default, because it changes every turn and would void the cache ahead of the card.
-- A chat that doesn't use Nexus costs nothing for it.
+- A chat has a summary or no memory, in `memoryMode`: `classic` or `off`.
+- **3.3's Nexus isn't in 4.0.** The designer dropped it. A chat that had it (`nexus`) keeps what it knew, says so in the Memory tool and has no memory until somebody chooses one. Its data, its model and its settings are unknown keys like any other: never remove them.
+- The summary is its own request, with no preset, lore or chat samplers, sized from its model's real context. The length somebody sets is something to aim at. What it covers is kept as **message fingerprints**, never ids. An automatic run starts only on growth seen in an open chat, and a failure never retries by itself.
 
 ## Personas (`server/lib/personas.ts`)
 
@@ -289,7 +288,7 @@ These rules were checked against SillyTavern where they apply. Breaking one corr
 
 ## Models and connections (`engine::models`)
 
-- **Models are picked, connections are not.** A connection is an endpoint, its key and its headers. Each feature holds its own model: chat, summary, Nexus, Co-Creator and side chat. Summary and Co-Creator follow the chat's when empty; Nexus and the side chat never do.
+- **Models are picked, connections are not.** A connection is an endpoint, its key and its headers. Each feature holds its own model: chat, summary, Co-Creator, side chat and the bench. All but the side chat follow the chat's when empty.
 - A key belongs to its endpoint, so changing the address drops it. Custom headers win over ours whatever their case, an empty one removes ours, and `{{key}}` stands for the stored key.
 - **models.dev only hears from the app when somebody presses the picker's refresh.** Until then WackCore's own list says what a model is called, holds and costs. A connection is asked what it has when the picker opens, once per start, and its last answer is kept in the cache.
 - What a server says about itself is believed over any list.

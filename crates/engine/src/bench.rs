@@ -200,7 +200,7 @@ impl Weight {
         let between: Vec<(&str, usize)> = {
             let part = |part: &'static str| (part, prompt.parts.get(part).copied().unwrap_or(0));
             let depths = lore.depths.iter().map(|at| counter.text(&at.text) + 4).sum();
-            vec![part("summary"), part("memories"), part("authorNote"), ("worldInfoDepth", depths), part("guides")]
+            vec![part("summary"), part("authorNote"), ("worldInfoDepth", depths), part("guides")]
         };
         let mut said = false;
         for prompt in draft.prompts().filter(|prompt| prompt.on && !prompt.is_notes()) {

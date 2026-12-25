@@ -16,7 +16,7 @@ use wackcore::Keep;
 use super::errands::{Away, What};
 use super::{Service, now};
 use crate::cast::Cast;
-use crate::memory::{Covers, Kind, Memory, Recap, Recollection, Remembered, Run};
+use crate::memory::{Covers, Kind, MODE, Memory, Recap, Recollection, Remembered, Run, had_nexus};
 use crate::model::{Ask, Model};
 use crate::open::{Open, Rows};
 use crate::reply::Errand;
@@ -52,14 +52,9 @@ struct Seen {
     rows: Rows,
     summary: Option<Summary>,
     kind: Kind,
+    was_nexus: bool,
     model: String,
     blocked: Option<String>,
-}
-
-/// Which memory a chat has. It says so itself, or it goes by the settings.
-pub(super) fn kind(chat: &Chat, settings: &library::Settings) -> Kind {
-    let word = |value: Option<&serde_json::Value>| value.and_then(|word| Kind::read(word.as_str()?));
-    word(chat.metadata.get("memoryMode")).or_else(|| word(settings.get("memoryMode"))).unwrap_or_default()
 }
 
 fn style(settings: &library::Settings) -> Settings {
@@ -80,7 +75,7 @@ impl Service {
         let resting = open.run.is_none();
         match what {
             Remember::With(kind) => {
-                open.chat.metadata.insert("memoryMode".into(), kind.word().into());
+                open.chat.metadata.insert(MODE.into(), kind.word().into());
                 self.touched(at);
             }
             Remember::Update | Remember::Anew => {
@@ -129,7 +124,7 @@ impl Service {
         let (Some(stock), true) = (&self.stock, grown) else { return };
         let (settings, chat) = (&stock.shelf.settings, &open.chat);
         let style = style(settings);
-        if !style.auto || kind(chat, settings) != Kind::Summary || open.gave_up {
+        if !style.auto || Kind::of(chat, settings) != Kind::Summary || open.gave_up {
             return;
         }
         if covered(chat, summary(chat).as_ref()).fresh().len() >= style.after && self.model_for(Job::Summary).is_ok() {
@@ -331,7 +326,8 @@ impl Service {
             chat: open.chat.id.clone(),
             rows: Arc::clone(open.rows()),
             summary: summary(&open.chat),
-            kind: kind(&open.chat, &stock.shelf.settings),
+            kind: Kind::of(&open.chat, &stock.shelf.settings),
+            was_nexus: had_nexus(&open.chat),
             blocked: super::chats::picked(&stock.shelf, Job::Summary, None).err(),
             model: chosen,
         };
@@ -347,6 +343,7 @@ impl Service {
         let memory = Memory {
             chat: open.chat.id.as_str().into(),
             kind: seen.kind,
+            was_nexus: seen.was_nexus,
             versions: Recollection::all(seen.summary.as_ref()),
             covers,
             blocked: seen.blocked.as_deref().map(Into::into),

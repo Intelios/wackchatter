@@ -5,12 +5,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 
-use serde_json::Value;
 use wackchatter_library::{self as library, Binned, Kept, Spot, Verdict, Whereabouts};
 use wackchatter_story::chat::Chat;
 use wackchatter_story::js;
 
 use super::{Library, Service, Shared, Step, now};
+use crate::memory;
 use crate::safe::{Care, Safe};
 use crate::stats;
 
@@ -207,7 +207,7 @@ impl Service {
         let Some(stock) = &self.stock else { return Ok(()) };
         let settings = &stock.shelf.settings;
         let known = |id: &&str| stock.shelf.personas.iter().any(|persona| persona.id == *id);
-        let memory = settings.get("memoryMode").and_then(Value::as_str).unwrap_or("classic");
+        let memory = memory::Kind::starts(settings).word();
         chat.arrive(now(), memory, settings.persona().filter(known));
         self.add(chat)
     }

@@ -293,7 +293,6 @@ fn serves(source: &Source, theme: &Theme) -> El {
     let jobs = source.jobs.iter().map(|job| match job {
         Job::Chat => "chat",
         Job::Summary => "summary",
-        Job::Nexus => "memory",
         Job::Cocreator => "co-creator",
         Job::SideChat => "side chat",
         Job::Bench => "bench",

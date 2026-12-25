@@ -835,7 +835,7 @@ await save('prompts', () => many(cases(250), (i) => {
   if (kind === 'continue') messages.push({ id: 'last', name: character.name, is_user: false, is_system: false, mes: `The lamp ${prose(4)}` });
   const lore = { before: sometimes(0.4, () => prose(5)), after: sometimes(0.3, () => prose(5)), depth: random() < 0.3 ? many(3, () => ({ depth: pick([0, 1, 4]), order: pick([100, 100, 7]), role: role(), content: sometimes(0.9, () => prose(3)) })) : [] };
   const note = random() < 0.35 ? { text: sometimes(0.9, () => prose(4)), ...some(0.6, { interval: () => pick([1, 1, 2, 3, 0]), position: () => pick(['beforeScenario', 'afterScenario', 'atDepth']), depth: () => pick([0, 2, 4]), role }) } : undefined;
-  const memoryMode = pick(['classic', 'classic', 'nexus', 'off']);
+  const memoryMode = pick(['classic', 'classic', 'off', 'off']);
   const slot = some(0.6, { template: () => pick(['[{{summary}}{{memories}}]', '{{noop}}', 'Before: {{summary}} {{memories}} {{getvar::mood}}']), position: () => pick(['none', 'beforeMain', 'afterMain', 'atDepth']), depth: () => pick([0, 2, 5]), role });
   const memory = sometimes(0.5, () => ` ${prose(4)} `);
   const guides = random() < 0.3 ? many(2, (at) => ({ id: `g${at}`, name: 'Guide', text: sometimes(0.9, () => prose(3)), enabled: random() < 0.8 })) : [];

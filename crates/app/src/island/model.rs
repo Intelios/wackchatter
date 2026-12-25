@@ -175,7 +175,6 @@ const fn title(job: Job) -> &'static str {
     match job {
         Job::Chat => "The model for your chats",
         Job::Summary => "The model for summaries",
-        Job::Nexus => "The model for Nexus",
         Job::Cocreator => "The model for Co-Creators",
         Job::SideChat => "The model for side chats",
         Job::Bench => "The model for the bench",

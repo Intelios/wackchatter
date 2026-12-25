@@ -21,8 +21,8 @@ use crate::island::count;
 use crate::margin::{AFTER, BEFORE, Tool};
 use crate::theme::{SETTLE, Theme, body, mono};
 
-/// What a summary can be, by name.
-const KINDS: [(Kind, &str); 3] = [(Kind::Summary, "Summary"), (Kind::Nexus, "Nexus"), (Kind::Nothing, "Off")];
+/// What a memory can be, by name.
+const KINDS: [(Kind, &str); 2] = [(Kind::Summary, "Summary"), (Kind::Nothing, "Off")];
 const BUSY: &str = "Wait for the reply to finish";
 
 /// What somebody is doing with it.
@@ -199,10 +199,10 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
     let whole = col().child(row().w_full().child(kinds));
     let whole = match (chat, kept) {
         (Some(chat), Some(kept)) if kind == Kind::Summary => summary(app, chat, kept, whole),
-        (Some(_), Some(_)) if kind == Kind::Nexus => {
-            let later = "Nexus comes to WackChatter 4 later. What it knows of this chat stays in the chat’s file, and \
-                         nothing of it goes into the prompt until then.";
-            whole.child(hint(later, theme))
+        (Some(_), Some(kept)) if kept.was_nexus => {
+            let gone = "This chat’s memory was Nexus, which WackChatter 4 doesn’t have. What it knew stays in the \
+                        chat, unused. Choose Summary to give this chat a memory again.";
+            whole.child(hint(gone, theme))
         }
         _ => whole,
     };

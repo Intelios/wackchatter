@@ -26,6 +26,7 @@ use wackcore::Keep;
 
 use crate::bench::Working;
 use crate::books::Books;
+use crate::memory;
 use crate::model::{Ask, Model, Outgoing, replies};
 
 /// A library, with the parts every chat draws on read once.
@@ -246,8 +247,6 @@ pub struct Wanted {
     pub kind: Kind,
     /// What was typed to steer this one reply.
     pub steer: String,
-    /// What Nexus found that has to do with it.
-    pub recalled: String,
 }
 
 /// The request for a reply, and what went into it.
@@ -301,7 +300,7 @@ impl Cast {
             messages,
             persona: self.persona.as_ref().map(|persona| PersonaPlace::read(&persona.stored)).unwrap_or_default(),
             note: Note::read(detail("authorNote")),
-            memory: memory(chat, settings, &wanted.recalled),
+            memory: memory(chat, settings),
             guides: Guide::read(detail("guides")),
             steer: wanted.steer.clone(),
             guidance: settings.guidance(),
@@ -343,14 +342,13 @@ fn turn(messages: &[Message]) -> &str {
     messages.iter().rfind(|message| message.yours).map_or("start", |message| &message.id)
 }
 
-/// The one memory a chat uses. It says which itself, or the settings do.
-fn memory(chat: &Chat, settings: &Settings, recalled: &str) -> Option<Memory> {
-    let of = |key| settings.get(key).unwrap_or(&Value::Null);
-    let kind = chat.metadata.get("memoryMode").and_then(Value::as_str).or_else(|| of("memoryMode").as_str());
-    match kind {
-        Some("nexus") => Memory::recalled(recalled, of("nexus")),
-        Some("off") => None,
-        _ => Memory::summary(chat.metadata.get("summary")?, of("summary")),
+/// A chat's summary, unless it has no memory.
+fn memory(chat: &Chat, settings: &Settings) -> Option<Memory> {
+    match memory::Kind::of(chat, settings) {
+        memory::Kind::Summary => {
+            Memory::summary(chat.metadata.get("summary")?, settings.get("summary").unwrap_or(&Value::Null))
+        }
+        memory::Kind::Nothing => None,
     }
 }
 

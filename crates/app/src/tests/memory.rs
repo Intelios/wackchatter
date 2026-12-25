@@ -1,10 +1,12 @@
 //! The memory beside the chat, the island while one is written, and "Previously on…".
 
+use std::collections::HashSet;
+
 use rune::Key;
 use serde_json::{Value, json};
 use wackchatter_engine::memory::{Kind, Memory};
 use wackchatter_library::sample::LAMP_ROOM;
-use wackchatter_library::{Job, sample};
+use wackchatter_library::{Job, Library, sample};
 use wackchatter_story::prompt::Place;
 
 use super::replies::Real;
@@ -225,4 +227,23 @@ fn what_happened_is_told_in_the_island() {
     real.until(|app| app.view.recap.is_none());
     real.draw(60);
     assert!(real.window.state.popup.is_none());
+}
+
+#[test]
+fn a_chat_that_had_nexus_says_so_until_somebody_chooses() {
+    let had = |root: &std::path::Path| {
+        let mut chats = Library::open(root).unwrap().chats().unwrap();
+        let mut chat = chats.get(LAMP_ROOM).unwrap().unwrap();
+        chat.metadata.insert("memoryMode".into(), "nexus".into());
+        chat.metadata.insert("nexus".into(), json!({ "nodes": [{ "id": "mira" }] }));
+        chat.metadata.insert("summary".into(), json!({ "text": "It rains." }));
+        chats.save(&mut chat, &HashSet::new(), 1).unwrap();
+    };
+    let mut real = Real::prepared(LAMP_ROOM, &json!({ "summary": { "auto": false } }), (1680.0, 1400.0), had);
+    real.open(Tool::Memory);
+    real.until_memory(|memory| memory.was_nexus && memory.kind == Kind::Nothing);
+    assert!(real.says("This chat’s memory was Nexus"));
+    real.window.click_by_role("radio", "Summary");
+    real.until_memory(|memory| !memory.was_nexus && memory.kind == Kind::Summary);
+    assert!(real.says("It rains.") && !real.says("This chat’s memory was Nexus"));
 }

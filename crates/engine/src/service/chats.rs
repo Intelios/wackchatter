@@ -22,6 +22,7 @@ use wackcore::catalog::Listing;
 use super::{Act, ChatLine, Service, State, Step, now};
 use crate::cast::{Cast, Shelf, Wanted};
 use crate::ledger::Whose;
+use crate::memory;
 use crate::model::{Model, Own};
 use crate::open::{Open, character};
 use crate::people::{Person, QUOTE, you};
@@ -249,7 +250,7 @@ impl Service {
         };
         let settings = &stock.shelf.settings;
         let persona = settings.persona().filter(|id| stock.persona(id).is_some());
-        let memory = settings.get("memoryMode").and_then(Value::as_str).unwrap_or("classic");
+        let memory = memory::Kind::starts(settings).word();
         let now = now();
         self.add(Chat::start(card, &character.card, persona, memory, (now, &js::date(now))))
     }
@@ -500,7 +501,7 @@ impl Service {
         let Some(stock) = &self.stock else { return Err("There is no library open.".into()) };
         let chat = &self.open[at].chat;
         let cast = Cast::read(chat, &stock.shelf);
-        let wanted = Wanted { kind, steer, recalled: String::new() };
+        let wanted = Wanted { kind, steer };
         let Some(ready) = cast.ask(chat, &wanted, &stock.shelf, &model, &counter) else {
             return Err(blocked(cast.lacks, &stock.shelf).unwrap_or_else(|| "There is nothing to reply to.".into()));
         };

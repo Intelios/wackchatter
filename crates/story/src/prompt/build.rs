@@ -323,8 +323,10 @@ impl Build<'_> {
     }
 
     fn remember(&mut self, memory: &Memory) -> Option<Message> {
-        let text = self.fill_with(&memory.template, memory.name, memory.name, Extra::Always(memory.text.clone()));
-        self.said(memory.role, text, memory.name)
+        /// The macro that stands for the text, and what its part is called.
+        const SUMMARY: &str = "summary";
+        let text = self.fill_with(&memory.template, SUMMARY, SUMMARY, Extra::Always(memory.text.clone()));
+        self.said(memory.role, text, SUMMARY)
     }
 
     /// A message of one part, unless it came out empty.

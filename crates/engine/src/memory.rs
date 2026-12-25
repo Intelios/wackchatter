@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use wackchatter_library::Settings;
+use wackchatter_story::chat::Chat;
 use wackchatter_story::memory::{self, Bit, Cast, Change, Coverage, Summary, Tick, Version, sections};
 use wackchatter_story::preset::Preset;
 use wackchatter_story::prompt::{self, Place, Role};
@@ -13,30 +14,49 @@ use wackchatter_story::tokens::Counter;
 use crate::model::Model;
 use crate::transcript::{milliseconds, unique};
 
-/// What a chat has for a memory. Never two at once: they would tell a model the same things twice.
+/// What a chat has for a memory.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Kind {
     #[default]
     Summary,
-    Nexus,
     Nothing,
 }
 
 impl Kind {
-    pub const ALL: [Self; 3] = [Self::Summary, Self::Nexus, Self::Nothing];
+    const ALL: [Self; 2] = [Self::Summary, Self::Nothing];
 
     /// What it is called in a chat's details and in the settings.
     pub const fn word(self) -> &'static str {
         match self {
             Self::Summary => "classic",
-            Self::Nexus => "nexus",
             Self::Nothing => "off",
         }
     }
 
-    pub fn read(word: &str) -> Option<Self> {
+    fn read(word: Option<&Value>) -> Option<Self> {
+        let word = word?.as_str()?;
         Self::ALL.into_iter().find(|kind| kind.word() == word)
     }
+
+    /// What new chats have.
+    pub(crate) fn starts(settings: &Settings) -> Self {
+        Self::read(settings.get(MODE)).unwrap_or_default()
+    }
+
+    /// What a chat has. It says so itself, or it goes by the settings.
+    pub(crate) fn of(chat: &Chat, settings: &Settings) -> Self {
+        let kind = || Self::read(chat.metadata.get(MODE)).unwrap_or_else(|| Self::starts(settings));
+        if had_nexus(chat) { Self::Nothing } else { kind() }
+    }
+}
+
+/// Where the kind of a memory stands, in a chat's details and in the settings.
+pub(crate) const MODE: &str = "memoryMode";
+
+/// Whether a chat's memory was 3.3's Nexus, which there is none of here. What it knew stays in the
+/// chat, and nothing reads it. Somebody who had one gets a summary only once they choose it.
+pub(crate) fn had_nexus(chat: &Chat) -> bool {
+    chat.metadata.get(MODE).is_some_and(|mode| mode == "nexus")
 }
 
 /// What kind of memory new chats have, how a summary is written, and where it goes.
@@ -63,7 +83,7 @@ impl Habits {
         let memory = prompt::Memory::summary(&json!({ "text": "." }), summary);
         let around = memory.map(|memory| (memory.template, memory.place, memory.role)).unwrap_or_default();
         Self {
-            starts: settings.get("memoryMode").and_then(Value::as_str).and_then(Kind::read).unwrap_or_default(),
+            starts: Kind::starts(settings),
             style: memory::Settings::read(summary),
             place: Whereabouts {
                 template: around.0,
@@ -80,6 +100,8 @@ impl Habits {
 pub struct Memory {
     pub chat: Arc<str>,
     pub kind: Kind,
+    /// It was 3.3's Nexus, and nobody has chosen another since.
+    pub was_nexus: bool,
     /// What the summary says, and what it said before that, newest first. The first one always is
     /// what counts, and may be empty.
     pub versions: Vec<Recollection>,

@@ -511,7 +511,6 @@ fn prompts_come_out_the_same() {
             note: Note::read(&answer["note"]),
             memory: match text(answer, "memoryMode") {
                 "classic" => Memory::summary(&json!({ "text": answer["memory"] }), slot),
-                "nexus" => Memory::recalled(text(answer, "memory"), slot),
                 _ => None,
             },
             guides: Guide::read(&answer["guides"]),

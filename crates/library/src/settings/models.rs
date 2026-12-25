@@ -46,7 +46,6 @@ impl Pick {
 pub enum Job {
     Chat,
     Summary,
-    Nexus,
     Cocreator,
     SideChat,
     /// The chats a preset is tried in.
@@ -54,13 +53,12 @@ pub enum Job {
 }
 
 impl Job {
-    pub const ALL: [Self; 6] = [Self::Chat, Self::Summary, Self::Nexus, Self::Cocreator, Self::SideChat, Self::Bench];
+    pub const ALL: [Self; 5] = [Self::Chat, Self::Summary, Self::Cocreator, Self::SideChat, Self::Bench];
 
     fn key(self) -> &'static str {
         match self {
             Self::Chat => "chat",
             Self::Summary => "summary",
-            Self::Nexus => "nexus",
             Self::Cocreator => "cocreator",
             Self::SideChat => "sideChat",
             Self::Bench => "bench",
@@ -72,15 +70,14 @@ impl Job {
         match self {
             Self::Chat => "chat",
             Self::Summary => "summary",
-            Self::Nexus => "Nexus",
             Self::Cocreator => "Co-Creator",
             Self::SideChat => "side chat",
             Self::Bench => "bench",
         }
     }
 
-    /// Whether the chat's model does it when none is picked for it. Nexus spends where nobody looks,
-    /// and the side chat never borrows another's: neither may quietly start to use the chat's.
+    /// Whether the chat's model does it when none is picked for it. The side chat never borrows
+    /// another's.
     pub fn follows_chat(self) -> bool {
         matches!(self, Self::Summary | Self::Cocreator | Self::Bench)
     }
@@ -339,7 +336,8 @@ mod tests {
             "models": {
                 "chat": { "connectionId": "a", "modelId": " big " },
                 "summary": { "connectionId": "b", "modelId": "small" },
-                "nexus": { "connectionId": "gone", "modelId": "lost" },
+                "sideChat": { "connectionId": "gone", "modelId": "lost" },
+                "nexus": { "connectionId": "a", "modelId": "big" },
                 "someday": 1,
             },
             "recentModels": [
@@ -370,11 +368,12 @@ mod tests {
         let mut settings = library();
         assert_eq!(settings.pick(Job::Chat), Some(Pick::new("a", "big")));
         assert_eq!(settings.pick(Job::Cocreator), None);
-        assert_eq!(settings.pick(Job::Nexus), Some(Pick::new("gone", "lost")), "it is said that it is gone");
+        assert_eq!(settings.pick(Job::SideChat), Some(Pick::new("gone", "lost")), "it is said that it is gone");
         assert!(settings.set_pick(Job::Cocreator, Some(&Pick::new("b", "other"))));
         assert!(!settings.set_pick(Job::Cocreator, Some(&Pick::new("b", "other"))));
         assert_eq!(settings.pick(Job::Cocreator), Some(Pick::new("b", "other")));
         assert_eq!(settings.get("models").unwrap()["someday"], 1);
+        assert_eq!(settings.get("models").unwrap()["nexus"]["modelId"], "big", "3.3 may want it back");
         settings.set_pick(Job::Chat, None);
         assert_eq!((settings.pick(Job::Chat), settings.pick(Job::Summary)), (None, Some(Pick::new("b", "small"))));
     }

@@ -1,8 +1,8 @@
 //! New chats: one that starts over with a character, and one that goes its own way from a message.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use super::{Chat, Message, Sender, Swipe};
 use crate::card::Card;
@@ -19,7 +19,6 @@ impl Chat {
         let mut random = Random::new();
         let metadata = json!({
             "memoryMode": memory,
-            "nexus": { "version": 1, "nodes": [], "records": [], "processed": {}, "initialized": true, "paused": false },
             "persona": persona,
         });
         let mut greetings = card.greetings().into_iter().map(|text| Swipe::new(text, now.1));
@@ -50,8 +49,10 @@ impl Chat {
         let ids: Ids<'_> = self.messages.iter().zip(&messages).map(|(old, new)| (&*old.id, &*new.id)).collect();
 
         let mut metadata = self.metadata.clone();
-        if let Some(Value::Object(nexus)) = metadata.get_mut("nexus") {
-            remember(nexus, &ids);
+        // 3.3's Nexus went by the ids of messages, and nothing here reads what it knew.
+        metadata.shift_remove("nexus");
+        if metadata.get("memoryMode").is_some_and(|mode| mode == "nexus") {
+            metadata.shift_remove("memoryMode");
         }
         // A summary that goes past the cut tells of things that never happened here. Left pointing
         // at the other chat, it is written anew.
@@ -82,59 +83,6 @@ impl Chat {
 
 /// What each message that was copied is called now.
 type Ids<'a> = HashMap<&'a str, &'a str>;
-
-/// Takes Nexus's memory over: what rests on messages that were copied, and nothing else.
-fn remember(nexus: &mut Map<String, Value>, ids: &Ids<'_>) {
-    let mut kept = HashSet::new();
-    each(nexus, "nodes", |node| {
-        each(node, "versions", |version| moved(version, ids));
-        let any = node.get("versions").and_then(Value::as_array).is_some_and(|versions| !versions.is_empty());
-        if let Some(id) = node.get("id").and_then(Value::as_str).filter(|_| any) {
-            kept.insert(id.to_owned());
-        }
-        any
-    });
-    let known = |id: Option<&Value>| id.and_then(Value::as_str).is_some_and(|id| kept.contains(id));
-    each(nexus, "records", |record| {
-        each(record, "revisions", |revision| {
-            if let Some(Value::Array(nodes)) = revision.get_mut("nodeIds") {
-                nodes.retain(|id| known(Some(id)));
-            }
-            if revision.get("relation").is_some_and(|of| !(known(of.get("from")) && known(of.get("to")))) {
-                revision.shift_remove("relation");
-            }
-            moved(revision, ids)
-        });
-        record.get("revisions").and_then(Value::as_array).is_some_and(|revisions| !revisions.is_empty())
-    });
-    if let Some(Value::Object(processed)) = nexus.get_mut("processed") {
-        let read = std::mem::take(processed);
-        processed.extend(read.into_iter().filter_map(|(id, print)| Some(((*ids.get(&*id)?).to_owned(), print))));
-    }
-}
-
-/// Goes through a list of objects, keeping those that `keep` says to.
-fn each(of: &mut Map<String, Value>, list: &str, mut keep: impl FnMut(&mut Map<String, Value>) -> bool) {
-    if let Some(Value::Array(list)) = of.get_mut(list) {
-        list.retain_mut(|one| one.as_object_mut().is_some_and(&mut keep));
-    }
-}
-
-/// Has a version of something point at the copies. `false` when it rests on a message that wasn't
-/// copied: this chat never got that far.
-fn moved(version: &mut Map<String, Value>, ids: &Ids<'_>) -> bool {
-    let to = |id: &Value| id.as_str().and_then(|id| ids.get(id)).map(|id| Value::from(*id));
-    match version.get("anchorId").filter(|id| id.as_str().is_some_and(|id| !id.is_empty())).map(to) {
-        None => _ = version.shift_remove("anchorId"),
-        Some(None) => return false,
-        Some(Some(id)) => _ = version.insert("anchorId".into(), id),
-    }
-    let Some(Value::Array(evidence)) = version.get_mut("evidence") else { return true };
-    evidence.iter_mut().all(|one| match one.get_mut("messageId") {
-        Some(id) => to(id).map(|to| *id = to).is_some(),
-        None => false,
-    })
-}
 
 #[cfg(test)]
 mod tests {
@@ -178,35 +126,11 @@ mod tests {
     }
 
     #[test]
-    fn a_branch_remembers_only_what_happened_in_it() {
-        let seen = |id: &str| json!([{ "messageId": id, "excerpt": "x" }]);
-        let parent = chat(json!({ "nexus": {
-            "version": 1,
-            "nodes": [
-                { "id": "mira", "versions": [{ "name": "Mira", "evidence": seen("a") },
-                                             { "name": "M", "evidence": seen("d") }] },
-                { "id": "late", "versions": [{ "name": "Late", "evidence": seen("d") }] },
-            ],
-            "records": [
-                { "id": "r1", "revisions": [{ "nodeIds": ["mira", "late"], "anchorId": "b", "evidence": seen("b"),
-                                              "relation": { "from": "mira", "to": "late" } }] },
-                { "id": "r2", "revisions": [{ "nodeIds": ["mira"], "anchorId": "d", "evidence": seen("a") }] },
-            ],
-            "processed": { "a": "1", "d": "2" },
-            "initialized": true,
-        } }));
+    fn what_nexus_knew_stays_with_the_chat_it_was_about() {
+        let parent = chat(json!({ "memoryMode": "nexus", "nexus": { "version": 1, "nodes": [{ "id": "mira" }] } }));
         let branch = parent.branch("b", 9).unwrap();
-        let (a, b) = (&branch.messages[0].id, &branch.messages[1].id);
-        assert_eq!(
-            branch.metadata["nexus"],
-            json!({
-                "version": 1,
-                "nodes": [{ "id": "mira", "versions": [{ "name": "Mira", "evidence": seen(a) }] }],
-                "records": [{ "id": "r1", "revisions": [{ "nodeIds": ["mira"], "anchorId": b, "evidence": seen(b) }] }],
-                "processed": { a: "1" },
-                "initialized": true,
-            })
-        );
+        assert!(!branch.metadata.contains_key("nexus") && !branch.metadata.contains_key("memoryMode"));
+        assert_eq!(parent.metadata["nexus"]["nodes"][0]["id"], "mira");
     }
 
     #[test]

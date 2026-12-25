@@ -158,14 +158,11 @@ impl Note {
     }
 }
 
-/// What happened before the messages that are sent: a summary, or what Nexus remembers of it.
-/// There is only ever one of the two. Both would tell the model the same events twice.
+/// What happened before the messages that are sent, summed up.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Memory {
-    /// `summary` or `memories`: the macro that stands for the text, and what its part is called.
-    pub name: &'static str,
     pub text: String,
-    /// What goes around it.
+    /// What goes around it. `{{summary}}` stands for the text.
     pub template: String,
     pub place: Place,
     pub role: Role,
@@ -174,20 +171,7 @@ pub struct Memory {
 impl Memory {
     /// A chat's summary. `None` when it has none.
     pub fn summary(summary: &Value, settings: &Value) -> Option<Self> {
-        let text = text(summary, "text")?;
-        Self::read("summary", text, settings, "[Summary: {{summary}}]", "afterMain")
-    }
-
-    /// What Nexus found for this turn.
-    pub fn recalled(text: &str, settings: &Value) -> Option<Self> {
-        let around = "[Story knowledge. Respect chronology, attribution and who knows each fact.\n{{memories}}]";
-        // Among the messages, because it is another every turn: in front of the card it would cost
-        // the cache of everything after it.
-        Self::read("memories", text, settings, around, "atDepth")
-    }
-
-    fn read(name: &'static str, said: &str, settings: &Value, around: &str, otherwise: &str) -> Option<Self> {
-        let said = js::trim(said);
+        let said = js::trim(text(summary, "text")?);
         let place = |word: &str| {
             Some(match word {
                 "beforeMain" => Place::Before,
@@ -198,10 +182,9 @@ impl Memory {
             })
         };
         (!said.is_empty()).then(|| Self {
-            name,
             text: said.to_owned(),
-            template: text(settings, "template").unwrap_or(around).to_owned(),
-            place: text(settings, "position").and_then(place).or_else(|| place(otherwise)).unwrap_or_default(),
+            template: text(settings, "template").unwrap_or("[Summary: {{summary}}]").to_owned(),
+            place: text(settings, "position").and_then(place).unwrap_or(Place::After),
             role: role(settings, "role"),
         })
     }
