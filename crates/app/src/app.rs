@@ -34,6 +34,7 @@ use crate::popup::Popup;
 use crate::preset::Preset;
 use crate::reader::Reader;
 use crate::settings::Settings;
+use crate::studio::Studio;
 use crate::theme::Theme;
 
 /// Everything drawn is drawn in one of these.
@@ -94,6 +95,7 @@ pub struct App {
     /// What there is while no chat is.
     pub home: Home,
     pub cocreator: Cocreator,
+    pub studio: Studio,
     pub line: Line,
     pub island: Island,
     /// What stands beside the chat, and what somebody looks at there.
@@ -165,6 +167,7 @@ impl App {
             fades: false,
             home: Home::default(),
             cocreator: Cocreator::default(),
+            studio: Studio::default(),
             line: Line::default(),
             island: Island::default(),
             margin: Margin::default(),
@@ -239,6 +242,7 @@ impl App {
             let (turns, bench, persona) = (self.turns, Arc::clone(&self.view.bench), self.persona_shown());
             self.show_at(view, tx.clock());
             self.hand_on_keyboard(tx);
+            self.name_new_entry(tx);
             let changes = self.margin.tool == Some(Tool::Preset) && self.view.bench.changes != bench.changes;
             if self.turns != turns || changes || self.persona_shown() != persona {
                 // Rune moves nothing on its own for news from another thread. Asked for motion and
@@ -344,9 +348,11 @@ impl App {
             (self.lorebooks, self.memory, self.personas) = Default::default();
             self.home = Home::default();
             self.cocreator = Cocreator::default();
+            self.studio = Studio::default();
         }
         self.tend_home();
         self.tend_session();
+        self.tend_studio(now);
         self.tend_line();
         self.tend_sheet();
         self.tend_island(&before, now);
@@ -371,7 +377,8 @@ impl App {
     pub fn wear_colors(&mut self) {
         let light = |speaker: &Arc<Speaker>| -> Vec<Rgb> { speaker.colors.aura.clone() };
         let chat = self.view.chat.as_ref();
-        let host = chat.map(|chat| &chat.character).or_else(|| self.host());
+        let crafted = self.crafted_person().filter(|_| self.is_crafting()).map(|person| &person.who);
+        let host = chat.map(|chat| &chat.character).or(crafted).or_else(|| self.host());
         // The Co-Creators are the app's own, whoever is worked on there.
         let character = if self.is_creating() { vec![LIME] } else { host.map(light).unwrap_or_default() };
         let you = match chat {

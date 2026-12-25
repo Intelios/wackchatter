@@ -18,6 +18,7 @@ mod preset;
 mod reader;
 mod replies;
 mod settings;
+mod studio;
 mod window;
 
 use std::sync::Arc;

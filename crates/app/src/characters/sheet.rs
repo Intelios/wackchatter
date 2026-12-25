@@ -1,5 +1,5 @@
 //! The page about somebody: first what is only yours to say about them, then what whoever made them
-//! has to say, then their card, folded. It is only for reading: cards are written somewhere else.
+//! has to say, then their card, folded. It is only for reading: cards are written in the Studio.
 
 use std::cell::Cell;
 use std::f32::consts::{FRAC_PI_2, PI};
@@ -139,6 +139,28 @@ pub fn view(app: &App, page: El) -> El {
         .child(group("From the creator", theme).child(notes))
         .children(updates)
         .children(sheet.map(|sheet| card(app, who, sheet)))
+        .child(studio(who, theme))
+}
+
+/// The way to change what the card says.
+fn studio(who: &Person, theme: &Theme) -> El {
+    let card = who.card.to_string();
+    let label = "Open in Studio";
+    let button = row()
+        .key("open in studio")
+        .h(38.0)
+        .items_center()
+        .gap(8.0)
+        .px(16.0)
+        .radius(19.0)
+        .fill(theme.accent)
+        .hover_brightness(1.08)
+        .cursor(Cursor::Pointer)
+        .label_static(label)
+        .on_press(move |app: &mut App, tx: &mut Tx| app.come_to_studio(Some(card.clone()), tx))
+        .child(icon(&icons::STUDIO, icons::SMALL, theme.accent_ink))
+        .child(text(label).font(body(13.5, 600.0)).color(theme.accent_ink).nowrap());
+    row().key("studio").w_full().child(button)
 }
 
 fn group(label: &'static str, theme: &Theme) -> El {

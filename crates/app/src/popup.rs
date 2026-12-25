@@ -70,6 +70,8 @@ pub enum Pane {
     Sessions,
     /// How much of the Co-Creator's model the one that is open takes.
     Room,
+    /// What was changed about the card in the Studio.
+    Changes,
 }
 
 /// How it comes in. It is simply gone when it closes.

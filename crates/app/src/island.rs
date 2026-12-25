@@ -15,6 +15,7 @@ mod persona;
 mod recap;
 mod search;
 mod session;
+mod studio;
 mod wings;
 mod writing;
 
@@ -84,6 +85,7 @@ impl Shape {
             // Without a chat there is nobody to say anything about.
             Some(Popup::Island(Pane::Cast)) if chat.is_none() => Self::Rest,
             Some(Popup::Island(Pane::Room)) if app.session().is_none() => Self::Rest,
+            Some(Popup::Island(Pane::Changes)) if app.crafted().is_none() => Self::Rest,
             Some(Popup::Island(pane)) => Self::Open(pane),
             _ if app.island.find.open && chat.is_some() => Self::Finding,
             _ if chat.is_some_and(|chat| Doing::of(chat, app.view.recap.as_deref()).is_some()) => Self::Writing,
@@ -103,6 +105,7 @@ impl Shape {
             Self::Open(Pane::Recap) => "island of what happened",
             Self::Open(Pane::Sessions) => "island of sessions",
             Self::Open(Pane::Room) => "island of room",
+            Self::Open(Pane::Changes) => "island of changes",
         }
     }
 
@@ -116,7 +119,7 @@ impl Shape {
 pub struct Stand {
     window: f32,
     /// How much of it the buttons at its start take.
-    clear: f32,
+    pub clear: f32,
     /// Where the chat's part of the window begins, and how wide that is.
     left: f32,
     room: f32,
@@ -502,6 +505,7 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
         (Shape::Open(Pane::Recap), _) => app.view.recap.as_ref().map(|recap| recap::view(app, recap, cx)),
         (Shape::Open(Pane::Sessions), _) => Some(session::sessions(app)),
         (Shape::Open(Pane::Room), _) => app.session().map(|open| session::room(app, open)),
+        (Shape::Open(Pane::Changes), _) => app.crafted().map(|open| studio::changes(app, open, cx.window_height())),
         _ => None,
     };
     let open = open.map(|pane| pane.key(shape.key()));
@@ -549,6 +553,9 @@ fn morphs(pane: El) -> El {
 fn rest(app: &App) -> El {
     let theme = &app.look.theme;
     let snug = app.window.get() < SNUG;
+    if app.is_crafting() {
+        return studio::rest(app, snug);
+    }
     let second = TextStyle { line_height: 13.2, ..body(11.5, 400.0) };
     let who = app.view.chat.as_ref().map(|chat| {
         let who = &chat.character;

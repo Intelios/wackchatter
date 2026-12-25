@@ -178,13 +178,14 @@ impl Cocreator {
 impl App {
     /// The session on screen.
     pub fn session(&self) -> Option<&Arc<Session>> {
-        self.view.session.as_ref().filter(|_| self.view.chat.is_none())
+        self.view.session.as_ref().filter(|_| self.view.chat.is_none() && !self.studio.here)
     }
 
     /// Whether the Co-Creators are what is on screen.
     pub fn is_creating(&self) -> bool {
         let open = matches!(self.view.library, Library::Open(_));
-        open && self.view.chat.is_none() && (self.cocreator.here || self.view.session.is_some())
+        let there = self.cocreator.here || self.view.session.is_some() && !self.studio.here;
+        open && self.view.chat.is_none() && there
     }
 
     /// Goes to the list of sessions, wherever somebody is.
@@ -202,6 +203,7 @@ impl App {
     }
 
     fn come_to_cocreator(&mut self, tx: &mut Tx) {
+        self.leave_studio();
         self.fold_island(tx);
         self.popup = None;
         if !self.cocreator.here {
@@ -237,7 +239,7 @@ impl App {
     pub fn leave_cocreator(&mut self) {
         self.cocreator.here = false;
         if self.view.session.is_some() {
-            self.send(Command::Sessions(Sit::Leave));
+            self.cocreator.came = self.order(Command::Sessions(Sit::Leave));
         }
     }
 
@@ -267,7 +269,8 @@ impl App {
             }
         }
         let Some(session) = session else { return };
-        self.cocreator.here = true;
+        // Until the engine has heard that somebody left, there still is one.
+        self.cocreator.here |= self.heard(self.cocreator.came);
         if self.heard(self.cocreator.sent) {
             self.follow_draft(&session);
         }

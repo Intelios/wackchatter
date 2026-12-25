@@ -6,6 +6,7 @@ use std::sync::Arc;
 use rune::{Cx, El, Icon, Key, KeyEvent, TextEdit, Tx};
 use wackchatter_engine::cocreator::Kind;
 use wackchatter_engine::{Command, Person, Sit, Speaker, by_use};
+use wackchatter_story::card::work::Section;
 
 use super::options::{count, end, face_of, feet, field, foot, list, option, seek, sign};
 use super::{over, pane};
@@ -59,6 +60,10 @@ enum To {
     /// The Co-Creators, with what there is of one kind.
     Creators(Kind),
     Session(Arc<str>),
+    /// The Studio, with every card or with this one.
+    Studio(Option<String>),
+    /// A part of the card that is open there.
+    Section(Section),
 }
 
 impl App {
@@ -94,6 +99,33 @@ impl App {
             sign: Sign::Face { who: &line.character, yours: false },
             to: To::Chat(line.chat.id.clone()),
         })
+    }
+
+    /// What there is to go to in the Studio: the last few cards, the parts of the one that is open, and
+    /// then every other card.
+    fn on_the_desk(&self) -> impl Iterator<Item = Found<'_>> {
+        let open = self.crafted().map(|open| &open.card);
+        let mut people: Vec<&Arc<Person>> =
+            self.view.people.iter().filter(|person| Some(&person.card) != open).collect();
+        people.sort_by_key(|person| std::cmp::Reverse(person.facts.modified));
+        let mut cards = people.into_iter().map(|person| Found {
+            kind: "Card".into(),
+            label: person.who.name.clone(),
+            about: person.facts.folder.clone(),
+            words: "",
+            sign: Sign::Face { who: &person.who, yours: false },
+            to: To::Studio(Some(person.card.to_string())),
+        });
+        let sections = Section::ALL.into_iter().filter(move |_| open.is_some()).map(|section| Found {
+            kind: "Section".into(),
+            label: section.name().into(),
+            about: String::new(),
+            words: "",
+            sign: Sign::Icon(&icons::CHEVRON_RIGHT),
+            to: To::Section(section),
+        });
+        let first: Vec<_> = cards.by_ref().take(3).collect();
+        first.into_iter().chain(sections).chain(cards)
     }
 
     /// Everything there is, the likeliest first.
@@ -147,6 +179,14 @@ impl App {
             sign: Sign::Icon(sign),
             to: To::Creators(kind),
         });
+        let studio = std::iter::once(Found {
+            kind: "Tool".into(),
+            label: "Studio".into(),
+            about: String::new(),
+            words: "new character card make write edit by hand",
+            sign: Sign::Icon(&icons::STUDIO),
+            to: To::Studio(None),
+        });
         let sessions = view.sessions.iter().map(|line| Found {
             kind: "Session".into(),
             label: line.who.name.clone(),
@@ -176,7 +216,7 @@ impl App {
         });
         // With the Co-Creators, their sessions are what somebody looks for.
         let (first, later) = if self.is_creating() { (Some(sessions), None) } else { (None, Some(sessions)) };
-        let first = first.into_iter().flatten().chain(people).chain(chats).chain(tools).chain(creators);
+        let first = first.into_iter().flatten().chain(people).chain(chats).chain(tools).chain(creators).chain(studio);
         first.chain(later.into_iter().flatten()).chain(settings).chain(personas)
     }
 
@@ -187,6 +227,9 @@ impl App {
         let chats = self.island.search.chats;
         if chats && wanted.is_empty() {
             return self.all_chats().collect();
+        }
+        if self.is_crafting() && wanted.is_empty() {
+            return self.on_the_desk().collect();
         }
         if wanted.is_empty() {
             let here = self.view.chat.as_ref().map(|chat| &*chat.card);
@@ -200,7 +243,8 @@ impl App {
                     let line = self.view.chats.iter().find(|line| line.chat.id == *id);
                     line.is_some_and(|line| Some(&*line.chat.character) == here)
                 }
-                To::Character(_) | To::Tool(_) | To::Creators(_) => true,
+                To::Character(_) | To::Tool(_) | To::Creators(_) | To::Studio(_) => true,
+                To::Section(_) => false,
             };
             return self.places().filter(near).take(SHOWN).collect();
         }
@@ -217,8 +261,11 @@ impl App {
                 rest.contains(&wanted).then_some(2)
             }
         };
-        let all: Box<dyn Iterator<Item = Found<'_>>> =
-            if chats { Box::new(self.all_chats()) } else { Box::new(self.places()) };
+        let all: Box<dyn Iterator<Item = Found<'_>>> = match (self.is_crafting(), chats) {
+            (true, _) => Box::new(self.on_the_desk()),
+            (_, true) => Box::new(self.all_chats()),
+            _ => Box::new(self.places()),
+        };
         let mut found: Vec<_> = all.filter_map(|found| Some((rank(&found)?, found))).collect();
         found.sort_by_key(|(rank, _)| *rank);
         let most = if chats { usize::MAX } else { SHOWN };
@@ -251,6 +298,9 @@ impl App {
             To::Persona(id) => self.play_as(Some(id)),
             To::Creators(kind) => self.list_sessions(Some(kind), tx),
             To::Session(id) => self.open_session(&id, tx),
+            To::Studio(card) if self.is_crafting() => self.take_card(card),
+            To::Studio(card) => self.come_to_studio(card, tx),
+            To::Section(section) => self.show_section(section),
         }
     }
 
@@ -270,6 +320,9 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
     let hot = search.hot.min(found.len().saturating_sub(1));
     let (label, hint) = if search.chats {
         ("Search your chats", "Who with, or what it is called")
+    } else if app.is_crafting() {
+        let hint = if app.crafted().is_some() { "Another card, or a section of this one" } else { "Find a card" };
+        ("Find a card", hint)
     } else if app.is_creating() {
         ("Search everything", "Jump to a session, a character or a chat")
     } else {

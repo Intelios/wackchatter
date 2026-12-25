@@ -1,5 +1,6 @@
 //! What `--snap` and the tests draw: made-up chats, read by the real engine.
 
+pub mod crafting;
 pub mod creating;
 
 use std::collections::HashSet;
@@ -24,6 +25,7 @@ use wackchatter_engine::{
     Tune, View,
 };
 use wackchatter_library::{Binned, Job, Library, Parcel, Spot, Verdict, sample};
+use wackchatter_story::card::work::Section;
 use wackchatter_story::js;
 use wackchatter_story::lore::{Fired, Lore, Owner, Placement, Reason, Skipped, Which, Why};
 use wackchatter_story::markdown::read_arriving;
@@ -305,6 +307,22 @@ pub const SCENES: &[Scene] = &[
         app.show_bench();
         app.plan_test(&mut Tx::default());
     }),
+    ("studio", crafting::desk),
+    ("studio, looking", |app| {
+        crafting::desk(app);
+        app.look_for_card("keep");
+    }),
+    ("studio, identity", |app| crafting::section(app, Section::Identity)),
+    ("studio, definition", |app| crafting::section(app, Section::Definition)),
+    ("studio, greetings", |app| crafting::section(app, Section::Greetings)),
+    ("studio, another greeting", crafting::greeting),
+    ("studio, reading", crafting::reading),
+    ("studio, examples", |app| crafting::section(app, Section::Examples)),
+    ("studio, prompts", |app| crafting::section(app, Section::Prompts)),
+    ("studio, lorebook", |app| crafting::section(app, Section::Lorebook)),
+    ("studio, metadata", |app| crafting::section(app, Section::Metadata)),
+    ("studio, changes", crafting::changes),
+    ("studio, finding", crafting::finding),
     ("co-creator, which preset", |app| {
         creating::show(app, None);
         app.list_sessions(Some(Making::Preset), &mut Tx::default());
@@ -775,7 +793,7 @@ fn shelved(app: &mut App, chat: &str, book: Option<Tome>, entry: Option<u64>) {
     let card = "Mira Vale.png";
     let gives = Command::Persona { id: "wren".into(), what: Recast::Book(Some(sample::CAUSEWAY.into())) };
     let put = |entry: u64, field: &'static str, value: serde_json::Value| Shelve::Put {
-        book: sample::CAUSEWAY.into(),
+        book: Tome::Shelf(sample::CAUSEWAY.into()),
         entry,
         field,
         value,

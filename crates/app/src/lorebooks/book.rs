@@ -10,6 +10,7 @@ use rune::{
 };
 use rune_kit::{Kit, SortableItem, SortableLiftStyle, SortableList, SortableMove, watch_scroll_viewport};
 use wackchatter_engine::{OpenBook, Shelve, Tome};
+use wackchatter_story::card::work::Section;
 use wackchatter_story::js;
 use wackchatter_story::lore::{Entry, position};
 
@@ -29,7 +30,7 @@ use crate::theme::{LEADING, SETTLE, Theme, body, display, mono};
 static KIT: LazyLock<Kit> = LazyLock::new(|| Kit::neutral(true));
 
 const NAME: &str = "book name";
-pub(super) const ENTRIES: &str = "entries";
+pub const ENTRIES: &str = "entries";
 pub(super) const PAGE: &str = "entries page";
 /// The same beside an entry that is open.
 pub(super) const RAIL: &str = "rail";
@@ -63,14 +64,14 @@ impl App {
     }
 
     fn add_entry(&mut self, tx: &mut Tx) {
-        let Some(book) = self.file_name() else { return };
+        let Some(book) = self.writable() else { return };
         self.lorebooks.filter = Filter::All;
         self.shelve(Shelve::Add(book));
         tx.focus_when_shown(entry::MEMO, false);
     }
 
     fn move_entry(&mut self, moved: &SortableMove) {
-        let Some(book) = self.file_name() else { return };
+        let Some(book) = self.writable() else { return };
         let mut shown = self.lorebooks.shown.to_vec();
         let Some(from) = shown.iter().position(|entry| entry.uid().to_string() == moved.item_id) else { return };
         let entry = shown.remove(from);
@@ -90,9 +91,29 @@ pub fn view(app: &App, open: &OpenBook, window: f32) -> El {
     let back = row().w_full().child(back("All lorebooks", theme, |app, _| app.open_book(None)));
     let head = col().key("book").w_full().pr(BEFORE).pl(AFTER).gap(12.0).child(back);
     let head = if card {
-        let words = "This book lives inside the card. You can read it here.";
-        let words = text(words).font(body(12.5, 400.0)).color(theme.muted).wrap().shrink().min_w(0.0);
-        head.child(row().w_full().px(12.0).py(10.0).radius(12.0).fill(theme.raised).child(words))
+        let words = "This book lives inside the card. Read it here; change it in the Studio.";
+        let words = text(words).font(body(12.5, 400.0)).color(theme.muted).wrap().grow(1.0).min_w(0.0);
+        let studio = app.view.chat.as_ref().map(|chat| chat.card.to_string()).map(|card| {
+            row()
+                .key("open in studio")
+                .h(28.0)
+                .items_center()
+                .gap(6.0)
+                .px(12.0)
+                .radius(14.0)
+                .fill(theme.accent)
+                .hover_brightness(1.08)
+                .cursor(Cursor::Pointer)
+                .label_static("Open in Studio")
+                .on_press(move |app: &mut App, tx: &mut Tx| {
+                    app.come_to_studio(Some(card.clone()), tx);
+                    app.studio.begins_at(Section::Lorebook);
+                })
+                .child(icon(&icons::STUDIO, icons::TINY, theme.accent_ink))
+                .child(text("Open in Studio").font(body(12.0, 600.0)).color(theme.accent_ink).nowrap())
+        });
+        let note = row().w_full().items_center().gap(10.0).px(12.0).py(10.0).radius(12.0).fill(theme.raised);
+        head.child(note.child(words).children(studio))
     } else if editor.is_none() {
         head.child(tools(app))
     } else {
@@ -213,19 +234,41 @@ fn list(app: &App, card: bool) -> El {
     if state.filter != Filter::All || card {
         return scrolls(page.child(plain(app, card, false)), theme);
     }
+    watch_scroll_viewport(scrolls(page.child(sorted(app, false, PAGE)), theme), ENTRIES)
+}
+
+/// The entries of the card that is worked on in the Studio, on a page that scrolls by itself, and
+/// beside them the one that is open.
+pub fn in_studio(app: &App, page: &'static str, window: f32) -> El {
+    let theme = &app.look.theme;
+    let state = &app.lorebooks;
+    if state.shown.is_empty() {
+        return text("No entries yet.").font(body(15.0, 400.0)).color(theme.faint);
+    }
+    let books = app.view.books.open.as_ref().filter(|open| open.tome == Tome::Studio);
+    let editor = state.editor.as_ref().zip(books).and_then(|(editor, open)| Some((editor, open.entry(editor.uid)?)));
+    let Some((editor, entry)) = editor else { return sorted(app, false, page) };
+    let names = col().w(210.0).sticky_top(0.0).child(sorted(app, true, page));
+    let place = col().key(format!("entry {}", editor.uid)).grow(1.0).min_w(0.0).gap(14.0);
+    row().w_full().items_start().gap(22.0).child(names).child(entry::view(app, editor, entry, place, window))
+}
+
+/// The entries, to be sorted.
+fn sorted(app: &App, rail: bool, page: &'static str) -> El {
+    let (theme, state) = (&app.look.theme, &app.lorebooks);
     let [ids, entries] = [(); 2].map(|()| Rc::clone(&state.shown));
     let accent = theme.accent;
-    let list = SortableList::new(ENTRIES)
+    SortableList::new(ENTRIES)
         .label("Entries")
         .gap(APART)
         .virtual_rows(
             state.shown.len(),
-            TALL,
+            if rail { SHORT } else { TALL },
             move |_: &App, n| Cow::from(ids[n].uid().to_string()),
             move |app: &App, n| {
                 let entry = &entries[n];
                 let (theme, label) = (&app.look.theme, entry.label());
-                let (whole, parts) = one(app, entry, false, false);
+                let (whole, parts) = one(app, entry, false, rail);
                 let grip = el()
                     .w(14.0)
                     .h(24.0)
@@ -240,13 +283,12 @@ fn list(app: &App, card: bool) -> El {
             },
         )
         .virtual_rows_version(state.laid)
-        .scroll_viewport_key(PAGE)
+        .scroll_viewport_key(page)
         .clamp_drag_to_viewport(true)
         .lift_style(SortableLiftStyle::flat_with(1.0))
         .state(&state.sorting, |app: &mut App| &mut app.lorebooks.sorting)
         .on_move_tx(|app: &mut App, moved: SortableMove, _: &mut Tx| app.move_entry(&moved))
-        .build(&KIT);
-    watch_scroll_viewport(scrolls(page.child(list), theme), ENTRIES)
+        .build(&KIT)
 }
 
 /// The names of the entries, beside one that is open.
@@ -292,7 +334,7 @@ fn one(app: &App, entry: &Arc<Entry>, card: bool, rail: bool) -> (El, Vec<El>) {
         switch.disabled(true).opacity(0.35).cursor(Cursor::Default).help("This is up to the card.")
     } else {
         switch.on_press(move |app: &mut App, _: &mut Tx| {
-            if let Some(book) = app.file_name() {
+            if let Some(book) = app.writable() {
                 app.shelve(Shelve::Put { book, entry: uid, field: "disable", value: on.into() });
             }
         })

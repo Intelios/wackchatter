@@ -32,6 +32,7 @@ mod reader;
 #[cfg(any(debug_assertions, test))]
 mod scenes;
 mod settings;
+mod studio;
 #[cfg(test)]
 mod tests;
 mod theme;
@@ -133,6 +134,7 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
             page.child(messages).child(glides(line::view(app, chat, cx), &app.margin.line))
         }
         None if app.is_creating() => page.child(cocreator::view(app, cx)),
+        None if app.is_crafting() => page.child(studio::view(app, cx)),
         None => page.child(home::view(app, cx)),
     };
     // Whatever comes and goes before it, it stays the same page, and isn't laid out and faded in anew.

@@ -12,15 +12,16 @@ use std::sync::Arc;
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
-use rune::Tx;
 use rune::tooling::{HeadlessStepper, HeadlessStepperConfig};
+use rune::{Key, KeyEvent, Mods, Tx};
 use wackchatter_engine::session::sample as sessions;
 use wackchatter_engine::{Command as Do, Effect, Engine, Folders, View};
 use wackchatter_library::sample;
+use wackchatter_story::card::work::Section;
 
 use crate::app::App;
 use crate::margin::Tool;
-use crate::scenes::creating;
+use crate::scenes::{crafting, creating};
 
 const WINDOW: (f32, f32) = (1680.0, 1050.0);
 const FPS: f32 = 60.0;
@@ -107,6 +108,7 @@ enum Input {
     /// The same somewhere else than in the middle: so far from the left.
     WheelAt(f32, f32),
     Pointer(f32, f32),
+    Letter(char),
 }
 
 /// A stretch of frames, and what each cost in milliseconds.
@@ -130,6 +132,10 @@ impl Stretch {
                 Input::Wheel(by) => window.runtime_mut().wheel(WINDOW.0 / 2.0, WINDOW.1 / 2.0, by),
                 Input::WheelAt(x, by) => window.runtime_mut().wheel(x, WINDOW.1 / 2.0, by),
                 Input::Pointer(x, y) => window.runtime_mut().pointer_move(x, y),
+                Input::Letter(letter) => {
+                    let key = Key::Text(letter.to_string());
+                    window.runtime_mut().key(KeyEvent { key, mods: Mods::default() });
+                }
             }
             let input = started.elapsed().as_secs_f64() * 1000.0;
             let timings = window.step_frame().expect("a frame");
@@ -418,6 +424,53 @@ fn session_cost() {
             }
         });
         kept &= writing.report("it writes");
+    }
+    println!("{}", if kept { "all kept" } else { "some missed" });
+}
+
+/// Goes through the Studio with a few hundred cards on the desk, and writes on one that is far longer
+/// than any.
+#[test]
+#[ignore = "a benchmark; needs a GPU"]
+fn studio_cost() {
+    let mut window = crate::window(crate::spec()).headless_stepper(config()).expect("a GPU");
+    window.step_frames(10).expect("frames");
+    println!("\nms a frame: the middle one, 99 in 100, and the worst; for the graphics chip, on average");
+    let mut kept = true;
+    window.update(|app, _| crafting::endless(app, None));
+    window.step_frames(120).expect("frames");
+    let fling = |window: &mut Window, what: &str| {
+        let flung = Stretch::of(window, |window, step| {
+            for mut speed in [-9_000.0_f32, 24_000.0, -24_000.0, 9_000.0] {
+                while speed.abs() > 200.0 {
+                    step(window, Input::Wheel(speed / FPS));
+                    speed *= 0.965;
+                }
+            }
+        });
+        flung.report(what)
+    };
+    kept &= fling(&mut window, "every card");
+    for (section, field) in [
+        (Section::Definition, "studio Text(\"description\")"),
+        (Section::Greetings, "studio Text(\"first_mes\")"),
+        (Section::Examples, "studio Said(0, 0)"),
+        (Section::Metadata, "studio Adding(\"tags\")"),
+        (Section::Lorebook, "entry text"),
+    ] {
+        window.update(|app, _| crafting::endless(app, Some(section)));
+        window.step_frames(120).expect("frames");
+        kept &= fling(&mut window, section.name());
+        window.runtime_mut().wheel(WINDOW.0 / 2.0, WINDOW.1 / 2.0, 1e8);
+        window.step_frames(60).expect("frames");
+        window.runtime_mut().click(field);
+        window.step_frames(10).expect("frames");
+        let typing = Stretch::of(&mut window, |window, step| {
+            for letter in "The lamp is out, and somebody has to go up. ".repeat(3).chars() {
+                step(window, Input::Letter(letter));
+            }
+        });
+        kept &= typing.report("writing there");
     }
     println!("{}", if kept { "all kept" } else { "some missed" });
 }

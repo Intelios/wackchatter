@@ -63,7 +63,7 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
         window: cx.window_size(),
         scale: cx.env().scale,
         // The Co-Creators have lights only, or a face would be behind what is written about another.
-        picture: background.picture.clone().filter(|_| !app.is_creating()),
+        picture: background.picture.clone().filter(|_| !app.has_lights_only()),
         blur: background.blur,
     };
     app.backdrop.softener.request_if_changed(&wanted, |wanted| wanted.soften());
@@ -71,11 +71,16 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
 }
 
 impl App {
+    /// The Co-Creators and the Studio have no picture behind them.
+    fn has_lights_only(&self) -> bool {
+        self.is_creating() || self.is_crafting()
+    }
+
     /// How much is taken off the brightness of what is behind everything.
     pub fn dim(&self) -> f32 {
         // It is somebody's setting for the words over their picture, and there is none over this page.
         let set = self.view.background.dim;
-        if self.is_creating() { set.min(0.1) } else { set }
+        if self.has_lights_only() { set.min(0.1) } else { set }
     }
 
     /// What moves over the picture now, and whether it is in front of the chat.
@@ -83,7 +88,7 @@ impl App {
         let background = &self.view.background;
         background
             .effect
-            .filter(|_| !self.still.get() && !self.is_creating())
+            .filter(|_| !self.still.get() && !self.has_lights_only())
             .map(|effect| (effect, background.in_front))
     }
 

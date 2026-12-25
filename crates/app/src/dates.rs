@@ -59,6 +59,26 @@ impl Dates {
         })
     }
 
+    /// When a card was changed, to go on with a sentence.
+    pub fn edited(&self, at: i64) -> Option<String> {
+        self.edited_at(at, &Timestamp::now())
+    }
+
+    fn edited_at(&self, at: i64, now: &Timestamp) -> Option<String> {
+        let days = (self.today - self.at(at)?.date()).get_days();
+        Some(match self.ago_at(at, now)?.as_str() {
+            "Just now" => "just now".into(),
+            "Yesterday" => "yesterday".into(),
+            _ if (2..7).contains(&days) => format!("{days} days ago"),
+            said => said.to_owned(),
+        })
+    }
+
+    /// Today, for something that is to say when it was made.
+    pub fn stamp(&self) -> String {
+        self.today.strftime(if self.month_first { "%b %-d, %Y" } else { "%-d %b %Y" }).to_string()
+    }
+
     /// The same as somebody would say it, for a chat that was left then. A night goes on until five in the morning, and
     /// belongs to the day it began on.
     pub fn words(&self, left: i64) -> Option<String> {

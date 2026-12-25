@@ -28,6 +28,7 @@ fn items() -> Vec<MenuItem<App>> {
         MenuItem::separator().menu("File"),
         item("Character Co-Creator", "", |app, tx| app.list_sessions(Some(Kind::Card), tx)).menu("File"),
         item("Preset Co-Creator", "", |app, tx| app.list_sessions(Some(Kind::Preset), tx)).menu("File"),
+        item("Studio", "", |app, tx| app.come_to_studio(None, tx)).menu("File"),
         MenuItem::separator().menu("File"),
         item("Import Chat…", "", App::import_here).menu("File"),
         item("Export Chat…", "", App::export_here).menu("File"),

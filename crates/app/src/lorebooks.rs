@@ -5,6 +5,8 @@ mod book;
 mod entry;
 mod why;
 
+pub use self::book::{ENTRIES, in_studio};
+
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -61,7 +63,13 @@ pub struct Lorebooks {
     unfolded: HashSet<&'static str>,
     /// What another press deletes.
     armed: Option<Armed>,
+    /// The command that adds an entry to a card's book.
+    added: Option<u64>,
 }
+
+/// Where somebody was in the tool.
+#[derive(Default)]
+pub struct Bookmark(Option<Tome>, Option<u64>);
 
 /// Which entries of a book are listed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -116,7 +124,43 @@ impl App {
     fn file_name(&self) -> Option<Arc<str>> {
         match &self.view.books.open.as_ref()?.tome {
             Tome::Shelf(name) => Some(Arc::clone(name)),
-            Tome::Card => None,
+            Tome::Card | Tome::Studio => None,
+        }
+    }
+
+    /// The book that is open, if it can be written in here. The one in a card can in the Studio only.
+    fn writable(&self) -> Option<Tome> {
+        let open = self.view.books.open.as_ref()?;
+        (open.tome != Tome::Card).then(|| open.tome.clone())
+    }
+
+    /// Opens the lorebook in the card that is worked on in the Studio, at its first entry. Returns
+    /// where the tool was, for [`Self::leave_card_book`].
+    pub fn begin_card_book(&mut self) -> Bookmark {
+        let first = self.crafted().and_then(|card| card.work.book().entries().first().map(|entry| entry.uid()));
+        let before = std::mem::take(&mut self.lorebooks);
+        self.shelve(Shelve::Look(Some(Leaf { book: Some(Tome::Studio), entry: first })));
+        Bookmark(before.book, before.last)
+    }
+
+    pub fn leave_card_book(&mut self, Bookmark(book, last): Bookmark) {
+        self.lorebooks = Lorebooks { book, last, ..Lorebooks::default() };
+        self.shelve(Shelve::Look(None));
+    }
+
+    pub fn add_card_entry(&mut self) {
+        self.shelve(Shelve::Add(Tome::Studio));
+        self.lorebooks.added = Some(self.lorebooks.sent);
+    }
+
+    /// Puts the caret in the name of an entry that was added beside another one. Before the engine has
+    /// made it, that would be the field of the other.
+    pub fn name_new_entry(&mut self, tx: &mut Tx) {
+        if self.lorebooks.added.is_some_and(|number| self.heard(number)) {
+            self.lorebooks.added = None;
+            if let Some(editor) = &self.lorebooks.editor {
+                tx.focus_when_shown_in(format!("entry {}", editor.uid), entry::MEMO, false);
+            }
         }
     }
 
@@ -132,7 +176,7 @@ impl App {
         self.shelve(Shelve::Look(None));
     }
 
-    fn open_book(&mut self, book: Option<Tome>) {
+    pub fn open_book(&mut self, book: Option<Tome>) {
         if book.is_none() {
             (self.lorebooks.book, self.lorebooks.last) = (None, None);
         }
@@ -206,7 +250,8 @@ impl App {
 
     /// Takes in what became of the books, and of the reply that drew on them last.
     pub fn tend_lorebooks(&mut self) {
-        if self.margin.tool != Some(Tool::Lorebooks) || !self.heard(self.lorebooks.sent) {
+        let in_studio = self.is_on_card_book();
+        if !(in_studio || self.margin.tool == Some(Tool::Lorebooks)) || !self.heard(self.lorebooks.sent) {
             return;
         }
         let (case, chat) = (Arc::clone(&self.view.books), self.view.chat.clone());
@@ -217,7 +262,7 @@ impl App {
         }
         let Some(open) = &case.open else {
             (state.editor, state.marked, state.armed) = (None, None, None);
-            return self.widen(false);
+            return if in_studio { self.lay_entries() } else { self.widen(false) };
         };
         if state.book.as_ref() != Some(&open.tome) || state.marked.is_none() {
             state.filter = state.wanted.take().unwrap_or_default();
@@ -251,7 +296,9 @@ impl App {
         }
         let wide = entry.is_some();
         self.lay_entries();
-        self.widen(wide);
+        if !in_studio {
+            self.widen(wide);
+        }
     }
 
     /// Takes in the number in a field, or one that is this much more.
@@ -358,7 +405,7 @@ pub fn about(app: &App) -> String {
             let books = format!("{} {}", grouped(books as u64), if books == 1 { "book" } else { "books" });
             format!("{books} · what each reply drew on")
         }
-        Some(open) if open.tome == Tome::Card => "Inside the card".into(),
+        Some(open) if open.tome != Tome::Shelf(Arc::clone(&open.name)) => "Inside the card".into(),
         Some(open) => {
             let people = app.view.people.iter().map(|person| &**person);
             linked(people.filter(|one| one.facts.linked.as_deref() == Some(&*open.name)))

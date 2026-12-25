@@ -137,6 +137,19 @@ What there is while no chat is, and what the app opens on. The designer picked "
 - What couldn't be read of a chat's cast is told when it opens (`Cast::problems`, `Cast::lacks`).
 - How long each part of a reply took goes into the message, as 3.3 writes it. What was sent is kept for the last ten, in memory only.
 
+## The Studio (`app::studio`, `engine::studio`, `story::card::work`)
+
+Where somebody writes a card by hand: `desk` is every card, `bench` the one that is open, a section at a time. It is a place of its own like the Co-Creators' page, in the colours of the card on it.
+
+- **It writes by itself,** a moment after somebody stops. There is no button for it. "Changes" in the island compares with how the card was when it was opened, and puts back one thing or all of it, lore entries that were deleted included.
+- **Everything somebody does is an `Edit`,** done here at once (`App::recraft`) and in the engine right after. The fields follow the engine again once it has heard everything. A new kind of thing on a card is a new `Edit`, a `Part` in `since.rs`, and a `Spot` if somebody types in it.
+- **Greetings and updates have a number for as long as the card is open** (`Work`). The format gives them none, and moving one would look like changing all of them.
+- **The name is the file,** so it only counts once somebody leaves its field. Renaming, moving and deleting take chats, sessions, settings, colours and the portrait along (`library::rename`, `Settings::follow_character`), and `Stamp::names` remembers it for the next time a 3.x copy is renewed.
+- **A card that can't be written stays open,** says why, and can be tried again. Nothing leads away from it but a chat.
+- Its lorebook is the Lorebooks tool's own editor on another book (`Tome::Studio`). In the tool, a card's book can only be read.
+- What was only written again keeps its portrait (`Pictures::also`), or every pause would make it blink.
+- Examples are shown as conversations where all of them are `<START>` and lines of `{{user}}:` and `{{char}}:` (`card::talk`). Anything else is only shown as it is written, because something would be lost.
+
 ## The Co-Creators (`engine::cocreator`)
 
 A model works on a card or a preset with its tools, and every edit shows at once and can be undone. The library only changes when the person saves. 3.3's fenced blocks and JSON patches are gone.

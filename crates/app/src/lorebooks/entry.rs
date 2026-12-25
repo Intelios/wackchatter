@@ -3,6 +3,7 @@
 use rune::{Cursor, El, Key, KeyEvent, TextEdit, TextStyle, Tx, col, el, row, text, text_input};
 use serde_json::{Value, json};
 use wackchatter_engine::{Shelve, Tome};
+use wackchatter_story::card::work::when;
 use wackchatter_story::js;
 use wackchatter_story::lore::{self, Entry, Owner, logic, position};
 
@@ -92,7 +93,7 @@ impl App {
     /// Changes something about the entry that is open.
     pub(super) fn put_entry(&mut self, field: &'static str, value: impl Into<Value>) {
         let entry = self.lorebooks.editor.as_ref().map(|editor| editor.uid);
-        let Some((book, entry)) = self.file_name().zip(entry) else { return };
+        let Some((book, entry)) = self.writable().zip(entry) else { return };
         self.shelve(Shelve::Put { book, entry, field, value: value.into() });
     }
 
@@ -144,7 +145,7 @@ fn messages(count: f64) -> String {
 /// Everything about it, in this place.
 pub fn view(app: &App, editor: &Editor, entry: &Entry, place: El, window: f32) -> El {
     let theme = &app.look.theme;
-    let card = app.file_name().is_none();
+    let card = app.writable().is_none();
     let mark = app.lorebooks.marks.get(&editor.uid);
     let label = entry.label();
     let title = TextStyle { line_height: 38.0, ..display(22.0, 700.0) };
@@ -200,6 +201,7 @@ fn last_reply(app: &App, mark: Option<&Mark>, entry: &Entry, theme: &Theme) -> E
         books.iter().any(|book| match tome {
             Tome::Card => book.owner == Owner::Card,
             Tome::Shelf(name) => book.owner != Owner::Card && book.name == *name,
+            Tome::Studio => false,
         })
     };
     let known = match &app.view.books.open {
@@ -212,7 +214,12 @@ fn last_reply(app: &App, mark: Option<&Mark>, entry: &Entry, theme: &Theme) -> E
         (ink, fill)
     });
     let small = TextStyle { tracking: 0.6, line_height: 15.0, ..mono(10.0) };
-    let line = why::line(mark, entry, app.view.books.scan.reach, known);
+    let (what, line) = if app.is_on_card_book() {
+        // Nobody replies here.
+        ("WHEN", when(entry, app.view.books.scan.reach))
+    } else {
+        ("LAST REPLY", why::line(mark, entry, app.view.books.scan.reach, known))
+    };
     let line = text(line).font(TextStyle { line_height: 19.5, ..body(13.0, 400.0) }).color(ink).wrap();
     col()
         .w_full()
@@ -221,7 +228,7 @@ fn last_reply(app: &App, mark: Option<&Mark>, entry: &Entry, theme: &Theme) -> E
         .py(10.0)
         .radius(12.0)
         .fill(fill)
-        .child(text("LAST REPLY").font(small).color(ink).opacity(0.75))
+        .child(text(what).font(small).color(ink).opacity(0.75))
         .child(line)
 }
 
@@ -557,7 +564,7 @@ fn foot(app: &App, entry: &Entry, card: bool, theme: &Theme) -> El {
     let delete = (!card).then(|| {
         let delete = deletes("Delete", app.lorebooks.armed == Some(Armed::Entry), theme);
         disarms(delete).key("delete the entry").on_press(move |app: &mut App, _: &mut Tx| {
-            if let Some(book) = app.file_name()
+            if let Some(book) = app.writable()
                 && app.sure_to(Armed::Entry)
             {
                 app.shelve(Shelve::Drop { book, entry: uid });

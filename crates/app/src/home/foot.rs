@@ -41,7 +41,12 @@ const MAKE: [Tool; 3] = [
         about: "Edits and tests a preset with you",
         goes: Some(|app, tx| app.list_sessions(Some(Kind::Preset), tx)),
     },
-    Tool { sign: &icons::STUDIO, name: "Studio", about: "Writes a card by hand", goes: None },
+    Tool {
+        sign: &icons::STUDIO,
+        name: "Studio",
+        about: "Writes a card by hand",
+        goes: Some(|app, tx| app.come_to_studio(None, tx)),
+    },
 ];
 const TEST: [Tool; 2] = [
     Tool { sign: &icons::ARENA, name: "Arena", about: "Finds the model that writes them best", goes: None },

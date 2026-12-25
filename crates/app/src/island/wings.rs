@@ -118,11 +118,16 @@ impl App {
 
 fn tools(app: &App, side: Side) -> impl Iterator<Item = Tool> + '_ {
     // The Co-Creators have some of their own.
-    Tool::all().filter(move |tool| tool.side() == side && app.has(*tool) && !app.is_creating())
+    let has = !app.is_creating() && !app.is_crafting();
+    Tool::all().filter(move |tool| has && tool.side() == side && app.has(*tool))
 }
 
 /// How far each of them reaches out, with what is between it and the island.
 pub fn reach(app: &App) -> [f32; 2] {
+    if app.is_crafting() {
+        // There are none in the Studio, and the ways out of it stand in their place.
+        return crate::studio::ways_out(app).map(|wide| if wide > 0.0 { wide + 2.0 * APART } else { 0.0 });
+    }
     [Side::Left, Side::Right].map(|side| match tools(app, side).count() + own(app, side).len() {
         0 => 0.0,
         many => APART + 2.0 * ENDS + many as f32 * (BUTTON + GAP) - GAP,

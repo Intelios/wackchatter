@@ -75,7 +75,10 @@ impl Home {
 impl App {
     /// Whether Home is what is on screen.
     pub fn is_home(&self) -> bool {
-        self.view.chat.is_none() && matches!(self.view.library, Library::Open(_)) && !self.is_creating()
+        self.view.chat.is_none()
+            && matches!(self.view.library, Library::Open(_))
+            && !self.is_creating()
+            && !self.is_crafting()
     }
 
     /// Takes in who there is now.
@@ -109,6 +112,7 @@ impl App {
     /// Leaves the chat on screen, or the Co-Creator. What is written there goes on.
     pub fn go_home(&mut self, tx: &mut Tx) {
         self.leave_cocreator();
+        self.leave_studio();
         self.fold_island(tx);
         self.popup = None;
         (self.home.met, self.home.writes) = (None, false);
