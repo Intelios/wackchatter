@@ -1,15 +1,18 @@
-//! Other chats that something goes on in: a portrait each, with a ring that goes out from it while a
-//! reply is written, and a dot once there is one to read.
+//! Other chats that something goes on in, and sessions with a Co-Creator: a portrait each, with a ring that
+//! goes out from it while a reply is written, and a dot once there is one to read.
 
 use std::sync::Arc;
 
 use rune::{Beat, Cursor, Easing, El, LoopSpec, Sequence, Tx, el, row, text};
-use wackchatter_engine::{ChatLine, State};
+use wackchatter_engine::cocreator::Kind;
+use wackchatter_engine::session::SessionLine;
+use wackchatter_engine::{ChatLine, Speaker, State};
 
 use super::{apart, over};
 use crate::app::App;
 use crate::controls::QUICK;
 use crate::faces::{Size, face};
+use crate::icons::{self, icon};
 use crate::theme::{SETTLE, Theme, body, tint};
 
 pub const FACE: Size = Size { across: 26.0, letter: 12.5 };
@@ -19,32 +22,91 @@ const SHOWN: usize = 6;
 const PING: &[Beat] =
     &[Beat::new(0.0).opacity(1.0).scale(0.85), Beat::new(1.6).opacity(0.0).scale(1.25).easing(Easing::EASE_OUT)];
 
+/// Somewhere else that something goes on.
+enum Other<'a> {
+    Chat(&'a ChatLine),
+    Session(&'a SessionLine),
+}
+
+impl Other<'_> {
+    fn state(&self) -> State {
+        match self {
+            Self::Chat(line) => line.state,
+            Self::Session(line) => line.state,
+        }
+    }
+
+    fn says(&self) -> String {
+        let writes = self.state() == State::Writing;
+        match self {
+            Self::Chat(line) => {
+                let what = if writes { "is writing" } else { "has something new" };
+                format!("{} {what} · {}", line.character.name, line.chat.title)
+            }
+            Self::Session(line) => {
+                let what = if writes { "is working on" } else { "is done for now with" };
+                format!("The Co-Creator {what} {}", line.who.name)
+            }
+        }
+    }
+}
+
+impl App {
+    /// Every chat and session but the one on screen that a reply is written in, or that has one to read.
+    pub fn busy_elsewhere(&self) -> impl Iterator<Item = &str> {
+        let chat = self.view.chat.as_ref().map(|chat| &*chat.chat);
+        let session = self.session().map(|session| &*session.id);
+        let chats = self.view.chats.iter().map(|line| (&*line.chat.id, line.state));
+        let chats = chats.filter(move |(id, _)| chat != Some(id));
+        let sessions = self.view.sessions.iter().map(|line| (&*line.id, line.state));
+        let sessions = sessions.filter(move |(id, _)| session != Some(id));
+        chats.chain(sessions).filter(|(_, state)| *state != State::Quiet).map(|(id, _)| id)
+    }
+}
+
 /// All of them, after a line that sets them apart. Pressing one goes there.
 pub fn view(app: &App) -> Option<El> {
     let theme = &app.look.theme;
-    let line = |id: &str| app.view.chats.iter().find(|line| line.chat.id == id);
-    // Home says it of whoever stands in the line there.
-    let elsewhere = |id: &&Arc<str>| line(id).is_some_and(|line| !app.is_in_line(&line.chat.character));
-    let others: Vec<&Arc<str>> = app.island.others.iter().filter(elsewhere).collect();
+    let lists_sessions = app.is_creating() && app.session().is_none();
+    let find = |id: &Arc<str>| {
+        let chat = app.view.chats.iter().find(|line| *line.chat.id == **id);
+        // Home says it of whoever stands in the line there, and the list of sessions of each of them.
+        let chat = chat.filter(|line| !app.is_in_line(&line.chat.character)).map(Other::Chat);
+        let session = app.view.sessions.iter().find(|line| line.id == *id && !lists_sessions);
+        chat.or_else(|| session.map(Other::Session))
+    };
+    let others: Vec<Other<'_>> = app.island.others.iter().filter_map(find).collect();
     if others.is_empty() {
         return None;
     }
-    let faces = others.iter().filter_map(|id| line(id)).take(SHOWN).map(|line| {
-        let what = if line.state == State::Writing { "is writing" } else { "has something new" };
-        let what = format!("{} {what} · {}", line.character.name, line.chat.title);
-        let id = line.chat.id.clone();
-        button()
-            .key(format!("other {id}"))
-            .w(36.0)
-            .label(what.clone())
-            .help(what)
-            .on_press(move |app: &mut App, tx: &mut Tx| app.open_chat(id.clone(), tx))
-            .child(portrait(line, FACE, theme, app.still.get()))
+    let faces = others.iter().take(SHOWN).map(|other| {
+        let what = other.says();
+        let button = button().w(36.0).label(what.clone()).help(what);
+        match other {
+            Other::Chat(line) => {
+                let id = line.chat.id.clone();
+                let button = button.key(format!("other {id}")).child(portrait(line, FACE, theme, app.still.get()));
+                button.on_press(move |app: &mut App, tx: &mut Tx| app.open_chat(id.clone(), tx))
+            }
+            Other::Session(line) => {
+                let id = Arc::clone(&line.id);
+                let face = match line.kind {
+                    Kind::Card => face(theme, line.who.portrait.as_deref(), &line.who.name, false, FACE),
+                    Kind::Preset => {
+                        let round = el().size(FACE.across, FACE.across).radius(FACE.across / 2.0).center();
+                        round.fill(theme.accent_soft).child(icon(&icons::SLIDERS, 14.0, theme.accent))
+                    }
+                };
+                let face = goes_on(el().child(face), &line.who, line.state, FACE, theme, app.still.get());
+                let button = button.key(format!("other {id}")).child(face);
+                button.on_press(move |app: &mut App, tx: &mut Tx| app.open_session(&id, tx))
+            }
+        }
     });
     let more = others.len().saturating_sub(SHOWN);
     let more = (more > 0).then(|| {
         let count = text(format!("+{more}")).font(body(12.0, 600.0)).color(theme.muted);
-        let count = button().key("more").px(8.0).label(format!("{more} more chats")).child(count);
+        let count = button().key("more").px(8.0).label(format!("{more} more")).child(count);
         // They are wherever they are: the search has every chat there is.
         count.on_press(|app: &mut App, tx: &mut Tx| app.search(tx))
     });
@@ -59,7 +121,11 @@ fn button() -> El {
 pub fn portrait(line: &ChatLine, size: Size, theme: &Theme, still: bool) -> El {
     let who = &line.character;
     let whole = el().child(face(theme, who.portrait.as_deref(), &who.name, false, size));
-    match line.state {
+    goes_on(whole, who, line.state, size, theme, still)
+}
+
+fn goes_on(whole: El, who: &Speaker, state: State, size: Size, theme: &Theme, still: bool) -> El {
+    match state {
         State::Quiet => whole,
         State::Writing => {
             let accent = tint(&who.colors.aura).at(0.77, 0.15, 1.0);

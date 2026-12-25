@@ -27,7 +27,7 @@ use rune::{
     Transition, Tx, col, el, oklcha, row, text,
 };
 use wackchatter_engine::memory::{Recap, Remembered};
-use wackchatter_engine::{Command, Library, Retell, State, View};
+use wackchatter_engine::{Command, Library, Retell, View};
 use wackchatter_library::Job;
 
 pub use self::model::level;
@@ -372,17 +372,11 @@ impl App {
     pub fn tend_island(&mut self, before: &View, now: f64) {
         let open = self.view.chat.as_ref();
         let id = open.map(|chat| &chat.chat);
-        let goes_on = |id_of: &str| {
-            let line = self.view.chats.iter().find(|line| line.chat.id == id_of);
-            line.is_some_and(|line| line.state != State::Quiet) && id.is_none_or(|id| **id != *id_of)
-        };
-        let others = &mut self.island.others;
-        others.retain(|id| goes_on(id));
-        for line in self.view.chats.iter().filter(|line| line.state != State::Quiet && goes_on(&line.chat.id)) {
-            if !others.iter().any(|id| **id == *line.chat.id) {
-                others.push(line.chat.id.as_str().into());
-            }
-        }
+        // Each stays where it is for as long as something goes on there, and a new one comes last.
+        let busy: Vec<Arc<str>> = self.busy_elsewhere().map(Arc::from).collect();
+        self.island.others.retain(|id| busy.contains(id));
+        let new = busy.into_iter().filter(|id| !self.island.others.contains(id)).collect::<Vec<_>>();
+        self.island.others.extend(new);
         if let Some(chat) = open {
             self.island.telling.follow(chat, self.view.recap.as_deref(), now);
         }

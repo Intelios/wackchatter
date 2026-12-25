@@ -2,6 +2,7 @@
 
 use rune::{MenuItem, Shortcut, Tx};
 use wackchatter_engine::Command;
+use wackchatter_engine::cocreator::Kind;
 
 use crate::app::App;
 use crate::margin::Tool;
@@ -24,6 +25,9 @@ fn items() -> Vec<MenuItem<App>> {
         item("New Chat", "cmd+n", App::new_chat).menu("File"),
         item("Home", "cmd+shift+h", App::go_home).menu("File"),
         item("Search Everything…", "cmd+k", |app, tx| app.turn_search(tx)).menu("File"),
+        MenuItem::separator().menu("File"),
+        item("Character Co-Creator", "", |app, tx| app.list_sessions(Some(Kind::Card), tx)).menu("File"),
+        item("Preset Co-Creator", "", |app, tx| app.list_sessions(Some(Kind::Preset), tx)).menu("File"),
         MenuItem::separator().menu("File"),
         item("Import Chat…", "", App::import_here).menu("File"),
         item("Export Chat…", "", App::export_here).menu("File"),

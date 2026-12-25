@@ -4,7 +4,8 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use rune::{Cx, El, Icon, Key, KeyEvent, TextEdit, Tx};
-use wackchatter_engine::{Command, Person, Speaker, by_use};
+use wackchatter_engine::cocreator::Kind;
+use wackchatter_engine::{Command, Person, Sit, Speaker, by_use};
 
 use super::options::{count, end, face_of, feet, field, foot, list, option, seek, sign};
 use super::{over, pane};
@@ -55,6 +56,9 @@ enum To {
     Tool(Tool),
     Setting(Place),
     Persona(String),
+    /// The Co-Creators, with what there is of one kind.
+    Creators(Kind),
+    Session(Arc<str>),
 }
 
 impl App {
@@ -65,6 +69,7 @@ impl App {
 
     pub fn search(&mut self, tx: &mut Tx) {
         self.open_island(Pane::Search, tx);
+        self.send(Command::Sessions(Sit::Look));
         self.island.search = Search::default();
         tx.focus_when_shown(FIELD, false);
     }
@@ -130,6 +135,29 @@ impl App {
             sign: Sign::Icon(tool.sign()),
             to: To::Tool(tool),
         });
+        let creators = [
+            (Kind::Card, "Character Co-Creator", &icons::SPARKLES, "new character card make write create"),
+            (Kind::Preset, "Preset Co-Creator", &icons::SLIDERS, "bench test edit prompt"),
+        ];
+        let creators = creators.into_iter().map(|(kind, name, sign, words)| Found {
+            kind: "Tool".into(),
+            label: name.into(),
+            about: String::new(),
+            words,
+            sign: Sign::Icon(sign),
+            to: To::Creators(kind),
+        });
+        let sessions = view.sessions.iter().map(|line| Found {
+            kind: "Session".into(),
+            label: line.who.name.clone(),
+            about: line.about.last.clone(),
+            words: "co-creator",
+            sign: match line.kind {
+                Kind::Card => Sign::Face { who: &line.who, yours: false },
+                Kind::Preset => Sign::Icon(&icons::SLIDERS),
+            },
+            to: To::Session(Arc::clone(&line.id)),
+        });
         let settings = self.settings().map(|Entry { place, label, about, words, sign }| Found {
             kind: "Setting".into(),
             label: label.into_owned(),
@@ -146,7 +174,10 @@ impl App {
             sign: Sign::Face { who: &one.who, yours: true },
             to: To::Persona(one.id.to_string()),
         });
-        people.chain(chats).chain(tools).chain(settings).chain(personas)
+        // With the Co-Creators, their sessions are what somebody looks for.
+        let (first, later) = if self.is_creating() { (Some(sessions), None) } else { (None, Some(sessions)) };
+        let first = first.into_iter().flatten().chain(people).chain(chats).chain(tools).chain(creators);
+        first.chain(later.into_iter().flatten()).chain(settings).chain(personas)
     }
 
     /// What answers to what was typed. Of those that do, the ones that are called that come before
@@ -159,14 +190,17 @@ impl App {
         }
         if wanted.is_empty() {
             let here = self.view.chat.as_ref().map(|chat| &*chat.card);
+            let creating = self.is_creating();
+            let on_screen = self.session().map(|session| &session.id);
             let near = |found: &Found<'_>| match &found.to {
                 // Personas wait to be asked for by name, and so do settings and chats with other people.
                 To::Persona(_) | To::Setting(_) => false,
+                To::Session(id) => creating && on_screen != Some(id),
                 To::Chat(id) => {
                     let line = self.view.chats.iter().find(|line| line.chat.id == *id);
                     line.is_some_and(|line| Some(&*line.chat.character) == here)
                 }
-                To::Character(_) | To::Tool(_) => true,
+                To::Character(_) | To::Tool(_) | To::Creators(_) => true,
             };
             return self.places().filter(near).take(SHOWN).collect();
         }
@@ -215,6 +249,8 @@ impl App {
             To::Tool(tool) => self.open_tool(Some(tool), tx),
             To::Setting(place) => self.show_setting(&place, tx),
             To::Persona(id) => self.play_as(Some(id)),
+            To::Creators(kind) => self.list_sessions(Some(kind), tx),
+            To::Session(id) => self.open_session(&id, tx),
         }
     }
 
@@ -234,6 +270,8 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
     let hot = search.hot.min(found.len().saturating_sub(1));
     let (label, hint) = if search.chats {
         ("Search your chats", "Who with, or what it is called")
+    } else if app.is_creating() {
+        ("Search everything", "Jump to a session, a character or a chat")
     } else {
         ("Search everything", "Jump to a character, chat, persona or tool")
     };

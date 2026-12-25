@@ -1,6 +1,7 @@
 //! How large everything is drawn, as a browser zooms a page.
 
 use rune::{Cx, Tx};
+use wackchatter_engine::Command;
 
 use crate::app::App;
 use crate::icons;
@@ -25,19 +26,23 @@ impl App {
 
     /// Takes a step up or down, or goes back to the size it was designed at.
     pub fn zoom_by(&mut self, way: i32, tx: &mut Tx) {
-        let now = self.zoomed.get();
+        let shown = self.zoomed.get();
+        // Somebody who presses twice means two steps, also before the first one is there.
+        let now = self.zooms.filter(|(sent, _)| !self.heard(*sent)).map_or(shown, |(_, zoom)| zoom);
         let near = |step: f32| (step - now).abs() < 0.005;
         let next = match way {
             1 => STEPS.into_iter().find(|step| *step > now && !near(*step)),
             -1 => STEPS.into_iter().rev().find(|step| *step < now && !near(*step)),
             _ => Some(1.0),
         };
-        let whole = self.window.get() * now;
+        let whole = self.window.get() * shown;
         let fits = |zoom: &f32| *zoom <= 1.0 || *zoom < now || whole / zoom >= LEAST;
         let zoom = next.filter(fits).unwrap_or(now);
         if way == 0 || !near(zoom) {
             // As a file says it, and not as near as a number can get to it.
-            self.set_to("zoom", (f64::from(zoom) * 100.0).round() / 100.0);
+            let value = (f64::from(zoom) * 100.0).round() / 100.0;
+            let sent = self.order(Command::Set { place: "zoom".into(), value: value.into() });
+            self.zooms = Some((sent, zoom));
         }
         let about = match way {
             0 => "",

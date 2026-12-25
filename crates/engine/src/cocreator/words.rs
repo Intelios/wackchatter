@@ -7,6 +7,9 @@ use super::{Kind, Reference, card};
 /// The character Co-Creator's own idea of its job, which a person can write differently.
 pub const CARD: &str = include_str!("card.md");
 
+/// What a model is asked about the cards it is to learn from, unless somebody asks it something else.
+pub const ANALYSIS: &str = include_str!("analysis.md");
+
 /// Everything a model is told before the conversation. It stays the same for a whole session.
 pub(super) fn instructions(kind: Kind, own: &str) -> String {
     let own = own.trim();

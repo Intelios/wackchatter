@@ -2,6 +2,7 @@
 
 #[doc(hidden)]
 pub mod sample;
+pub mod side;
 pub mod trials;
 
 use std::ops::Range;
@@ -108,6 +109,10 @@ pub struct Session {
     pub can_fold: bool,
     /// The chats a preset is tried in.
     pub trials: Option<Arc<trials::Trials>>,
+    /// The conversation beside it.
+    pub side: Arc<side::Beside>,
+    /// What there is to learn from.
+    pub examples: Arc<crate::workshop::Examples>,
     /// What was set for this session alone.
     pub set: Arc<serde_json::Map<String, Value>>,
 }

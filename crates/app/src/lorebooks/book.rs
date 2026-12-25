@@ -29,8 +29,10 @@ use crate::theme::{LEADING, SETTLE, Theme, body, display, mono};
 static KIT: LazyLock<Kit> = LazyLock::new(|| Kit::neutral(true));
 
 const NAME: &str = "book name";
-const ENTRIES: &str = "entries";
-const PAGE: &str = "entries page";
+pub(super) const ENTRIES: &str = "entries";
+pub(super) const PAGE: &str = "entries page";
+/// The same beside an entry that is open.
+pub(super) const RAIL: &str = "rail";
 
 /// How tall an entry is, with its keys and beside one that is open.
 const TALL: f32 = 51.0;
@@ -208,7 +210,6 @@ fn list(app: &App, card: bool) -> El {
             theme,
         ));
     }
-    let last = state.last.map(|uid| uid.to_string());
     if state.filter != Filter::All || card {
         return scrolls(page.child(plain(app, card, false)), theme);
     }
@@ -239,8 +240,6 @@ fn list(app: &App, card: bool) -> El {
             },
         )
         .virtual_rows_version(state.laid)
-        .reveal_selected(true)
-        .virtual_selected_row(last.as_deref())
         .scroll_viewport_key(PAGE)
         .clamp_drag_to_viewport(true)
         .lift_style(SortableLiftStyle::flat_with(1.0))
@@ -252,7 +251,7 @@ fn list(app: &App, card: bool) -> El {
 
 /// The names of the entries, beside one that is open.
 fn rail(app: &App, card: bool) -> El {
-    let place = col().key("rail").w(AFTER + 210.0 + 11.0).pt(12.0).pr(11.0).pb(40.0).pl(AFTER);
+    let place = col().key(RAIL).w(AFTER + 210.0 + 11.0).pt(12.0).pr(11.0).pb(40.0).pl(AFTER);
     scrolls(place.child(plain(app, card, true)), &app.look.theme)
 }
 
@@ -260,7 +259,6 @@ fn rail(app: &App, card: bool) -> El {
 fn plain(app: &App, card: bool, rail: bool) -> El {
     let state = &app.lorebooks;
     let [ids, entries] = [(); 2].map(|()| Rc::clone(&state.shown));
-    let last = state.last.map(|uid| uid.to_string());
     col()
         .key("entries")
         .w_full()
@@ -278,8 +276,6 @@ fn plain(app: &App, card: bool, rail: bool) -> El {
             },
         )
         .virtual_rows_version(state.laid)
-        .reveal_selected(true)
-        .virtual_selected_row(last.as_deref())
 }
 
 /// An entry as a row, and what is in it. The list puts something to hold it by before that.

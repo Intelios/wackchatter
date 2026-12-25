@@ -102,8 +102,13 @@ impl App {
     }
 
     fn add_tag(&mut self) {
-        let typed = std::mem::take(&mut self.cocreator.tag.text).trim().trim_matches(',').trim().to_owned();
+        let typed = std::mem::take(&mut self.cocreator.tag.text);
         crate::controls::refill(&mut self.cocreator.tag, "");
+        self.add_tags(&typed);
+    }
+
+    /// Adds those that aren't there yet. There are commas between them.
+    pub(super) fn add_tags(&mut self, typed: &str) {
         let Some(session) = self.session().cloned() else { return };
         let mut tags = session.draft.list("tags");
         let new = typed.split(',').map(str::trim).filter(|tag| !tag.is_empty());

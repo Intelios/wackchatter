@@ -4,13 +4,16 @@
 //! They are a place of their own, as Home is, in the app's lime. What somebody does there is a
 //! [`Work`], and what comes of it is in the next [`Session`].
 
-mod ask;
+pub mod ask;
 mod bench;
 mod card;
 mod field;
 mod keep;
+pub mod learn;
 mod lore;
 mod preset;
+mod setup;
+mod side;
 mod start;
 mod talk;
 
@@ -19,7 +22,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use rune::{Cx, El, FileDialogOptions, Key, KeyEvent, TextEdit, TextStyle, Tx, col, el, row, text};
+use rune::{
+    Align, Cx, El, FileDialogOptions, Key, KeyEvent, Side as Below, TextEdit, TextStyle, Tx, col, el, row, text,
+};
 use serde_json::Value;
 use wackchatter_engine::cocreator::Kind;
 use wackchatter_engine::session::{Session, Talk};
@@ -31,6 +36,7 @@ use crate::app::App;
 use crate::controls::few;
 use crate::island::Notice;
 use crate::margin::glides;
+use crate::popup::{self, Popup};
 use crate::theme::{Theme, display};
 
 #[cfg(any(debug_assertions, test))]
@@ -99,9 +105,9 @@ pub struct Cocreator {
     choices: HashMap<String, Side>,
     /// What another press does for good.
     armed: Option<Armed>,
-    /// What is written to the Co-Creator, and what was left in the other sessions.
+    /// What is written to the Co-Creator, and what was left in the other sessions, there and on the side.
     said: TextEdit,
-    left: HashMap<Arc<str>, TextEdit>,
+    left: HashMap<Arc<str>, [TextEdit; 2]>,
     /// Something it was told before, which somebody puts another way.
     rewords: Option<(usize, TextEdit)>,
     /// Thoughts that are unfolded, by their line and their place in it.
@@ -117,6 +123,9 @@ pub struct Cocreator {
     shown: Option<String>,
     brings: bool,
     bench: bench::State,
+    side: side::State,
+    learn: learn::State,
+    setup: setup::State,
     /// What is typed to find a card, and as another tag.
     seek: TextEdit,
     tag: TextEdit,
@@ -136,22 +145,27 @@ enum Armed {
     Face,
     /// Takes a chat off the bench.
     Trial(usize),
+    /// Begins the side chat anew.
+    Side,
+    /// Throws a set of example cards away.
+    Set(Arc<str>),
+    /// Throws a preset away that was only there to learn from.
+    Reference(String),
 }
 
 impl Cocreator {
     /// Goes to another session, and leaves what is written where it is.
     fn turn_to(&mut self, session: Option<&Arc<str>>) {
-        let said = session.and_then(|id| self.left.remove(id)).unwrap_or_default();
+        let [said, aside] = session.and_then(|id| self.left.remove(id)).unwrap_or_default();
         if let Some(before) = self.session.take() {
-            self.left.insert(before, std::mem::replace(&mut self.said, said));
-        } else {
-            self.said = said;
+            self.left.insert(before, [std::mem::take(&mut self.said), std::mem::take(&mut self.side.says)]);
         }
         *self = Self {
             here: self.here,
             came: self.came,
             session: session.cloned(),
-            said: std::mem::take(&mut self.said),
+            said,
+            side: side::State { says: aside, ..side::State::default() },
             left: std::mem::take(&mut self.left),
             seek: std::mem::take(&mut self.seek),
             width: self.width.clone(),
@@ -192,7 +206,7 @@ impl App {
         self.popup = None;
         if !self.cocreator.here {
             self.cocreator.here = true;
-            self.send(Command::Sessions(Sit::Look(true)));
+            self.send(Command::Sessions(Sit::Look));
         }
         if self.margin.tool.is_some() {
             self.open_tool(None, tx);
@@ -221,14 +235,10 @@ impl App {
 
     /// Goes back to Home, or to a chat that opens. Whatever is written in a session goes on.
     pub fn leave_cocreator(&mut self) {
-        if !self.cocreator.here && self.view.session.is_none() {
-            return;
-        }
         self.cocreator.here = false;
         if self.view.session.is_some() {
             self.send(Command::Sessions(Sit::Leave));
         }
-        self.send(Command::Sessions(Sit::Look(false)));
     }
 
     /// Does something in the session on screen.
@@ -247,7 +257,6 @@ impl App {
         if self.view.chat.is_some() && self.cocreator.here && self.heard(self.cocreator.came) {
             // Somebody went to a chat from here.
             self.cocreator.here = false;
-            self.send(Command::Sessions(Sit::Look(false)));
         }
         let session = self.session().cloned();
         let id = session.as_ref().map(|session| &session.id);
@@ -378,6 +387,10 @@ fn at_work(app: &App, session: &Arc<Session>, cx: &Cx<App>) -> El {
     let ground = Ground::of(session.kind, room, app.cocreator.front);
     app.cocreator.width.set(ground.talk);
     let talk = (ground.talk > 0.0).then(|| {
+        if app.cocreator.side.open {
+            let side = col().key("side").w(ground.talk).h_full().pb(BELOW);
+            return side.child(side::view(app, session, ground, tall));
+        }
         let talk = col().key("conversation").w(ground.talk).h_full().pb(BELOW);
         talk.child(talk::view(app, session, ground, tall)).child(ask::view(app, session, tall))
     });
@@ -412,6 +425,15 @@ fn heading(name: &'static str, theme: &Theme) -> El {
 }
 
 /// What lies over the page.
-pub fn over(app: &App) -> Vec<El> {
+pub fn over(app: &App, tall: f32) -> Vec<El> {
+    if let Some(session) = app.session() {
+        let (sheet, button) = match app.popup {
+            Some(Popup::Learn) => (learn::sheet(app, session, tall), learn::title(session.kind)),
+            Some(Popup::Setup) => (setup::sheet(app, session, tall), "Setup"),
+            _ => return start::over(app),
+        };
+        let sheet = popup::beside(sheet, button, Below::Bottom, Align::End, 12.0);
+        return popup::beneath(app).into_iter().chain([sheet]).collect();
+    }
     start::over(app)
 }

@@ -31,6 +31,7 @@ pub mod session;
 mod sheet;
 mod stats;
 mod transcript;
+pub mod workshop;
 
 pub use background::Background;
 pub use bench::{Bench, Share, Weight};

@@ -52,6 +52,10 @@ pub struct ChatSummary {
 }
 
 impl Chats {
+    pub(crate) fn database(&self) -> &Connection {
+        &self.database
+    }
+
     pub(crate) fn open(root: &Path) -> Result<Self> {
         let path = root.join("chats.db");
         let database = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;

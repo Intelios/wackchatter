@@ -14,11 +14,13 @@ use std::time::{Duration, Instant};
 
 use rune::Tx;
 use rune::tooling::{HeadlessStepper, HeadlessStepperConfig};
+use wackchatter_engine::session::sample as sessions;
 use wackchatter_engine::{Command as Do, Effect, Engine, Folders, View};
 use wackchatter_library::sample;
 
 use crate::app::App;
 use crate::margin::Tool;
+use crate::scenes::creating;
 
 const WINDOW: (f32, f32) = (1680.0, 1050.0);
 const FPS: f32 = 60.0;
@@ -102,6 +104,8 @@ fn beside(window: &mut Window) -> bool {
 enum Input {
     None,
     Wheel(f32),
+    /// The same somewhere else than in the middle: so far from the left.
+    WheelAt(f32, f32),
     Pointer(f32, f32),
 }
 
@@ -124,6 +128,7 @@ impl Stretch {
             match input {
                 Input::None => {}
                 Input::Wheel(by) => window.runtime_mut().wheel(WINDOW.0 / 2.0, WINDOW.1 / 2.0, by),
+                Input::WheelAt(x, by) => window.runtime_mut().wheel(x, WINDOW.1 / 2.0, by),
                 Input::Pointer(x, y) => window.runtime_mut().pointer_move(x, y),
             }
             let input = started.elapsed().as_secs_f64() * 1000.0;
@@ -369,5 +374,47 @@ fn home_cost() {
         }
     });
     kept &= tools.report("a tool beside it");
+    println!("{}", if kept { "all kept" } else { "some missed" });
+}
+
+/// Goes through a session with a Co-Creator that is far longer than any, on a card and on a preset, and has it write.
+#[test]
+#[ignore = "a benchmark; needs a GPU"]
+fn session_cost() {
+    let mut window = crate::window(crate::spec()).headless_stepper(config()).expect("a GPU");
+    window.step_frames(10).expect("frames");
+    println!("\nms a frame: the middle one, 99 in 100, and the worst; for the graphics chip, on average");
+    let mut kept = true;
+    for (id, what) in [(sessions::LETTERS, "a card"), (sessions::EVENINGS, "a preset")] {
+        window.update(|app, _| creating::endless(app, id));
+        window.step_frames(120).expect("frames");
+        let talk = window.state().session().expect("a session").talk.len();
+        println!("{what}, with {talk} messages");
+        // The conversation is on the left, and what it is about right of the middle.
+        for (part, x) in [("conversation", 0.12), ("draft", 0.55)] {
+            for (way, speed) in [("up", 9_000.0), ("down", -24_000.0), ("up, hard", 24_000.0), ("back", -9_000.0)] {
+                let flung = Stretch::of(&mut window, |window, step| {
+                    let mut speed: f32 = speed;
+                    while speed.abs() > 200.0 {
+                        step(window, Input::WheelAt(WINDOW.0 * x, speed / FPS));
+                        speed *= 0.965;
+                    }
+                });
+                kept &= flung.report(&format!("{part}, {way}"));
+            }
+        }
+        window.runtime_mut().wheel(WINDOW.0 * 0.12, WINDOW.1 / 2.0, 1e8);
+        window.step_frames(30).expect("frames");
+        let words =
+            "“You’ll have to knock,” says Hester, not looking up. The bell has been broken since spring. ".repeat(24);
+        let ends: Vec<usize> = words.char_indices().map(|(at, _)| at).step_by(12).collect();
+        let writing = Stretch::of(&mut window, |window, step| {
+            for end in ends {
+                window.update(|app, _| creating::writes(app, &words[..end]));
+                step(window, Input::None);
+            }
+        });
+        kept &= writing.report("it writes");
+    }
     println!("{}", if kept { "all kept" } else { "some missed" });
 }

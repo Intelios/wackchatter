@@ -146,7 +146,7 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
     let size = [cx.window_width(), cx.window_height()];
     let menus = menus.chain(reader::over(app, size[1])).chain(chat::notes::over(app, size));
     let menus = menus
-        .chain(cocreator::over(app))
+        .chain(cocreator::over(app, size[1]))
         .chain(characters::over(app))
         .chain(personas::over(app))
         .chain(colors::over(app));

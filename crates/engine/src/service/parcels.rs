@@ -61,20 +61,23 @@ impl Service {
                 Err(why) => refused.push(why),
             }
         }
-        self.arrive(arrived);
-        if !refused.is_empty() {
-            self.refuse(&refused.join(" "));
-        }
+        self.arrive(arrived, (!refused.is_empty()).then(|| refused.join(" ")));
         self.offer(None);
     }
 
-    /// Tells what came into the library.
-    pub(super) fn arrive(&mut self, parcels: Vec<(Parcel, String)>) {
-        if !parcels.is_empty() {
+    /// Tells what came into the library, and what didn't. Both at once, or one would be told over the other.
+    pub(super) fn arrive(&mut self, parcels: Vec<(Parcel, String)>, refused: Option<String>) {
+        let arrived = (!parcels.is_empty()).then(|| {
             self.arrivals += 1;
-            let arrived = Arrived { number: self.arrivals, parcels: parcels.into() };
-            self.shared.show(|view| view.arrived = Some(Arc::new(arrived)));
+            Arc::new(Arrived { number: self.arrivals, parcels: parcels.into() })
+        });
+        if arrived.is_none() && refused.is_none() {
+            return;
         }
+        self.shared.show(|view| {
+            view.arrived = arrived.or_else(|| view.arrived.take());
+            view.problem = refused.map(Into::into).or_else(|| view.problem.take());
+        });
     }
 
     fn take_in_file(&mut self, kind: Parcel, file: &Path) -> Result<(), String> {

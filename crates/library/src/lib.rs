@@ -49,6 +49,7 @@ use personas::Personas;
 pub use place::{Holds, Moved, Spot, Verdict, Whereabouts, inspect, relocate, warnings};
 pub use sessions::SessionFolder;
 use sessions::Sessions;
+pub use sessions::older::Older;
 pub use settings::{Job, Pick, Settings, Thinks};
 pub use tavern::Tavern;
 pub use vault::backup_name;
@@ -250,6 +251,32 @@ impl Library {
         self.named_presets().remove(id)
     }
 
+    fn named_references(&self) -> Named {
+        Named { folder: self.root.join("reference-presets"), what: "preset" }
+    }
+
+    /// Presets a Co-Creator can learn from, and nobody writes with. They are as their files came.
+    pub fn reference_presets(&self) -> Result<Vec<String>> {
+        self.named_references().names()
+    }
+
+    pub fn reference_preset(&self, name: &str) -> Result<Option<Preset>> {
+        let Some(text) = self.named_references().text(name)? else { return Ok(None) };
+        Ok(js::parse(&text).ok().and_then(Preset::read))
+    }
+
+    /// Adds one as it is, and says what it is called here. `None` when it holds no preset.
+    pub fn add_reference_preset(&self, name: &str, text: &str) -> Result<Option<String>> {
+        if js::parse(text).ok().and_then(Preset::read).is_none() {
+            return Ok(None);
+        }
+        self.named_references().add(name, "Reference preset", text).map(Some)
+    }
+
+    pub fn remove_reference_preset(&self, name: &str) -> Result<()> {
+        self.named_references().remove(name)
+    }
+
     /// What somebody was working on and hadn't saved, as it was handed to [`Self::keep_unsaved`].
     /// `null` when that was nothing. It is worked out from there, so one that is torn is nothing too.
     pub fn unsaved(&self) -> Result<serde_json::Value> {
@@ -374,6 +401,11 @@ impl Library {
     /// Every session with a Co-Creator, in no order.
     pub fn sessions(&self) -> Result<Vec<SessionFolder>> {
         self.all_sessions().all()
+    }
+
+    /// The sessions of 3.x that came along with the library and aren't among these yet.
+    pub fn older_sessions(&self, chats: &Chats) -> Result<Vec<Older>> {
+        sessions::older::read(chats.database(), &self.root, &self.all_sessions())
     }
 
     /// Where the session with this id is, or would be.

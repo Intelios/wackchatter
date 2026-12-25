@@ -32,7 +32,7 @@ pub(super) const BUSY: &str = "It is still working on the last thing you said.";
 const IN_THE_WAY: &str = "Something newer changed the same words. Undo that first.";
 
 /// Goes up when an older app couldn't read what this one writes.
-const VERSION: u32 = 1;
+pub(super) const VERSION: u32 = 1;
 
 /// Something a person gives a model to look at.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,7 +67,7 @@ pub enum Entry {
         text: String,
         /// What there is to learn from, by name, as the model now knows.
         #[serde(default)]
-        references: Vec<String>,
+        references: Vec<Known>,
         #[serde(default)]
         kept: usize,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -80,7 +80,7 @@ pub enum Entry {
     Note {
         text: String,
         #[serde(default)]
-        references: Vec<String>,
+        references: Vec<Known>,
     },
     /// What the person said.
     Said {
@@ -213,6 +213,26 @@ pub(super) struct Now {
     pub opening: usize,
 }
 
+/// Something to learn from that the model knows of.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Known {
+    name: String,
+    /// What the card it was shown reads. Somebody can show it more of that card, or change it.
+    #[serde(default)]
+    print: u32,
+}
+
+impl Known {
+    fn of(kind: Kind, reference: &Reference) -> Self {
+        let print = match kind {
+            Kind::Card => js::hash(&super::example(reference)),
+            // A preset is read when the model wants to, as it is by then.
+            Kind::Preset => 0,
+        };
+        Self { name: reference.name.clone(), print }
+    }
+}
+
 /// What the model has been told, which is what it believes.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Told {
@@ -221,7 +241,7 @@ pub(super) struct Told {
     pub edits: BTreeSet<u32>,
     /// Those of them it knows are undone.
     pub undone: BTreeSet<u32>,
-    pub references: Vec<String>,
+    pub references: Vec<Known>,
 }
 
 impl Now {
@@ -343,7 +363,7 @@ impl Now {
     }
 
     /// The model knows the draft as it is now.
-    fn know(&mut self, references: &[String]) {
+    fn know(&mut self, references: &[Known]) {
         self.told.draft = self.draft.clone();
         self.told.undone = self.undone();
         self.told.references = references.to_vec();
@@ -449,7 +469,6 @@ impl Desk {
         self.now.thread.from(0).map(|line| (line, &self.entries[line]))
     }
 
-    /// Everything the person said that still counts, oldest first.
     /// What somebody gave along with what they said at this turn.
     pub fn given(&self, turn: usize) -> Option<Given> {
         match self.entries.get(self.turns().get(turn)?.said)? {
@@ -458,6 +477,7 @@ impl Desk {
         }
     }
 
+    /// Everything the person said that still counts, oldest first.
     pub fn turns(&self) -> &[Turn] {
         &self.now.thread.turns
     }
@@ -749,7 +769,7 @@ impl Desk {
     fn show(&mut self, past: Option<&Past<'_>>, kept: usize, usage: Option<Usage>) -> Result<()> {
         let references: Vec<&Reference> = self.references.iter().collect();
         let text = words::opening(self.now.kind, &self.now.draft, &references, past);
-        let names = references.iter().map(|reference| reference.name.clone()).collect();
+        let names = references.iter().map(|reference| Known::of(self.now.kind, reference)).collect();
         let summary = past.map(|past| past.summary.to_owned());
         self.record(Entry::Opening { text, references: names, kept, summary, usage })
     }
@@ -776,11 +796,12 @@ impl Desk {
         }
         news.extend(self.now.kind.news(&believed, &self.now.draft));
         let known = &self.now.told.references;
-        let names: Vec<String> = self.references.iter().map(|reference| reference.name.clone()).collect();
-        let new: Vec<&Reference> = self.references.iter().filter(|each| !known.contains(&each.name)).collect();
+        let names: Vec<Known> = self.references.iter().map(|each| Known::of(self.now.kind, each)).collect();
+        let new = self.references.iter().zip(&names).filter(|(_, name)| !known.contains(name));
+        let new: Vec<&Reference> = new.map(|(each, _)| each).collect();
         news.extend(words::picked(self.now.kind, &new));
-        for gone in known.iter().filter(|name| !names.contains(name)) {
-            news.push(format!("The user put “{gone}” away, so don't learn from it any more."));
+        for gone in known.iter().filter(|one| !names.iter().any(|other| other.name == one.name)) {
+            news.push(format!("The user put “{}” away, so don't learn from it any more.", gone.name));
         }
         if news.is_empty() {
             return Ok(());
@@ -968,7 +989,7 @@ impl Room {
 }
 
 /// What the app tells a model and lets it do, as a number that changes when they do.
-fn print(kind: Kind) -> u32 {
+pub(super) fn print(kind: Kind) -> u32 {
     let tools = kind.tools();
     let tools = tools.iter().map(|tool| format!("{}{}{}", tool.name, tool.description, tool.input_schema));
     js::hash(&(words::instructions(kind, "") + &tools.collect::<String>()))

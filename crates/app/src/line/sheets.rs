@@ -12,6 +12,7 @@ use super::{COMMANDS, GUIDES, Line};
 use crate::app::App;
 use crate::chat::{Voice, inked};
 use crate::choice::Choices;
+use crate::cocreator::ask;
 use crate::controls::{FIELD, QUICK, field, labelled, lines, plain, refill, select, switch};
 use crate::icons::{self, icon};
 use crate::popup::{self, Popup, sheet};
@@ -105,6 +106,14 @@ const OF_COMMANDS: Words = Words {
     delete: "Delete command",
 };
 
+const FOR_CREATORS: Words = Words {
+    title: "Quick commands",
+    about: "What you often say to the Co-Creator, ready to be put into the message box. Your chats have a list of \
+            their own.",
+    none: "No commands yet. Add one — try “Make it shorter, and keep what is specific”.",
+    ..OF_COMMANDS
+};
+
 const OF_GUIDES: Words = Words {
     title: "Persistent guides",
     about: "Standing instructions the model sees on every reply in this chat. Not a message — nobody has to read them \
@@ -158,7 +167,7 @@ impl App {
             self.popup = None;
             return;
         }
-        let first = popup == Popup::EditCommands;
+        let first = matches!(popup, Popup::EditCommands | Popup::EditCreatorCommands);
         self.popup = Some(popup);
         self.tend_sheet();
         if let Some(card) = self.line.sheet.cards.first().filter(|_| first) {
@@ -171,6 +180,7 @@ impl App {
     pub fn tend_sheet(&mut self) {
         match (&self.popup, &self.view.chat) {
             (Some(Popup::EditCommands), _) => self.line.sheet.follow(&self.view.desk.commands),
+            (Some(Popup::EditCreatorCommands), _) => self.line.sheet.follow(&self.view.desk.workshop.commands),
             // They open from their own row, and that is only there with something in it.
             (Some(Popup::Guides), Some(chat)) if chat.guides.is_empty() => self.popup = None,
             (Some(Popup::Guides), Some(chat)) => self.line.sheet.follow(&chat.guides),
@@ -180,10 +190,10 @@ impl App {
 
     /// Changes the list that is open.
     fn change(&self, edit: Edit) {
-        if self.popup == Some(Popup::Guides) {
-            self.act(Act::Guides(edit));
-        } else {
-            self.send(Command::Commands(edit));
+        match self.popup {
+            Some(Popup::Guides) => self.act(Act::Guides(edit)),
+            Some(Popup::EditCreatorCommands) => self.send(Command::CreatorCommands(edit)),
+            _ => self.send(Command::Commands(edit)),
         }
     }
 
@@ -209,10 +219,16 @@ pub fn open(app: &App, [width, tall]: [f32; 2]) -> Vec<El> {
     let theme = &app.look.theme;
     let state = &app.line.sheet;
     let (sheet, button) = match (&app.popup, &app.view.chat) {
-        (Some(Popup::Commands), Some(_)) => (pick(&app.view.desk.commands, theme), COMMANDS),
+        (Some(Popup::Commands), Some(_)) => (pick(app, false), COMMANDS),
+        (Some(Popup::CreatorCommands), None) => (pick(app, true), ask::COMMANDS),
         (Some(Popup::EditCommands), Some(_)) => {
             let width = (0.3 * width).clamp(340.0, 460.0);
             (editor(state, &app.view.desk.commands, &OF_COMMANDS, width, tall, None, theme), COMMANDS)
+        }
+        (Some(Popup::EditCreatorCommands), None) => {
+            let width = (0.3 * width).clamp(340.0, 460.0);
+            let commands = &app.view.desk.workshop.commands;
+            (editor(state, commands, &FOR_CREATORS, width, tall, None, theme), ask::COMMANDS)
         }
         (Some(Popup::Guides), Some(chat)) => {
             let width = (0.32 * width).clamp(360.0, 480.0);
@@ -240,8 +256,12 @@ fn over(app: &App, [width, tall]: [f32; 2]) -> Option<El> {
     })
 }
 
-/// Quick commands to put into the composer.
-fn pick(commands: &[Snippet], theme: &Theme) -> El {
+/// Quick commands to put into the composer: into the chat's, or into the Co-Creator's.
+fn pick(app: &App, creates: bool) -> El {
+    let (theme, desk) = (&app.look.theme, &app.view.desk);
+    let commands = if creates { &desk.workshop.commands } else { &desk.commands };
+    let what = if creates { "Click one to write it below" } else { "Click one to put it in the Line" };
+    let edits = if creates { Popup::EditCreatorCommands } else { Popup::EditCommands };
     let head = row()
         .w_full()
         .items_baseline()
@@ -249,7 +269,7 @@ fn pick(commands: &[Snippet], theme: &Theme) -> El {
         .px(6.0)
         .pb(4.0)
         .child(text("Quick commands").font(display(16.0, 700.0)).color(theme.text))
-        .child(text("Click one to put it in the Line").font(body(12.0, 400.0)).color(theme.faint));
+        .child(text(what).font(body(12.0, 400.0)).color(theme.faint));
     let choices = commands.iter().filter(|command| command.counts()).map(|command| {
         let words = command.text.clone();
         let begins = js::trim(&command.text).split('\n').next().unwrap_or_default().to_owned();
@@ -265,7 +285,7 @@ fn pick(commands: &[Snippet], theme: &Theme) -> El {
             .label(command.label())
             .on_press(move |app: &mut App, tx: &mut Tx| {
                 app.popup = None;
-                app.insert(&words, tx);
+                if creates { app.suggest_to_cocreator(&words, tx) } else { app.insert(&words, tx) }
             })
             .child(text(command.label()).font(body(13.5, 600.0)).color(theme.text).truncate().w_full())
             .child(text(begins).font(body(12.5, 400.0)).color(theme.faint).truncate().w_full())
@@ -295,7 +315,7 @@ fn pick(commands: &[Snippet], theme: &Theme) -> El {
         .hover_motion(QUICK, QUICK)
         .cursor(Cursor::Pointer)
         .label_static("Edit")
-        .on_press(|app: &mut App, tx: &mut Tx| app.open_sheet(Popup::EditCommands, tx))
+        .on_press(move |app: &mut App, tx: &mut Tx| app.open_sheet(edits.clone(), tx))
         .child(icon(&icons::PENCIL, icons::TINY, theme.soft).group_color(theme.text))
         .child(text("Edit").font(body(12.5, 400.0)).color(theme.soft).group_color(theme.text));
     let foot = row().w_full().justify_end().mt(6.0).pt(9.0).border_sides([1.0, 0.0, 0.0, 0.0], theme.line).child(edit);

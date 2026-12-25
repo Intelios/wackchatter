@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use wackchatter_engine::cocreator::{Kind, Room};
+#[cfg(test)]
+use wackchatter_engine::session::Part;
 use wackchatter_engine::session::{Drafting, Session, Talk, Writing, sample as sessions};
 use wackchatter_engine::{Cached, Command, Engine, Folders, Prompt, Sit, View};
 use wackchatter_library::sample;
@@ -24,6 +26,7 @@ pub fn show(app: &mut App, open: Option<&str>) {
     if let Some(session) = &mut view.session {
         let session = Arc::make_mut(session);
         session.model.clone_from(&opus);
+        Arc::make_mut(&mut session.side).model.clone_from(&opus);
         if let Some(trials) = &mut session.trials {
             let trials = Arc::make_mut(trials);
             (trials.model, trials.blocked) = (opus.clone(), None);
@@ -33,7 +36,9 @@ pub fn show(app: &mut App, open: Option<&str>) {
         let share = |cached| Prompt { prompt: 61_400, cached };
         session.cached = Some(Cached { last: share(59_100), lately: share(56_200), replies: 7 });
     }
-    Arc::make_mut(&mut view.desk).creator = opus;
+    let desk = Arc::make_mut(&mut view.desk);
+    Arc::make_mut(&mut desk.workshop).side.clone_from(&opus);
+    desk.creator = opus;
     view.market = Arc::new(market);
     app.pictures = Some(pictures);
     // Another library than the last one begins with nothing open.
@@ -50,7 +55,7 @@ fn read(open: Option<&str>) -> (View, Arc<wackchatter_engine::Pictures>) {
     let (wake, woken) = channel();
     let engine = Engine::start(Folders::default(), move || _ = wake.send(()));
     engine.send(Command::OpenLibrary(root.clone()));
-    engine.send(Command::Sessions(Sit::Look(true)));
+    engine.send(Command::Sessions(Sit::Look));
     let mut told = 0;
     if let Some(id) = open {
         told = engine.send(Command::Sessions(Sit::Open(id.into())));
@@ -157,4 +162,64 @@ pub fn clashing(app: &mut App) {
         .into();
     });
     app.cocreator.keep("personality");
+}
+
+/// A session as long as nobody has had one yet, about a card with a great deal on it.
+#[cfg(test)]
+pub fn endless(app: &mut App, id: &str) {
+    const PROSE: &str = "She keeps the *good* ink for people who lie well. “You’ll want the grey paper,” says Hester, \
+                         and has it out before anybody has said what for. It is **not** a kindness: grey hides a second \
+                         thought, and there is always a second thought.";
+    let page = [PROSE; 3].join("\n\n");
+    show(app, Some(id));
+    with(app, |session| {
+        let (mut talk, mut line) = (Vec::new(), 0);
+        for turn in 0..120 {
+            for one in session.talk.iter().take(2) {
+                line += 1;
+                talk.push(match one {
+                    Talk::Them(said) => {
+                        let mut said = (**said).clone();
+                        (said.turn, said.line) = (turn, line);
+                        said.parts.push(Part::Said(page.as_str().into()));
+                        Talk::Them(Arc::new(said))
+                    }
+                    Talk::You { text, at, .. } => {
+                        Talk::You { turn, line, text: Arc::clone(text), given: None, at: *at }
+                    }
+                    Talk::Summed { text, .. } => Talk::Summed { line, text: Arc::clone(text) },
+                });
+            }
+        }
+        session.talk = talk.into();
+        if session.kind == Kind::Card {
+            let mut draft = (*session.draft).clone();
+            let mut write = |place: &str, after: Value| {
+                draft.make(&Change { place: place.into(), before: Value::Null, after });
+            };
+            write("description", json!([PROSE; 12].join("\n\n")));
+            write("first_mes", json!([PROSE; 24].join("\n\n")));
+            session.draft = Arc::new(draft);
+        }
+    });
+}
+
+/// Has it write this much of a new first message, and say as much.
+#[cfg(test)]
+pub fn writes(app: &mut App, so_far: &str) {
+    with(app, |session| {
+        session.live = Some(Arc::new(Drafting {
+            began: Instant::now(),
+            thoughts: "".into(),
+            text: so_far.into(),
+            writing: Some(Writing {
+                place: Some("first_mes".into()),
+                label: Some("First message".into()),
+                bits: marked("", so_far).into(),
+                instead_of: None,
+            }),
+            again: None,
+            folding: false,
+        }));
+    });
 }

@@ -72,6 +72,7 @@ icons! { "1.7";
     UPLOAD: r#"<path d="M12 20V9M7 14l5-5 5 5M5 5h14"/>"#;
     GRIP: r#"<g fill="currentColor" stroke="none"><circle cx="7.9" cy="5.1" r="1.8"/><circle cx="16.1" cy="5.1" r="1.8"/><circle cx="7.9" cy="12" r="1.8"/><circle cx="16.1" cy="12" r="1.8"/><circle cx="7.9" cy="18.9" r="1.8"/><circle cx="16.1" cy="18.9" r="1.8"/></g>"#;
     PERSONA: r#"<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="10" r="3"/><path d="M6.5 18.2c1.2-2.2 3.2-3.2 5.5-3.2s4.3 1 5.5 3.2"/>"#;
+    LAYERS: r#"<path d="m12 4 8 4.2-8 4.3-8-4.3z"/><path d="m4.5 12.3 7.5 4 7.5-4"/><path d="m4.5 16 7.5 4 7.5-4"/>"#;
     SPARKLES: r#"<path d="M9 4l1.5 4.5L15 10l-4.5 1.5L9 16l-1.5-4.5L3 10l4.5-1.5z"/><path d="M17 13l.8 2.2L20 16l-2.2.8L17 19l-.8-2.2L14 16l2.2-.8z"/>"#;
     TICK: r#"<path stroke-width="3.8" stroke-linecap="butt" d="m5.5 12.5 4.2 4.6L18 6.5"/>"#;
     CARD: r#"<rect x="3.5" y="5.5" width="17" height="13" rx="2.5"/><circle cx="9" cy="11" r="2"/><path d="M6 15.5c.6-1.3 1.7-2 3-2s2.4.7 3 2M14 10h4M14 13.5h3"/>"#;

@@ -3,6 +3,8 @@
 //! In it is the session's file, which only ever grows, and the picture somebody gave to the character
 //! they work on there.
 
+pub(crate) mod older;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -23,7 +25,7 @@ impl SessionFolder {
 
     /// The conversation beside it.
     pub fn side(&self) -> PathBuf {
-        self.path.join("side.jsonl")
+        self.path.join("side.json")
     }
 
     /// What was tried on the bench.
@@ -64,6 +66,9 @@ impl SessionFolder {
     }
 
     pub fn remove(&self) -> Result<()> {
+        if self.empty() {
+            return Ok(());
+        }
         match fs::remove_dir_all(&self.path) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(Error::file(&self.path)(error)),
             _ => Ok(()),

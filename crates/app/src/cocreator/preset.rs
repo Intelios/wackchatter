@@ -300,9 +300,11 @@ fn one(app: &App, session: &Arc<Session>, prompt: Prompt<'_>, changes: &Changes,
         let button = bare(&icons::UNDO, label, theme).key("put back");
         button.on_press(move |app: &mut App, _: &mut Tx| app.redraft(work.clone()))
     });
-    let about = row().w_full().min_h(34.0).items_center().gap(10.0).mt(2.0).mb(10.0).child(about);
-    let about = about.children(is_written.then(|| writing(app.still.get(), theme))).child(el().grow(1.0));
-    let about = about.children(marks).children(back);
+    let about = row().shrink().min_w(0.0).items_center().gap(10.0).child(about);
+    let about = about.children(is_written.then(|| writing(app.still.get(), theme)));
+    // Where both don't fit beside each other, what can be done goes below.
+    let line = row().w_full().min_h(34.0).flex_wrap().items_center().justify_between().gap(4.0).mt(2.0).mb(10.0);
+    let about = line.child(about).children(marks).children(back);
     col().w_full().child(top).child(about).child(words)
 }
 
@@ -311,15 +313,19 @@ fn others(session: &Arc<Session>, changes: &Changes, theme: &Theme) -> Option<El
     let (draft, base) = (&session.draft, &session.base);
     let line = |key: String, name: &str, was: Option<String>, is: Option<String>, work: Work| {
         let font = body(14.0, 400.0);
-        let name = text(name).font(font).color(theme.soft).nowrap();
+        let name = text(name).font(font).color(theme.soft).truncate().shrink().min_w(0.0);
+        // Half a number says something else.
+        let fits =
+            |value: El, long: usize| if long > 12 { value.truncate().shrink().min_w(0.0) } else { value.nowrap() };
         let was = was.map(|was| {
             let long = was.len();
-            text(was).font(font).color(theme.faint).strike(0, long, Some(theme.danger)).truncate().shrink().min_w(0.0)
+            fits(text(was).font(font).color(theme.faint).strike(0, long, Some(theme.danger)), long)
         });
         let [ink, behind] = new_ink(theme);
         let is = is.map(|is| {
-            let words = text(is).font(font).color(ink).truncate().shrink().min_w(0.0);
-            row().shrink().min_w(0.0).px(4.0).radius(5.0).fill(behind).child(words)
+            let long = is.len();
+            let value = row().px(4.0).radius(5.0).fill(behind).child(fits(text(is).font(font).color(ink), long));
+            if long > 12 { value.shrink().min_w(0.0) } else { value }
         });
         let undo = bare(&icons::UNDO, "Undo", theme);
         let undo = undo.on_press(move |app: &mut App, _: &mut Tx| app.redraft(work.clone()));

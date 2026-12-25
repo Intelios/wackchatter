@@ -2,17 +2,21 @@
 
 use std::sync::Arc;
 
-use rune::{Cursor, El, ScrollSpec, Shadow, TextStyle, Tx, col, el, row, text, text_input};
+use rune::{Cursor, El, ScrollSpec, Shadow, TextEdit, TextStyle, Tx, col, el, row, text, text_input};
 use wackchatter_engine::Work;
 use wackchatter_engine::cocreator::Kind;
 use wackchatter_engine::session::{Session, Talk};
 use wackchatter_library::Job;
 
 use super::Front;
+use super::field::bare;
+use super::talk::tool;
 use crate::app::App;
 use crate::chat::{Voice, inked};
 use crate::controls::{QUICK, words};
 use crate::icons::{self, icon};
+use crate::island::Notice;
+use crate::popup::Popup;
 use crate::theme::{Theme, body};
 
 /// The field.
@@ -21,12 +25,19 @@ const WRITING: TextStyle = TextStyle { line_height: 23.25, ..TextStyle::new(15.0
 /// The most of the window's height it takes before it scrolls.
 const TALLEST: f32 = 0.32;
 const ROUND: f32 = 44.0;
+/// The button that opens the quick commands, and how wide the conversation is with room for its name.
+pub const COMMANDS: &str = "quick commands button";
+const WORDS: f32 = 370.0;
 
 impl App {
     /// Says what is written, unless something is still being answered.
     pub fn say_to_cocreator(&mut self, tx: &mut Tx) {
         let Some(session) = self.session() else { return };
         let words = self.cocreator.said.text.trim().to_owned();
+        if words.starts_with('/') {
+            self.creator_command(&words, tx);
+            return;
+        }
         if words.is_empty() || session.live.is_some() || session.model.is_none() {
             return;
         }
@@ -35,6 +46,21 @@ impl App {
         self.cocreator.before.clear();
         self.to_the_end_of_talk(tx);
         self.work(Work::Say(words));
+    }
+
+    /// What begins with a slash is for the app. `/side` is the only one there is here.
+    fn creator_command(&mut self, words: &str, tx: &mut Tx) {
+        let (command, rest) = words.split_once(char::is_whitespace).unwrap_or((words, ""));
+        if !command.eq_ignore_ascii_case("/side") {
+            let why = "There is no such command here. Use /side, or /side and a question.";
+            self.tell(Notice::problem(&why.into()), tx.clock());
+            return;
+        }
+        crate::controls::refill(&mut self.cocreator.said, "");
+        self.open_side(true, tx);
+        if !rest.trim().is_empty() {
+            self.ask_aside(Some(rest), tx);
+        }
     }
 
     /// Puts something under what is written, for somebody to go on with.
@@ -99,10 +125,23 @@ pub fn view(app: &App, session: &Arc<Session>, tall: f32) -> El {
     col().w_full().children(trouble(session, theme)).child(panel).instant_changes()
 }
 
-/// What stands beside the round button.
+/// What stands beside the round button. Where there is no room for words, their signs do.
 fn helpers(app: &App, session: &Session) -> Vec<El> {
-    let _ = (app, session);
-    Vec::new()
+    let theme = &app.look.theme;
+    let wide = app.cocreator.width.get() >= WORDS;
+    let one = |sign, label: &'static str, key: &'static str| {
+        let button = if wide { bare(sign, label, theme).mr(12.0) } else { tool(sign, label, theme) };
+        button.key(key)
+    };
+    let open = matches!(app.popup, Some(Popup::CreatorCommands | Popup::EditCreatorCommands));
+    let commands = one(&icons::SPARKLES, "Quick commands", COMMANDS).expanded(open);
+    let commands = commands.on_press(|app: &mut App, tx: &mut Tx| app.open_sheet(Popup::CreatorCommands, tx));
+    let side = one(&icons::LAYERS, "Side chat", "side chat button");
+    let side = side.on_press(|app: &mut App, tx: &mut Tx| app.open_side(true, tx));
+    // Something was said there, or is just being said.
+    let there = !session.side.said.is_empty();
+    let mark = there.then(|| el().size(5.0, 5.0).radius(2.5).fill(theme.accent).mt(-8.0));
+    vec![commands, side.children(mark)]
 }
 
 /// Sends, and stops what is being written.
@@ -137,7 +176,6 @@ fn round(session: &Session, empty: bool, theme: &Theme) -> El {
 
 /// Why something didn't work, and the way on.
 fn trouble(session: &Session, theme: &Theme) -> Option<El> {
-    let small = TextStyle { line_height: 20.0, ..body(13.5, 400.0) };
     let link = |label: &'static str| words(label, body(13.5, 600.0), theme.accent);
     let (why, way): (String, Option<El>) = match &session.trouble {
         Some(why) => {
@@ -157,7 +195,13 @@ fn trouble(session: &Session, theme: &Theme) -> Option<El> {
         }
         None => return None,
     };
-    let why = text(why).font(small).color(theme.soft).wrap().wrap_anywhere().shrink().min_w(0.0);
+    Some(trouble_line(&why, way, theme))
+}
+
+/// Something that didn't work, over the field it was asked in.
+pub fn trouble_line(why: &str, way: Option<El>, theme: &Theme) -> El {
+    let small = TextStyle { line_height: 20.0, ..body(13.5, 400.0) };
+    let why = text(why.to_owned()).font(small).color(theme.soft).wrap().wrap_anywhere().shrink().min_w(0.0);
     let line = row()
         .key("trouble")
         .role("alert")
@@ -170,6 +214,72 @@ fn trouble(session: &Session, theme: &Theme) -> Option<El> {
         .radius(14.0)
         .fill(theme.danger_soft)
         .border(1.0, theme.danger_line);
-    let line = line.child(icon(&icons::ALERT, icons::SMALL, theme.danger)).child(why.grow(1.0));
-    Some(line.children(way))
+    line.child(icon(&icons::ALERT, icons::SMALL, theme.danger)).child(why.grow(1.0)).children(way)
+}
+
+/// A smaller field like it, for a conversation beside this one.
+pub struct Small<'a> {
+    pub key: &'static str,
+    pub edit: &'a TextEdit,
+    pub hint: String,
+    /// What it is called for those who don't see it.
+    pub label: &'static str,
+    /// Something is being answered there.
+    pub runs: bool,
+    /// Whether anything could be.
+    pub ready: bool,
+    pub edits: fn(&mut App) -> &mut TextEdit,
+    pub says: fn(&mut App, &mut Tx),
+    pub stops: fn(&mut App),
+}
+
+pub fn small(app: &App, it: Small<'_>, tall: f32) -> El {
+    let theme = &app.look.theme;
+    let Small { key, edit, says, stops, .. } = it;
+    let field = text_input(edit, WRITING)
+        .key(key)
+        .w_full()
+        .min_w(0.0)
+        .wrap_anywhere()
+        .color(theme.text)
+        .placeholder(it.hint, theme.faint)
+        .caret(theme.accent, theme.selection)
+        .spans(inked(&edit.text, &Voice::Plain, None, theme))
+        .spellcheck(theme.spells)
+        .no_focus_ring()
+        .label_static(it.label)
+        .on_edit(it.edits)
+        .on_submit(says);
+    let field = col().grow(1.0).min_w(0.0).max_h(0.2 * tall).scroll(ScrollSpec { stick_bottom: false }).child(field);
+    let round = el().key("say it here").size(34.0, 34.0).center().radius(17.0).cursor(Cursor::Pointer);
+    let round = round.preserve_focus_on_press(true).hover_motion(QUICK, QUICK);
+    let round = if it.runs {
+        let round = round.border(1.0, theme.accent_line).hover_fill(theme.accent_soft).label_static("Stop the reply");
+        round.on_press(move |app: &mut App, _: &mut Tx| stops(app)).child(icon(&icons::STOP, 13.0, theme.accent))
+    } else {
+        let round = round.fill(theme.accent).label_static("Say it").child(icon(&icons::SEND, 15.0, theme.accent_ink));
+        if edit.text.trim().is_empty() || !it.ready {
+            round.opacity(0.35).disabled(true).cursor(Cursor::Default)
+        } else {
+            let glow = Shadow { y: 5.0, blur: 14.0, spread: -7.0, color: theme.accent, ..Shadow::default() };
+            round.box_shadow(glow).on_press(says)
+        }
+    };
+    row()
+        .key(format!("composer of {key}"))
+        .w_full()
+        .items_end()
+        .gap(8.0)
+        .pl(17.0)
+        .pr(6.0)
+        .py(6.0)
+        .radius(23.0)
+        .fill(theme.background.alpha(0.72))
+        .border(1.0, theme.line)
+        .focus_within_ring(1.0, -1.0, theme.accent_line)
+        .on_press(move |_: &mut App, tx: &mut Tx| tx.focus(key, false))
+        .cursor(Cursor::Text)
+        .child(el().grow(1.0).min_w(0.0).py(5.5).child(field.w_full()))
+        .child(round)
+        .instant_changes()
 }

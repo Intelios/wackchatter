@@ -211,11 +211,13 @@ fn a_long_book_only_draws_what_is_seen() {
     real.window.update(|app, _| app.turn_entry(Some(400)));
     real.until_book(|open| open.entry == Some(400));
     real.draw(10);
-    assert!(real.has_button("Place 400") && !real.has_button("Place 0"));
+    let seen: Vec<usize> = (0..600).filter(|n| real.has_button(&format!("Place {n}"))).collect();
+    assert!(seen.contains(&400) && !seen.contains(&0), "{seen:?}");
     real.click("Close the entry");
     real.until_book(|open| open.entry.is_none());
     real.draw(10);
-    assert!(real.has_button("Place 400") && !real.has_button("Place 0"));
+    let seen: Vec<usize> = (0..600).filter(|n| real.has_button(&format!("Place {n}"))).collect();
+    assert!(seen.contains(&400) && !seen.contains(&0), "{seen:?}");
 
     // Carried one down with the keyboard.
     real.window.focus_by_role("button", "Move Place 400");

@@ -103,6 +103,7 @@ What there is while no chat is, and what the app opens on. The designer picked "
 - The page has the colours of whoever is in front (`App::host`). Pointing at somebody else changes only their own strip.
 - The wings stay out wherever there is room beside the island. In a chat the first button is the way home, and ⇧⌘H is.
 - What isn't built yet is there, dimmed, and says so. Take its `later` away in `home/foot.rs` once it is.
+- The Co-Creators' buttons lead to their sessions. A session that is written in elsewhere stands in the island beside the chats (`island/others.rs`).
 - **It never says that it is up to date** until something looks (step 11). The version stands at the bottom left, and what is said about updates goes beside it.
 - **Welcome is there while `View::beginning` is.** The engine makes an empty library by itself where there is none, and `beginning` says that nobody is in it. While that is `None` and there is nobody either, they are still being read, and nothing is drawn.
 - To look at Welcome, start the app with `HOME` set to an empty folder. With your own, it finds your 3.x library and counts what is in it.
@@ -146,6 +147,30 @@ A model works on a card or a preset with its tools, and every edit shows at once
 - Blocks go by name and greetings by the number the person sees, never by a place in a list.
 - `card.md` is the designer's text, and a person can write their own. `card_work.md` and `preset.md` say how the app works, and change with the tools.
 - `cargo test -p wackchatter-engine --test cocreator -- --nocapture` plays ten turns on a card and on a large preset, and prints what they would cost. After the first, a request may read no less than 85% from the cache. `cargo run -p wackchatter-engine --example live -- card --library <a copy> --model <id>` does it with a real model, and `preset` and `chat` try the other two.
+
+### Sessions (`engine::service::sessions`, `library::sessions`)
+
+- **A session is a folder** below `cocreator/sessions`: `session.jsonl` is the truth. `about.json` is what the list says of it and is made again when it is out of date, `tests.json` is the bench, `side.json` the side chat, `portrait.png` a picture that isn't on the card yet.
+- **It goes on whether anybody looks or not,** as a chat does. The window sends `Sit` to open and leave one and `Work` to do something in it, and draws the `Session` that comes back.
+- **The draft belongs to the session.** What somebody types there becomes one edit once they pause. A field only follows the draft after the engine has heard what was sent (`App::follow_draft`).
+- **Undoing takes back where something was done,** also with later edits elsewhere. If a newer one changed the same words, that one has to go first, and the answer says so.
+- **Going back** to before a message leaves it and all after it out of what the model reads, with the edits it made. Edits by hand stay.
+- **Saving compares three versions:** the card as the session took it, the draft, and the library now. What only one side changed goes in. Where both did, nothing is written until somebody has chosen.
+- **Lore entries go into the card's own book only.** The designer's decision: never into one of the library's.
+- **3.3's sessions come along** when the list is asked for, once each: conversation, draft, settings, portrait and side chat. `from-3.json` says which one it was, and stays when somebody deletes it, or it would be back the next time.
+
+### Beside a session
+
+- **The side chat** (`cocreator/side.rs`) is a request of its own without tools. What it sees is written down when it begins and never changes, or none of it would come from the cache. Its model has to be picked: it never takes the chat's.
+- **Examples:** a card goes into the conversation whole, once, and again only if somebody shows more of it or it was changed (`Known`). A preset is only named, and the model looks blocks up in it.
+- **What holds for all sessions** (`engine::workshop`, the settings under `coCreator`) holds for one that is open too, from its next request on, unless it has its own. Other instructions make a model read the whole conversation anew once, and the interface says so.
+- **The bench** tries a preset with its changes and without them. It is a chat like any other that is in no library, and no reply on it changes the draft.
+
+### The page (`crates/app/src/cocreator.rs`)
+
+- Three columns for a preset, two for a card, one with a switch in a narrow window. The side chat stands in the conversation's place while it is open.
+- What changed is lit where it stands, and `Undo` stands beside it. Marks are only painted, so nothing moves when they go.
+- It has the app's lime and not a character's colours, as it is a place of its own like Home.
 
 ## Code
 

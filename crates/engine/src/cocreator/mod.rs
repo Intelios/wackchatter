@@ -11,8 +11,10 @@
 
 mod card;
 mod desk;
+pub(crate) mod older;
 mod pen;
 mod preset;
+pub mod side;
 #[cfg(test)]
 mod tests;
 mod thread;
@@ -35,7 +37,7 @@ pub use desk::{By, Desk, Edit, Entry, Given, Mark, Result, Room};
 pub use pen::Pen;
 pub use thread::Turn;
 pub use tools::{Reference, Test};
-pub use words::CARD;
+pub use words::{ANALYSIS, CARD};
 
 use crate::model::{Model, Outgoing};
 
@@ -134,6 +136,11 @@ pub enum Ending {
     CutOff,
     /// The model, or a filter in front of it, declined.
     Refused,
+}
+
+/// An example as a model is shown it, for counting.
+pub(crate) fn example(card: &Reference) -> String {
+    card::show(&card.draft)
 }
 
 type Tell<'a> = &'a (dyn Fn(Event) + Send + Sync);

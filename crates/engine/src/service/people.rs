@@ -68,8 +68,10 @@ impl Stocked {
         });
         let creator = self.shelf.settings.pick(Job::Cocreator).or_else(|| self.shelf.settings.pick(Job::Chat));
         let creator = creator.map(|pick| self.picked(pick, Thinks::Card, almanac));
+        let workshop = Arc::new(self.workshop(almanac));
         let settings = &self.shelf.settings;
         Desk {
+            workshop,
             commands: Snippet::list(settings.get("quickCommands")),
             guidance: settings.guidance(),
             personas: personas(&self.shelf.personas, portraits, settings, counter),

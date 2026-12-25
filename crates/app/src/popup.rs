@@ -42,6 +42,13 @@ pub enum Popup {
     WhichPreset,
     /// Who a preset is tried with next.
     NewTest,
+    /// Quick commands for the Co-Creators, to pick one and to change them.
+    CreatorCommands,
+    EditCreatorCommands,
+    /// What a Co-Creator learns from.
+    Learn,
+    /// How it works, in this session and in all of them.
+    Setup,
     /// How something should get onto a card that has none of it.
     Blank(&'static str),
 }

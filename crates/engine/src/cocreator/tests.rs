@@ -448,6 +448,13 @@ fn example_cards_are_shown_at_once() {
         "{note}"
     );
     assert!(note.ends_with("The user put “Nyx” away, so don't learn from it any more."), "{note}");
+
+    // One is shown again when there is something else to see in it, and only then.
+    let sent = desk.messages_sent();
+    desk.refer(vec![example("Marrow", "Older.".into()), example("Atlas", "long ".repeat(9_000))]);
+    desk.brief().unwrap();
+    let note = desk.messages_sent()[sent.len()..].to_owned();
+    assert!(note.contains("Older.") && !note.contains("Atlas") && !note.contains("put"), "{note}");
 }
 
 /// Has the model say something and call this, as one reply, and then say something more.
@@ -755,7 +762,7 @@ fn writer<'a>(model: &'a Model, provider: &'a ScriptedProvider) -> Writer<'a> {
 
 impl Desk {
     /// The whole conversation in one string.
-    fn messages_sent(&self) -> String {
+    pub(super) fn messages_sent(&self) -> String {
         let model = claude();
         let provider = ScriptedProvider::default();
         let sent = self.asking(&writer(&model, &provider));

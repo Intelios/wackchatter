@@ -7,7 +7,8 @@ use rune::{Key, Tx};
 use serde_json::{Map, Value, json};
 use wackchatter_engine::session::Session;
 use wackchatter_engine::session::trials::Trials;
-use wackchatter_library::{Library, sample};
+use wackchatter_engine::{Choose, Command, State};
+use wackchatter_library::{Job, Library, sample};
 use wackchatter_story::card::Card;
 
 use super::common::Home;
@@ -254,4 +255,95 @@ fn somebody_picks_whom_a_preset_is_tried_with() {
         real.draw(4);
         real.until_session(|session| bench(session).list.len() == left);
     }
+}
+
+#[test]
+fn what_is_asked_on_the_side_can_go_onto_the_card() {
+    let mut real = Real::about(Some(MIRA));
+    real.window.click_by_role("button", "Side chat");
+    real.draw(20);
+    // Nobody has picked a model for it, and it takes no other one by itself.
+    assert!(on_screen(&real.window.state).unwrap().side.model.is_none());
+    real.window.update_if(|app, _| {
+        let pick = app.session().unwrap().model.as_ref().map(|model| model.pick.clone());
+        app.send(Command::Models(Choose::Pick { job: Job::SideChat, pick }));
+        true
+    });
+    real.until(|app| app.session().is_some_and(|session| session.side.model.is_some()));
+    real.draw(20);
+
+    real.window.click("ask on the side");
+    real.type_in("A better line for the scenario?");
+    real.key(Key::Enter, false);
+    let mut asked = real.home.provider.asked();
+    assert!(asked.last("user").ends_with("A better line for the scenario?") && asked.body.get("tools").is_none());
+    asked.say("Try this:\n\n```\nThe lamp is out.\n```\n");
+    asked.end("stop");
+    real.until_session(|session| session.side.live.is_none() && session.side.said.len() == 2);
+    assert!(on_screen(&real.window.state).unwrap().talk.is_empty(), "the Co-Creator knows nothing of it");
+
+    real.choose("Use this as", "Scenario, in place of what’s there");
+    real.until_session(|session| session.draft.text("scenario") == "The lamp is out.");
+    assert_eq!(real.reads("field scenario"), "The lamp is out.");
+}
+
+#[test]
+fn a_card_to_write_like_goes_along_until_somebody_takes_it_away() {
+    let mut real = Real::about(None);
+    real.window.click_by_role("button", "Cards to write like");
+    real.draw(30);
+    real.type_in("mira");
+    real.key(Key::Enter, false);
+    let session = real.until_session(|session| session.examples.picked.len() == 1);
+    assert!(session.examples.tokens > 0);
+
+    real.window.click_by_role("button", "Analyse them");
+    let mut asked = real.home.provider.asked();
+    assert!(asked.body.to_string().contains("Mira Vale"));
+    asked.say("She is written from what she does with her hands.");
+    asked.end("stop");
+    real.until_session(|session| session.live.is_none() && session.talk.len() == 2);
+
+    // As a set, it is there for every other session.
+    real.window.click_by_role("button", "Cards to write like");
+    real.draw(30);
+    real.window.click_by_role("button", "Save as a set");
+    real.draw(20);
+    real.type_in("Quiet ones");
+    real.key(Key::Enter, false);
+    real.until(|app| app.view.desk.workshop.sets.iter().any(|set| &*set.name == "Quiet ones"));
+    real.draw(20);
+    real.window.click_by_role("radio", "Cards");
+    real.draw(20);
+    real.window.click_by_role("button", "Don’t learn from this");
+    real.until_session(|session| session.examples.picked.is_empty());
+    real.window.click_by_role("radio", "Sets");
+    real.draw(20);
+    real.window.click_by_role("button", "Use Quiet ones");
+    real.until_session(|session| session.examples.picked.len() == 1);
+}
+
+#[test]
+fn home_leads_to_the_co_creators_and_the_island_says_what_goes_on_there() {
+    let mut real = Real::about(Some(MIRA));
+    real.writes("Put the lamp out.");
+    let asked = real.home.provider.asked();
+    let id = Arc::clone(&on_screen(&real.window.state).unwrap().id);
+    real.window.click_by_role("button", "Home");
+    real.until(|app| app.view.session.is_none());
+    real.draw(30);
+    // It goes on meanwhile, and the island has a way back to it.
+    assert!(real.window.state.busy_elsewhere().any(|other| *other == *id));
+    asked.end("stop");
+    real.until(|app| app.view.sessions.iter().any(|line| line.state == State::Unread));
+
+    real.window.click_by_role("button", "Character Co-Creator");
+    real.until(|app| app.is_creating());
+    // The search knows it too, by whom it is about.
+    real.key(Key::Command('k'), true);
+    real.draw(20);
+    real.type_in("session");
+    real.draw(2);
+    real.key(Key::Enter, false);
+    real.until_session(|session| session.id == id);
 }

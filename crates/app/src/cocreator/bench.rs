@@ -5,9 +5,7 @@
 use std::cell::Cell;
 use std::sync::Arc;
 
-use rune::{
-    Align, Anim, Cursor, El, ScrollSpec, Shadow, Side as At, TextEdit, TextStyle, Tx, col, el, row, text, text_input,
-};
+use rune::{Align, Anim, Cursor, El, ScrollSpec, Side as At, TextEdit, TextStyle, Tx, col, el, row, text, text_input};
 use wackchatter_engine::cocreator::Test;
 use wackchatter_engine::session::Session;
 use wackchatter_engine::session::trials::{Asked, Line, Setup, Trials, Try, With};
@@ -16,10 +14,11 @@ use wackchatter_library::Job;
 use wackchatter_story::draft::Side;
 use wackchatter_story::markdown;
 
+use super::ask::{Small, small as small_composer};
 use super::field::{bare, dots};
 use super::{Armed, Front, Ground};
 use crate::app::App;
-use crate::chat::{After, Setting, Voice, inked, selectable};
+use crate::chat::{After, Setting, Voice, selectable};
 use crate::controls::{self, QUICK, chip, disarms, scrolls, seek, small_switch, sought, words};
 use crate::faces::{Size, face, tile};
 use crate::icons::{self, icon};
@@ -641,7 +640,6 @@ fn wish(asked: &Asked, trials: &Trials, theme: &Theme) -> El {
 
 /// Where somebody writes what they say in it.
 fn composer(app: &App, trials: &Trials, tall: f32) -> El {
-    let theme = &app.look.theme;
     let edit = &app.cocreator.bench.says;
     let who = trials.setup.as_ref().unwrap_or(&trials.usual).persona.as_deref();
     let who = who.and_then(|id| app.view.desk.personas.iter().find(|one| *one.id == *id));
@@ -649,54 +647,18 @@ fn composer(app: &App, trials: &Trials, tall: f32) -> El {
         Some(who) => format!("Write as {}", who.who.name),
         None => "Say something".into(),
     };
-    let field = text_input(edit, PROSE)
-        .key(SAY)
-        .w_full()
-        .min_w(0.0)
-        .wrap_anywhere()
-        .color(theme.text)
-        .placeholder(hint, theme.faint)
-        .caret(theme.accent, theme.selection)
-        .spans(inked(&edit.text, &Voice::Plain, None, theme))
-        .spellcheck(theme.spells)
-        .no_focus_ring()
-        .label_static("What you say on the bench")
-        .on_edit(|app: &mut App| &mut app.cocreator.bench.says)
-        .on_submit(|app: &mut App, tx: &mut Tx| app.say_on_bench(tx));
-    let field = col().grow(1.0).min_w(0.0).max_h(0.2 * tall).scroll(ScrollSpec { stick_bottom: false }).child(field);
-    let round = el().key("say it here").size(34.0, 34.0).center().radius(17.0).cursor(Cursor::Pointer);
-    let round = round.preserve_focus_on_press(true).hover_motion(QUICK, QUICK);
-    let empty = edit.text.trim().is_empty() || trials.blocked.is_some();
-    let round = if trials.running.is_some() {
-        let round = round.border(1.0, theme.accent_line).hover_fill(theme.accent_soft).label_static("Stop the reply");
-        let round = round.on_press(|app: &mut App, _: &mut Tx| _ = app.try_out(Try::Stop));
-        round.child(icon(&icons::STOP, 13.0, theme.accent))
-    } else {
-        let round = round.fill(theme.accent).label_static("Say it").child(icon(&icons::SEND, 15.0, theme.accent_ink));
-        if empty {
-            round.opacity(0.35).disabled(true).cursor(Cursor::Default)
-        } else {
-            let glow = Shadow { y: 5.0, blur: 14.0, spread: -7.0, color: theme.accent, ..Shadow::default() };
-            round.box_shadow(glow).on_press(|app: &mut App, tx: &mut Tx| app.say_on_bench(tx))
-        }
+    let composer = Small {
+        key: SAY,
+        edit,
+        hint,
+        label: "What you say on the bench",
+        runs: trials.running.is_some(),
+        ready: trials.blocked.is_none(),
+        edits: |app| &mut app.cocreator.bench.says,
+        says: App::say_on_bench,
+        stops: |app| _ = app.try_out(Try::Stop),
     };
-    row()
-        .key("bench composer")
-        .w_full()
-        .items_end()
-        .gap(8.0)
-        .pl(17.0)
-        .pr(6.0)
-        .py(6.0)
-        .radius(23.0)
-        .fill(theme.background.alpha(0.72))
-        .border(1.0, theme.line)
-        .focus_within_ring(1.0, -1.0, theme.accent_line)
-        .on_press(|_: &mut App, tx: &mut Tx| tx.focus(SAY, false))
-        .cursor(Cursor::Text)
-        .child(el().grow(1.0).min_w(0.0).py(5.5).child(field.w_full()))
-        .child(round)
-        .instant_changes()
+    small_composer(app, composer, tall)
 }
 
 /// A test the model would like to see run, where it asked for it.

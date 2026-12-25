@@ -7,13 +7,15 @@ use std::sync::Arc;
 
 use common::Desk;
 use serde_json::{Map, Value, json};
+use wackchatter_engine::session::side::{Aside, Beside};
 use wackchatter_engine::session::trials::{Ran, Setup, Trials, Try, With};
 use wackchatter_engine::session::{Part, Session, Talk};
-use wackchatter_engine::{Command, Sit, State, Tune, View, Work};
-use wackchatter_library::{Library, sample};
+use wackchatter_engine::{Choose, Command, Sit, State, Tune, View, Work};
+use wackchatter_library::{Job, Library, sample};
 use wackchatter_story::card::Card;
 use wackchatter_story::draft::Side;
 use wackchatter_story::marks::Bit;
+use wackchatter_story::snippets::Edit;
 
 const MIRA: &str = "Mira Vale.png";
 
@@ -25,7 +27,7 @@ struct Room {
 impl Room {
     fn new() -> Self {
         let desk = Desk::new(sample::LAMP_ROOM, &json!({}));
-        desk.window.engine.send(Command::Sessions(Sit::Look(true)));
+        desk.window.engine.send(Command::Sessions(Sit::Look));
         Self { desk }
     }
 
@@ -314,6 +316,16 @@ fn a_session_goes_on_while_nobody_looks() {
 }
 
 #[test]
+fn one_session_leads_to_another() {
+    let mut room = Room::about(Some(MIRA));
+    let first = room.session().id.to_string();
+    room.sit(Sit::Card(None));
+    assert_ne!(*room.session().id, *first);
+    room.sit(Sit::Open(first.clone()));
+    assert_eq!((&*room.session().id, &*room.session().who.name), (&*first, "Mira Vale"));
+}
+
+#[test]
 fn a_reply_that_fails_says_why_and_can_be_asked_for_again() {
     let mut room = Room::about(Some(MIRA));
     room.work(Work::Say("Hello.".into()));
@@ -476,4 +488,186 @@ fn a_preset_can_be_tried_with_nobody() {
     room.sit(Sit::Leave);
     room.sit(Sit::Open(id));
     assert_eq!(said(&room.session()).len(), 2);
+}
+
+/// The side chat of the session on screen, as whose words are whose.
+fn aside(side: &Beside) -> Vec<(bool, &str)> {
+    side.said.iter().map(|one| (one.yours, &*one.text)).collect()
+}
+
+#[test]
+fn somebody_can_talk_beside_a_session() {
+    let mut room = Room::about(Some(MIRA));
+    room.work(Work::Say("Make her less polite.".into()));
+    room.answers(
+        "edit_field",
+        &json!({ "field": "name", "old_text": "Mira Vale", "new_text": "Mira Voss" }),
+        "Who is she?",
+    );
+
+    // It has a model of its own, and never takes the chat's.
+    let session = room.work(Work::Aside(Aside::Say("A better surname?".into())));
+    assert!(session.side.model.is_none() && session.side.live.is_none());
+    assert!(session.side.trouble.as_ref().is_some_and(|why| why.contains("side chat")), "{:?}", session.side.trouble);
+    let pick = session.model.as_ref().map(|model| model.pick.clone());
+    room.desk.window.engine.send(Command::Models(Choose::Pick { job: Job::SideChat, pick }));
+    let session = room.work(Work::Aside(Aside::Again));
+    assert!(session.side.live.is_some() && session.live.is_none());
+
+    let mut asked = room.desk.provider.asked();
+    let first = asked.last("user").to_owned();
+    assert!(asked.body.get("tools").is_none(), "it changes nothing");
+    for part in ["Mira Voss", "<user>\nMake her less polite.\n</user>", "The Co-Creator changed:", "Who is she?"] {
+        assert!(first.contains(part), "{part} isn't in {first}");
+    }
+    assert!(first.ends_with("A better surname?"), "{first}");
+    asked.say("Harrow.");
+    let session = room.until(|session| session.side.live.as_ref().is_some_and(|live| !live.text.is_empty()));
+    assert_eq!(&*session.side.live.as_ref().unwrap().text, "Harrow.");
+    asked.end("stop");
+    let session = room.until(|session| session.side.live.is_none());
+    assert_eq!(aside(&session.side), [(true, "A better surname?"), (false, "Harrow.")]);
+    assert!(!session.side.behind && session.talk.len() == 2, "the session noticed nothing");
+
+    // What it sees stays as it was, so all of it is in the cache.
+    let session = room.put("scenario", "The lamp is out.");
+    assert!(session.side.behind);
+    room.work(Work::Aside(Aside::Say("Another?".into())));
+    let mut asked = room.desk.provider.asked();
+    let messages = asked.body["messages"].as_array().unwrap().clone();
+    assert!(messages.iter().any(|message| message["content"].as_str() == Some(&first)), "{messages:?}");
+    assert_eq!(asked.last("user"), "Another?");
+    asked.say("Quill, or");
+    room.until(|session| session.side.live.as_ref().is_some_and(|live| !live.text.is_empty()));
+    room.work(Work::Aside(Aside::Stop));
+    let session = room.until(|session| session.side.live.is_none());
+    assert_eq!(aside(&session.side).last(), Some(&(false, "Quill, or")));
+    assert!(session.side.said.last().unwrap().cut && session.side.trouble.is_none());
+    drop(asked);
+
+    // It is there again with the session, and gone once somebody begins anew.
+    let id = session.id.to_string();
+    room.sit(Sit::Leave);
+    room.sit(Sit::Open(id));
+    assert_eq!(room.session().side.said.len(), 4);
+    let session = room.work(Work::Aside(Aside::Fresh));
+    assert!(session.side.said.is_empty() && session.side.taken.is_none() && !session.side.behind);
+    room.work(Work::Aside(Aside::Say("And now?".into())));
+    let asked = room.desk.provider.asked();
+    assert!(asked.last("user").contains("The lamp is out."));
+    asked.end("stop");
+    let session = room.until(|session| session.side.live.is_none());
+    assert_eq!(session.side.trouble.as_deref(), Some("The model sent an empty reply."));
+    let used = room.desk.usage().iter().filter(|line| line["feature"] == "cocreatorSideChat").count();
+    assert_eq!(used, 3, "one that was stopped or said nothing is written down too");
+}
+
+#[test]
+fn a_session_learns_from_the_cards_somebody_picks() {
+    let mut room = Room::about(None);
+    let usual = room.session().examples.clone();
+    assert_eq!((usual.picked.len(), &usual.parts[..2]), (0, &["description", "personality"][..]));
+
+    let learn = |parts: Value| Work::Set {
+        what: "examples".into(),
+        to: json!({ "cards": [MIRA, "Nobody.png"], "fields": parts }),
+    };
+    let less = room.work(learn(json!({ "personality": false, "tags": false }))).examples.clone();
+    let one = &less.picked[0];
+    assert_eq!((&*one.who.name, one.tokens.is_some_and(|tokens| tokens > 0)), ("Mira Vale", true));
+    assert_eq!((&*less.picked[1].who.name, less.picked[1].tokens), ("Nobody", None), "it says that one is gone");
+    assert_eq!(less.parts, ["description", "scenario", "first_mes"]);
+    let more = room.work(learn(json!({ "character_book": true }))).examples.clone();
+    assert!(more.tokens > less.tokens, "{} {}", more.tokens, less.tokens);
+    room.work(learn(json!({ "personality": false })));
+
+    room.work(Work::Say("Hello.".into()));
+    let mut asked = room.desk.provider.asked();
+    let shown = asked.last("user").to_owned();
+    assert!(shown.contains("<example_card name=\"Mira Vale\">") && !shown.contains("name=\"personality\""), "{shown}");
+    asked.say("Hello.");
+    asked.end("stop");
+    room.until(|session| session.live.is_none());
+
+    // What is usual for all of them is set elsewhere, and holds where a session says nothing.
+    let put = |place: &str, value: Value| Command::Set { place: format!("coCreator/{place}"), value };
+    let send = |room: &mut Room, command: Command| {
+        let sent = room.desk.window.engine.send(command);
+        room.desk.window.until(|view| view.heard >= sent);
+    };
+    send(&mut room, put("exampleFields", json!({ "creator_notes": true })));
+    assert_eq!(room.session().examples.parts.last(), Some(&"creator_notes"));
+}
+
+#[test]
+fn how_co_creators_work_is_set_for_all_of_them() {
+    let mut room = Room::new();
+    let send = |room: &mut Room, command: Command| {
+        let sent = room.desk.window.engine.send(command);
+        room.desk.window.until(|view| view.heard >= sent);
+        Arc::clone(&room.view().desk.workshop)
+    };
+    let put = |place: &str, value: Value| Command::Set { place: format!("coCreator/{place}"), value };
+    let workshop = Arc::clone(&room.view().desk.workshop);
+    assert!(!workshop.card.own && workshop.card.text.len() > 500 && !workshop.preset.own && workshop.reveals);
+    assert!(!workshop.analysis.own && workshop.analysis.text.starts_with("Before we go further"));
+    assert!(workshop.side.is_none() && workshop.bench.is_none());
+
+    let add = Edit::Add { name: Some("Shorter".into()), text: "Make it shorter.".into() };
+    let workshop = send(&mut room, Command::CreatorCommands(add));
+    assert_eq!((&*workshop.commands[0].name, room.view().desk.commands.len()), ("Shorter", 0), "the chat has its own");
+    let workshop = send(&mut room, put("instructions", "Be brief.".into()));
+    assert!(workshop.card.own && &*workshop.card.text == "Be brief.");
+    let set = json!([{ "id": "a", "name": "Two", "cards": [MIRA], "fields": { "tags": false } }]);
+    let workshop = send(&mut room, put("exampleSets", set));
+    assert_eq!((&*workshop.sets[0].name, workshop.sets[0].parts.contains(&"tags")), ("Two", false));
+
+    // They hold for every session that has none of its own, and what is written isn't shown meanwhile.
+    send(&mut room, put("streaming", false.into()));
+    room.sit(Sit::Card(Some(MIRA.into())));
+    room.work(Work::Say("Hello.".into()));
+    let mut asked = room.desk.provider.asked();
+    assert!(asked.body["messages"][0]["content"].as_str().unwrap().contains("Be brief."));
+    asked.say("Good evening.");
+    assert!(room.session().live.as_ref().is_some_and(|live| live.text.is_empty()));
+    asked.end("stop");
+    assert_eq!(room.until(|session| session.live.is_none()).talk.len(), 2);
+    send(&mut room, put("instructions", Value::Null));
+    room.work(Work::Set { what: "instructions".into(), to: "Be long.".into() });
+    room.work(Work::Say("Well?".into()));
+    let asked = room.desk.provider.asked();
+    assert!(asked.body["messages"][0]["content"].as_str().unwrap().contains("Be long."));
+    asked.end("stop");
+}
+
+#[test]
+fn a_preset_can_be_kept_only_to_learn_from() {
+    let mut room = Room::new();
+    room.sit(Sit::Preset(sample::LONG_EVENINGS.into()));
+    let folder = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, text).unwrap();
+        path
+    };
+    let preset = r#"{"temperature":0.3,"prompts":[{"identifier":"main","name":"Main Prompt","content":"Brief."}]}"#;
+    let file = write("Night Owl.json", preset);
+    room.sit(Sit::Keep(file));
+    assert_eq!(room.view().desk.workshop.kept[..], ["Night Owl"]);
+    let session = room.until(|session| session.examples.picked.len() == 1);
+    assert!(session.examples.picked[0].kept && session.examples.picked[0].tokens.is_some());
+    assert!(!room.view().bench.names.iter().any(|name| name == "Night Owl"), "nobody writes with it");
+
+    room.work(Work::Say("Learn from it.".into()));
+    let mut asked = room.desk.provider.asked();
+    assert!(asked.last("user").contains("read_reference reads: “Night Owl”."));
+    asked.say("Yes.");
+    asked.end("stop");
+    room.until(|session| session.live.is_none());
+
+    room.sit(Sit::Keep(write("Not one.json", "[1]")));
+    assert!(room.view().desk.workshop.kept.len() == 1);
+    room.sit(Sit::Drop("Night Owl".into()));
+    assert!(room.view().desk.workshop.kept.is_empty());
+    assert_eq!(room.session().examples.picked[0].tokens, None, "it was picked, and is gone");
 }

@@ -152,6 +152,9 @@ impl Service {
             }
             self.show_people();
             self.show();
+        } else if key == "coCreator" {
+            self.show_people();
+            self.show_session();
         } else if key.starts_with("background") {
             self.show_gallery(None);
         }

@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use jiff::Timestamp;
 use serde_json::{Value, json};
 use wackchatter_library::Library;
 use wackchatter_story::chat::{self, Chat, Swipe};
@@ -10,6 +11,7 @@ use wackchatter_story::draft::{Change, Draft};
 use wackchatter_story::js;
 use wackcore::{Block, Message, Role};
 
+use super::side::{Kept, Spoken};
 use super::trials::{RAN, Setup, version};
 use crate::cocreator::{CARD, Desk, Kind, Result};
 
@@ -26,6 +28,7 @@ pub const EVENINGS: &str = "made-up-evenings";
 /// Who the first two are about. She is one of those in `sample::village`.
 pub const HESTER: &str = "Hester Quill.png";
 
+const LAMP_KEEPER: &str = "Mira Vale.png";
 const MODEL: &str = "anthropic/claude-opus-5.6";
 
 /// What a model does, one thing after another.
@@ -262,7 +265,6 @@ fn evenings(desk: &mut Desk) -> Result<()> {
 
 /// What was tried on the bench: a flat line, answered by the preset as it was and as it is.
 fn bench(library: &Library, desk: &Desk) -> Result<String> {
-    const LAMP_KEEPER: &str = "Mira Vale.png";
     let card = library.character(LAMP_KEEPER).map_err(|why| why.to_string())?;
     let card = card.ok_or("The made-up library has no lamp keeper.")?.card;
     let (first, later) = ("2026-10-05T19:20:00.000Z", "2026-10-05T19:21:00.000Z");
@@ -287,9 +289,65 @@ fn bench(library: &Library, desk: &Desk) -> Result<String> {
     Ok(js::stringify(&json!({ "at": 0, "dealt": [], "tests": [{ "setup": setup, "global": {}, "chat": chat }] })))
 }
 
+/// What somebody asked beside the first of them.
+fn aside(desk: &Desk) -> Kept {
+    let said = [
+        (true, "The rival across the road needs a better name. Three ideas?"),
+        (
+            false,
+            "Something that sounds like it was chosen by his mother, and has been lived up to since:\n\n\
+             - **Septimus Vane** is neat, vain, and says what he is.\n\
+             - **Aurelio Finch** copies well and sings about it.\n\
+             - **Corwin Lathe** is the driest of them, and would never raise his voice.\n\nI’d take Lathe. Next to \
+             Quill it sounds like the other half of a trade.",
+        ),
+        (true, "Lathe. Give me one line about him for the scenario"),
+        (
+            false,
+            "It says that he is better at half of it, which is what would bother her:\n\n```text\nAcross the road, \
+             Corwin Lathe copies a hand so well that its owner pays him to stop. He has never once got a letter’s \
+             feelings right, and Hester has told him so in writing.\n```\n\nIt fits after the sentence about Cooper’s \
+             Row.",
+        ),
+    ];
+    let said = said.map(|(yours, text)| Spoken {
+        yours,
+        text: text.into(),
+        model: (!yours).then(|| "Claude Opus 5.6".into()),
+        cut: false,
+    });
+    let background = crate::cocreator::side::background(desk, &[]);
+    Kept { taken: Timestamp::now(), from: desk.entries().len(), background, said: said.into() }
+}
+
+/// What somebody set for all of them.
+fn workshop(root: &Path, library: &Library) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    let path = root.join("settings.json");
+    let mut settings: Value = serde_json::from_str(&std::fs::read_to_string(&path)?)?;
+    settings["coCreator"] = json!({
+        "quickCommands": [
+            { "id": "a", "name": "Shorter", "text": "Make it shorter, and keep what is specific." },
+            { "id": "b", "name": "Read it through", "text": "Read the whole card once more and fix what doesn’t fit together." },
+            { "id": "c", "name": "Clichés", "text": "Find three clichés on the card and take them out." }
+        ],
+        "exampleSets": [
+            { "id": "a", "name": "Quiet ones", "cards": [LAMP_KEEPER, "Fenna Moor.png"], "fields": { "tags": false } },
+            { "id": "b", "name": "Good first messages", "cards": [LAMP_KEEPER, HESTER], "fields": { "first_mes": true } }
+        ]
+    });
+    std::fs::write(&path, serde_json::to_string_pretty(&settings)?)?;
+    let preset = json!({
+        "temperature": 0.9,
+        "prompts": [{ "identifier": "main", "name": "Main Prompt", "role": "system", "content": "Write as somebody who is up late." }]
+    });
+    library.add_reference_preset("Night Owl", &preset.to_string())?;
+    Ok(())
+}
+
 /// Adds them to a made-up library that has the village in it.
 pub fn write(root: &Path) -> Result<()> {
     let library = Library::open(root).map_err(|why| why.to_string())?;
+    workshop(root, &library).map_err(|why| why.to_string())?;
     let mut rambling = hester();
     rambling[1].1 = json!(
         "Hester Quill writes letters for people who can’t, and signs them for people who won’t. She is fifty-one, with \
@@ -311,7 +369,14 @@ pub fn write(root: &Path) -> Result<()> {
         let own = if kind == Kind::Card { CARD.trim() } else { "" };
         let mut desk = Desk::create(&folder.journal(), kind, file, draft, own, Vec::new())?;
         play(&mut desk)?;
+        if id == LETTERS {
+            let learns = json!({ "cards": [LAMP_KEEPER, "Fenna Moor.png"], "fields": { "tags": false } });
+            desk.set("examples", learns)?;
+            let side = serde_json::to_string(&aside(&desk)).map_err(|why| why.to_string())?;
+            folder.write(&folder.side(), &side).map_err(|why| why.to_string())?;
+        }
         if kind == Kind::Preset {
+            desk.set("examples", json!({ "kept": ["Night Owl"] }))?;
             let bench = bench(&library, &desk)?;
             folder.write(&folder.tests(), &bench).map_err(|why| why.to_string())?;
         }

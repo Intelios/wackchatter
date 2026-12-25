@@ -23,7 +23,7 @@ use crate::icons::{self, icon};
 use crate::theme::{Theme, body, display};
 
 /// What is said, and between two things that are.
-const PROSE: TextStyle = TextStyle { line_height: 23.25, ..TextStyle::new(15.0, 400.0) };
+pub const PROSE: TextStyle = TextStyle { line_height: 23.25, ..TextStyle::new(15.0, 400.0) };
 const LEADING: f32 = 1.55;
 const APART: f32 = 26.0;
 /// Between them where the buttons of the one above stand, which are mostly out of sight.
@@ -225,7 +225,7 @@ fn build(app: &App, at: usize) -> El {
 }
 
 /// A button under something that was said.
-fn tool(sign: &'static Icon, label: &'static str, theme: &Theme) -> El {
+pub fn tool(sign: &'static Icon, label: &'static str, theme: &Theme) -> El {
     el().key(label)
         .size(TOOL, TOOL)
         .center()
@@ -241,7 +241,7 @@ fn tool(sign: &'static Icon, label: &'static str, theme: &Theme) -> El {
 }
 
 /// One of them that needs a word.
-fn worded(sign: &'static Icon, label: &'static str, theme: &Theme) -> El {
+pub fn worded(sign: &'static Icon, label: &'static str, theme: &Theme) -> El {
     row()
         .key(label)
         .h(TOOL)
@@ -260,13 +260,13 @@ fn worded(sign: &'static Icon, label: &'static str, theme: &Theme) -> El {
 }
 
 /// The row of buttons, which is only there for whoever is on it, and always under the last.
-fn tools(last: bool) -> El {
+pub fn tools(last: bool) -> El {
     let tools = row().h(TOOL).items_center().gap(2.0);
     if last { tools } else { tools.group_opacity(0.0, 1.0).group_motion(QUICK, QUICK) }
 }
 
 /// Behind what you say. Nobody has a colour of their own here, so it is the page's.
-fn bubble(theme: &Theme) -> rune::Color {
+pub fn bubble(theme: &Theme) -> rune::Color {
     theme.character.at(0.27, 0.025, 0.9)
 }
 
@@ -357,7 +357,7 @@ fn head(model: &str, theme: &Theme) -> El {
 }
 
 /// Words the way a message has them.
-fn prose(words: &str, width: f32, growing: bool, theme: &Theme) -> El {
+pub fn prose(words: &str, width: f32, growing: bool, theme: &Theme) -> El {
     let texts = Cell::new(0);
     let mut setting = Setting::card(theme, PROSE.size, LEADING, &texts).even(10.0);
     (setting.growing, setting.color) = (growing, theme.text);
@@ -504,7 +504,7 @@ fn thought(thoughts: &str, at: (usize, usize), open: bool, width: f32, theme: &T
 
 /// What is on its way: its thoughts, its words, and what it works on. `goes_on` is that there is some of
 /// it already.
-fn coming(app: &App, live: &Drafting, goes_on: bool, width: f32) -> Vec<El> {
+pub fn coming(app: &App, live: &Drafting, goes_on: bool, width: f32) -> Vec<El> {
     let theme = &app.look.theme;
     let still = app.still.get();
     let label = body(12.5, 600.0);

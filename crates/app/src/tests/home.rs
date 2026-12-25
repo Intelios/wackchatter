@@ -233,6 +233,6 @@ fn a_right_click_on_somebody_offers_more() {
 
     real.secondary("in front");
     real.picks("new");
-    real.until(|app| app.view.chat.is_some());
-    assert_eq!(real.window.state.view.chats.len(), 9);
+    // The chat is on screen first, and in the list a moment later.
+    real.until(|app| app.view.chat.is_some() && app.view.chats.len() == 9);
 }

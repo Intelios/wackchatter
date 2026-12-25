@@ -8,27 +8,29 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use serde_json::{Map, Value};
+use serde_json::Value;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 use wackchatter_library::{self as library, Job, Pick, SessionFolder, Thinks};
 use wackchatter_story::draft::{Change, Clash, Draft, Side};
 use wackchatter_story::js;
-use wackchatter_story::preset::Preset;
 use wackchatter_story::random::Random;
 use wackchatter_story::tokens::Counter;
 
+use super::side::Side as Beside;
 use super::trials::Bench;
 use super::{Picked, Service, State, Step, now, saving};
-use crate::cocreator::{self, CARD, Desk, Ending, Event, Kind, Reference, Room, Writer};
+use crate::cocreator::{self, Desk, Ending, Event, Kind, Room, Writer, older};
 use crate::ledger::{Used, Whose};
 use crate::model::{Model, Outgoing};
 use crate::open::character;
 use crate::people::Person;
 use crate::reply::{Arrived, BEAT, Sent, next};
+use crate::session::side::Aside;
 use crate::session::trials::Try;
 use crate::session::{self, About, Drafting, Face, Lit, Session, SessionLine, Talk, Writing};
 use crate::transcript::Again;
+use crate::workshop::Examples;
 
 /// How long somebody stops typing before what they typed is one edit, to be undone as one.
 const BREATH: Duration = Duration::from_millis(1_500);
@@ -41,12 +43,15 @@ pub(super) const NAMELESS: &str = "Untitled Character";
 /// What can be done with the sessions.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Sit {
-    /// List them, for as long as somebody looks.
-    Look(bool),
+    /// List them, and keep the list as it is from then on.
+    Look,
     /// Begin one about a new card, or about the one in this file.
     Card(Option<String>),
     /// Begin one about this preset.
     Preset(String),
+    /// Take a file along as a preset that is only there to learn from, or throw such a one away.
+    Keep(PathBuf),
+    Drop(String),
     Open(String),
     /// Nobody looks at it any more. Whatever is written there goes on.
     Leave,
@@ -75,6 +80,8 @@ pub enum Work {
     GoOn,
     /// Try the preset out.
     Try(Try),
+    /// Talk beside it.
+    Aside(Aside),
     /// Have a summary take the place of what was said so far.
     SumUp,
     Stop,
@@ -115,6 +122,7 @@ pub(super) struct Sitting {
     pub folder: SessionFolder,
     desk: Arc<Mutex<Desk>>,
     pub bench: Bench,
+    pub side: Beside,
     run: Option<Run>,
     typed: Option<Typed>,
     trouble: Option<Arc<str>>,
@@ -125,12 +133,18 @@ pub(super) struct Sitting {
     saved: Option<usize>,
     /// What was drawn of it last, and what that went by.
     drawn: Option<(Marker, Drawn)>,
+    /// What there is to learn from, as it was last looked at, and what that went by.
+    examples: Option<(Learnt, Arc<Examples>)>,
     /// The list knows of everything in it.
     listed: bool,
 }
 
 /// What makes a drawing out of date: how much has happened, whether somebody types, and another model.
 type Marker = (usize, Option<(String, Value)>, Option<Pick>);
+
+/// The same for what there is to learn from: what was picked, which parts of it, and by which model's
+/// tokens it is counted.
+type Learnt = (Option<Value>, Option<Value>, String);
 
 #[derive(Clone)]
 struct Drawn {
@@ -152,32 +166,32 @@ struct Typed {
 }
 
 /// A model at work.
-struct Run {
-    number: u64,
-    began: Instant,
-    stop: CancellationToken,
-    now: Arc<Mutex<Now>>,
+pub(super) struct Run {
+    pub number: u64,
+    pub began: Instant,
+    pub stop: CancellationToken,
+    pub now: Arc<Mutex<Now>>,
 }
 
 /// What a model does right now, as far as it isn't in the session yet.
 #[derive(Default)]
-struct Now {
+pub(super) struct Now {
     asked: Option<(Arc<Outgoing>, Instant)>,
     /// How many entries there were when it was asked.
     from: usize,
-    arrived: Arrived,
+    pub arrived: Arrived,
     calls: Vec<(String, String, String)>,
     folding: bool,
     /// What its requests used, for whoever writes that down.
-    used: Vec<Used>,
+    pub used: Vec<Used>,
 }
 
-fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(super) fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Now {
-    fn hear(&mut self, event: Event, entries: usize, (model, feature, counter): (&Model, &'static str, &Counter)) {
+    pub fn hear(&mut self, event: Event, entries: usize, (model, feature, counter): (&Model, &'static str, &Counter)) {
         match event {
             Event::Asked(outgoing) => {
                 (self.arrived.text, self.arrived.thoughts) = Default::default();
@@ -265,6 +279,27 @@ impl Sitting {
         }
     }
 
+    /// Whether anything happened here since there were this many entries.
+    pub fn went_on(&self, from: usize) -> bool {
+        self.typed.is_some() || lock(&self.desk).entries().len() > from
+    }
+
+    /// Has what there is to learn from read again.
+    pub fn forget_examples(&mut self) {
+        self.examples = None;
+    }
+
+    /// Has it learn from one more.
+    pub fn learn_from(&mut self, list: &str, name: &str) {
+        let mut desk = lock(&self.desk);
+        let mut examples = desk.setting("examples").and_then(Value::as_object).cloned().unwrap_or_default();
+        let names = examples.entry(list).or_insert_with(|| Value::Array(Vec::new()));
+        if let Some(names) = names.as_array_mut().filter(|names| !names.iter().any(|one| one == name)) {
+            names.push(name.into());
+        }
+        desk.set("examples", examples.into()).ok();
+    }
+
     /// Says something is to be told about it to whoever lists them.
     fn touch(&mut self) {
         self.listed = false;
@@ -328,37 +363,8 @@ impl Sitting {
     }
 }
 
-/// Whose instructions the model gets: the ones somebody wrote, or the app's own.
-fn own(stock: &super::chats::Stocked, kind: Kind) -> String {
-    let text = |place: &str| {
-        let settings = stock.shelf.settings.get("coCreator").and_then(|all| all.get(place));
-        settings.and_then(Value::as_str).filter(|text| !js::trim(text).is_empty())
-    };
-    match kind {
-        Kind::Preset => text("presetInstructions").unwrap_or_default().to_owned(),
-        Kind::Card => text("instructions")
-            .map(str::to_owned)
-            .or_else(|| from_3x(text("systemPrompt")?))
-            .unwrap_or_else(|| CARD.trim().to_owned()),
-    }
-}
-
-/// What somebody wrote for the Co-Creator of 3.x, without what that said about its own ways of
-/// handing something over. `None` for what 3.x came with.
-fn from_3x(text: &str) -> Option<String> {
-    /// The hashes of every text it ever came with.
-    const ITS_OWN: [u32; 3] = [1_727_302_161, 824_899_137, 1_749_588_886];
-    let text = js::trim(text);
-    if ITS_OWN.contains(&js::hash(text)) {
-        return None;
-    }
-    let (before, handing) = text.split_once("## Handing over content").unwrap_or((text, ""));
-    let after = handing.split_once("\n## ").map(|(_, after)| format!("\n\n## {after}")).unwrap_or_default();
-    Some(format!("{}{after}", before.trim_end())).filter(|text| !text.is_empty())
-}
-
 impl Service {
-    fn sitting(&self, id: &str) -> Option<usize> {
+    pub(super) fn sitting(&self, id: &str) -> Option<usize> {
         self.sittings.iter().position(|sitting| sitting.id == id)
     }
 
@@ -368,11 +374,9 @@ impl Service {
 
     pub(super) fn sit(&mut self, what: Sit) -> library::Result<()> {
         match what {
-            Sit::Look(on) => {
-                self.listing = on;
-                if on {
-                    self.list_sessions()?;
-                }
+            Sit::Look => {
+                self.listing = true;
+                self.list_sessions()?;
             }
             Sit::Card(card) => {
                 let Some(stock) = &self.stock else { return Ok(()) };
@@ -414,10 +418,13 @@ impl Service {
                 }
                 self.sit_down(&id)?;
             }
+            Sit::Keep(file) => self.keep_reference(&file)?,
+            Sit::Drop(name) => self.drop_reference(&name)?,
             Sit::Leave => self.leave()?,
             Sit::Delete(id) => {
                 if let Some(at) = self.sitting(&id) {
                     self.stop_trials(at);
+                    self.stop_side(at);
                     self.stop_run(at);
                     self.sittings.remove(at);
                 }
@@ -440,7 +447,7 @@ impl Service {
         let Some(stock) = &self.stock else { return Ok(()) };
         let id = Random::new().uuid();
         let Some(folder) = stock.shelf.library.session(&id) else { return Ok(()) };
-        match Desk::create(&folder.journal(), kind, file, draft, &own(stock, kind), Vec::new()) {
+        match Desk::create(&folder.journal(), kind, file, draft, &stock.told(kind), Vec::new()) {
             Ok(desk) => self.seat(folder, desk),
             Err(why) => {
                 self.refuse(&why);
@@ -455,6 +462,7 @@ impl Service {
         self.sittings.push(Sitting {
             id: folder.id.clone(),
             bench,
+            side: Beside::of(&folder),
             folder,
             desk: Arc::new(Mutex::new(desk)),
             run: None,
@@ -464,6 +472,7 @@ impl Service {
             unseen: false,
             saved: None,
             drawn: None,
+            examples: None,
             listed: false,
         });
     }
@@ -474,7 +483,7 @@ impl Service {
             self.look_away();
         }
         if self.seated.as_deref() != Some(id) {
-            self.leave()?;
+            self.leave_for(Some(id))?;
         }
         self.seated = Some(id.to_owned());
         if let Some(at) = self.sitting(id) {
@@ -488,12 +497,17 @@ impl Service {
 
     /// Takes the session off the screen, and forgets the ones nothing more will come of.
     pub(super) fn leave(&mut self) -> library::Result<()> {
+        self.leave_for(None)
+    }
+
+    fn leave_for(&mut self, next: Option<&str>) -> library::Result<()> {
         if self.seated.take().is_none() {
             return Ok(());
         }
         self.settle_typed(true);
         self.note_sessions();
-        self.sittings.retain(|sitting| sitting.run.is_some() || sitting.bench.is_busy() || sitting.unseen);
+        let goes_on = |sitting: &Sitting| sitting.run.is_some() || sitting.bench.is_busy() || sitting.side.is_busy();
+        self.sittings.retain(|sitting| goes_on(sitting) || sitting.unseen || Some(&*sitting.id) == next);
         self.show_session();
         self.list_sessions()
     }
@@ -525,6 +539,11 @@ impl Service {
             }
         }
         let work = match work {
+            Work::Aside(what) => {
+                self.aside(at, what);
+                self.show_session();
+                return Ok(());
+            }
             Work::Try(what @ Try::Give { .. }) => Work::Try(what),
             Work::Try(what) => {
                 if let Err(why) = self.try_out(at, what) {
@@ -568,7 +587,7 @@ impl Service {
                 }
                 None => Ok(None),
             },
-            Work::Try(_) => Ok(None),
+            Work::Try(_) | Work::Aside(_) => Ok(None),
             Work::Back(turn) => sitting.desk().back(turn).map(left),
             Work::Answer => {
                 goes_on = true;
@@ -741,57 +760,13 @@ impl Service {
         self.list_sessions()
     }
 
-    /// What a session has to learn from.
-    fn references(&self, desk: &Desk) -> Vec<Reference> {
-        let Some(stock) = &self.stock else { return Vec::new() };
-        let chosen = desk.setting("examples").and_then(Value::as_object);
-        let named = |list: &str| {
-            let names = chosen.and_then(|chosen| chosen.get(list)).and_then(Value::as_array).into_iter().flatten();
-            names.filter_map(Value::as_str).map(str::to_owned).collect::<Vec<_>>()
-        };
-        match desk.kind() {
-            Kind::Card => {
-                let fields = chosen.and_then(|chosen| chosen.get("fields")).and_then(Value::as_object);
-                let shown = |place: &str| match place.split('/').next().unwrap_or_default() {
-                    "name" => true,
-                    "greeting" | "greetings" => switched(fields, "alternate_greetings"),
-                    "entry" | "entries" => switched(fields, "character_book"),
-                    field => switched(fields, field),
-                };
-                let read = |card: String| {
-                    let card = stock.shelf.library.character(&card).ok()??;
-                    let draft = Draft::of_card(&card.card).part(shown);
-                    Some(Reference { name: card.name().to_owned(), draft })
-                };
-                named("cards").into_iter().filter_map(read).collect()
-            }
-            Kind::Preset => {
-                let read = |name: String| {
-                    let preset = stock.shelf.library.preset(&name).ok()??;
-                    Some(Reference { draft: Draft::of_preset(&preset), name })
-                };
-                named("presets").into_iter().filter_map(read).collect()
-            }
-        }
-    }
-
-    /// The preset whose samplers a session writes with: its own, the one for all of them, or the
-    /// one chats are written with.
-    fn samplers(&self, desk: &Desk) -> Option<Arc<Preset>> {
-        let stock = self.stock.as_ref()?;
-        let default = stock.shelf.settings.get("coCreator").and_then(|all| all.get("presetId"));
-        let name = desk.setting("preset").or(default).and_then(Value::as_str);
-        let named = name.and_then(|name| stock.shelf.library.preset(name).ok()?).map(Arc::new);
-        named.or_else(|| stock.shelf.working.as_ref().map(|working| Arc::clone(working.preset())))
-    }
-
     /// Gives the model the instructions it is to have from here on.
     fn instruct(&mut self, at: usize) {
         let Some(stock) = &self.stock else { return };
         let mut desk = lock(&self.sittings[at].desk);
         let words = match desk.setting("instructions").and_then(Value::as_str) {
             Some(own) => own.to_owned(),
-            None => own(stock, desk.kind()),
+            None => stock.told(desk.kind()).to_string(),
         };
         desk.instruct(&words).ok();
     }
@@ -806,11 +781,12 @@ impl Service {
         self.instruct(at);
         let (sampling, feature) = {
             let sitting = &self.sittings[at];
-            let references = self.references(&sitting.desk());
-            sitting.desk().refer(references);
-            let desk = sitting.desk();
+            let mut desk = sitting.desk();
+            let stock = self.stock.as_ref();
+            let references = stock.map(|stock| stock.references(&desk)).unwrap_or_default();
+            desk.refer(references);
             let feature = if desk.kind() == Kind::Card { "cocreator" } else { "presetCocreator" };
-            (self.samplers(&desk), feature)
+            (stock.and_then(|stock| stock.samplers(&desk)), feature)
         };
         let runtime = self.runtime.as_ref().map_err(ToString::to_string)?;
         let sitting = &mut self.sittings[at];
@@ -888,6 +864,11 @@ impl Service {
         let sitting = &self.sittings[at];
         let Some(run) = &sitting.run else { return };
         let used = std::mem::take(&mut lock(&run.now).used);
+        self.write_down(at, &used);
+    }
+
+    pub(super) fn write_down(&self, at: usize, used: &[Used]) {
+        let sitting = &self.sittings[at];
         let Some(stock) = self.stock.as_ref().filter(|stock| stock.logs() && !used.is_empty()) else { return };
         let desk = sitting.desk();
         let character = desk.file().filter(|_| desk.kind() == Kind::Card).unwrap_or_default();
@@ -909,6 +890,7 @@ impl Service {
         self.settle_typed(true);
         for at in 0..self.sittings.len() {
             self.stop_trials(at);
+            self.stop_side(at);
             self.stop_run(at);
             // A call that nobody answered is answered when the session is opened again.
         }
@@ -918,24 +900,22 @@ impl Service {
     }
 }
 
-/// Whether a part of an example is shown: what somebody said, or what most would want.
-fn switched(fields: Option<&Map<String, Value>>, field: &str) -> bool {
-    let usual = matches!(field, "description" | "personality" | "scenario" | "first_mes" | "tags");
-    fields.and_then(|fields| fields.get(field)).and_then(Value::as_bool).unwrap_or(usual)
-}
-
 /// What the window sees.
 impl Service {
-    /// Lists every session, if somebody looks.
+    /// Lists every session, once somebody has asked for them.
     pub(super) fn list_sessions(&mut self) -> library::Result<()> {
         if !self.listing {
             return Ok(());
         }
         self.note_sessions();
+        self.bring_sessions()?;
         let Some(stock) = &self.stock else { return Ok(()) };
         let mut lines = Vec::new();
-        for folder in stock.shelf.library.sessions()? {
-            let Some(about) = about(&folder) else { continue };
+        let all = stock.shelf.library.sessions()?.into_iter();
+        let all: Vec<_> = all.filter_map(|folder| about(&folder).map(|about| (folder, about))).collect();
+        // One after the other, a list of many would take a while to come.
+        self.portraits.get(&all.iter().filter_map(|(folder, _)| folder.face()).collect::<Vec<_>>());
+        for (folder, about) in all {
             let state = self.sitting(&folder.id).map_or(State::Quiet, |at| self.sittings[at].state());
             let (who, face) = self.who(&folder, about.kind, about.file.as_deref(), &about.title);
             lines.push(SessionLine {
@@ -950,6 +930,36 @@ impl Service {
         lines.sort_by_key(|line| std::cmp::Reverse(line.about.modified));
         let lines: Arc<[SessionLine]> = lines.into();
         self.shared.show(|view| view.sessions = lines);
+        Ok(())
+    }
+
+    /// Makes sessions of ours from those of 3.x that aren't here yet.
+    fn bring_sessions(&mut self) -> library::Result<()> {
+        let Some(stock) = &self.stock else { return Ok(()) };
+        let library = &stock.shelf.library;
+        for older in library.older_sessions(&stock.chats)? {
+            let Some(folder) = library.session(&older.id) else { continue };
+            // One that is open is being worked on here, whatever became of it there.
+            if self.sittings.iter().any(|sitting| sitting.id == older.id) {
+                continue;
+            }
+            let there = older::file(&older).and_then(|file| match older.preset {
+                true => library.preset(file).ok()?.map(|preset| Draft::of_preset(&preset)),
+                false => library.character(file).ok()?.map(|character| Draft::of_card(&character.card)),
+            });
+            let entries = older::entries(&older, there.as_ref());
+            let side = older::side(&older, entries.len()).and_then(|side| serde_json::to_string(&side).ok());
+            let lines = entries.iter().filter_map(|entry| Some(serde_json::to_string(entry).ok()? + "\n"));
+            let journal: String = lines.collect();
+            let own_face =
+                older.row.get("portrait_changed").and_then(Value::as_f64).is_some_and(|changed| changed != 0.0);
+            let face = older.face.as_ref().filter(|_| own_face || there.is_none());
+            folder.set_face(face.and_then(|face| std::fs::read(face).ok()).as_deref())?;
+            if let Some(side) = side {
+                folder.write(&folder.side(), &side)?;
+            }
+            folder.bring(&older, &journal)?;
+        }
         Ok(())
     }
 
@@ -997,13 +1007,18 @@ impl Service {
     fn session(&mut self, at: usize) -> Option<Session> {
         let picked = self.session_model(at);
         let trials = self.show_bench_of(at);
+        let side = self.show_side(at);
+        let examples = self.show_examples(at, picked.as_ref());
+        let shown = self.stock.as_ref().is_none_or(|stock| stock.shows_creating());
         let drawn = self.draw_session(at, picked.as_ref());
         let sitting = &self.sittings[at];
         let desk = sitting.desk();
         let live = sitting.run.as_ref().map(|run| drafting(run, &desk));
         let mut draft = drawn.draft;
-        let live = live.map(|(live, changes)| {
-            if !changes.is_empty() {
+        let live = live.map(|(mut live, changes)| {
+            if !shown {
+                (live.thoughts, live.text, live.writing) = ("".into(), "".into(), None);
+            } else if !changes.is_empty() {
                 let draft = Arc::make_mut(&mut draft);
                 changes.iter().for_each(|change| draft.make(change));
             }
@@ -1037,9 +1052,31 @@ impl Service {
             cached: desk.cached(),
             can_fold: desk.can_fold(),
             trials,
+            side,
+            examples,
             set: Arc::new(desk.settings().clone()),
             draft,
         })
+    }
+
+    /// What there is to learn from. The files are only read again when something else was picked.
+    fn show_examples(&mut self, at: usize, model: Option<&Picked>) -> Arc<Examples> {
+        let model = model.map_or("", |model| &*model.pick.model).to_owned();
+        let counter = self.counter(&model);
+        let Some(stock) = &self.stock else { return Arc::default() };
+        let usual = stock.shelf.settings.get("coCreator").and_then(|all| all.get("exampleFields")).cloned();
+        let sitting = &mut self.sittings[at];
+        let desk = lock(&sitting.desk);
+        let learnt = (desk.setting("examples").cloned(), usual, model);
+        if let Some((from, examples)) = &sitting.examples
+            && *from == learnt
+        {
+            return Arc::clone(examples);
+        }
+        let examples = Arc::new(stock.examples(&desk, |text| counter.text(text)));
+        drop(desk);
+        sitting.examples = Some((learnt, Arc::clone(&examples)));
+        examples
     }
 
     /// Everything that only changes when something happened in the session.

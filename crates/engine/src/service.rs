@@ -21,7 +21,9 @@ mod safe;
 mod saving;
 mod scripts;
 mod sessions;
+mod side;
 mod trials;
+mod workshop;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -84,6 +86,7 @@ use crate::safe::{Care, Safe};
 use crate::session::{Session, SessionLine};
 use crate::sheet::Sheet;
 use crate::transcript::{Speaker, Transcript};
+use crate::workshop::Workshop;
 
 /// How long to wait for somebody who is typing before what they typed is written down.
 const PAUSE: Duration = Duration::from_millis(400);
@@ -117,6 +120,8 @@ pub enum Command {
     },
     /// Change the quick commands.
     Commands(Edit),
+    /// The same for the quick commands of the Co-Creators.
+    CreatorCommands(Edit),
     /// Change how replies are guided.
     Guidance(Guidance),
     /// Pick a model, or see which there are.
@@ -379,6 +384,8 @@ pub struct Desk {
     /// The one the Co-Creators work with.
     pub creator: Option<Picked>,
     pub habits: Arc<Habits>,
+    /// How the Co-Creators work.
+    pub workshop: Arc<Workshop>,
 }
 
 /// A model somebody picked, as they would call it.
@@ -449,6 +456,8 @@ enum Step {
     Ended(u64, End),
     /// A Co-Creator's model has nothing more to do, or couldn't.
     Rested(u64, Result<Ending, String>),
+    /// The same for a side chat, with what came of it.
+    Aside(u64, crate::cocreator::side::Said),
     /// More portraits have been read, of people in this library.
     Faces(PathBuf),
     /// What a connection answered to the question with this number.
@@ -680,6 +689,10 @@ impl Service {
                         Ok(())
                     }
                     Step::Rested(number, end) => self.rested(number, end),
+                    Step::Aside(number, said) => {
+                        self.aside_ended(number, said);
+                        Ok(())
+                    }
                     Step::Faces(root) => {
                         self.meet(&root);
                         Ok(())
@@ -750,6 +763,7 @@ impl Service {
             Command::Commands(edit) => {
                 self.set("quickCommands", |commands| snippets::edit(commands, Of::Commands, edit));
             }
+            Command::CreatorCommands(edit) => self.change_creator_commands(edit),
             Command::Guidance(new) => self.set("guidance", |guidance| new.write(guidance)),
             Command::Models(choose) => self.choose(choose),
             Command::Preset(tune) => {

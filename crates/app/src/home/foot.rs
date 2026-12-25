@@ -3,6 +3,7 @@
 
 use rune::{Color, Cursor, El, Icon, Tx, col, el, oklcha, row, text};
 use wackchatter_engine::Command;
+use wackchatter_engine::cocreator::Kind;
 use wackchatter_story::color::Rgb;
 
 use crate::app::App;
@@ -22,18 +23,34 @@ const SOMEBODY: f32 = 470.0;
 struct Tool {
     sign: &'static Icon,
     name: &'static str,
-    /// What it will be for, as long as it isn't here.
-    later: Option<&'static str>,
+    about: &'static str,
+    /// Where it leads, unless it isn't here yet.
+    goes: Option<fn(&mut App, &mut Tx)>,
 }
 
 const MAKE: [Tool; 3] = [
-    Tool { sign: &icons::SPARKLES, name: "Character Co-Creator", later: Some("Builds a card by talking it through") },
-    Tool { sign: &icons::SLIDERS, name: "Preset Co-Creator", later: Some("Edits and tests a preset with you") },
-    Tool { sign: &icons::STUDIO, name: "Studio", later: Some("Writes a card by hand") },
+    Tool {
+        sign: &icons::SPARKLES,
+        name: "Character Co-Creator",
+        about: "Builds a card by talking it through",
+        goes: Some(|app, tx| app.list_sessions(Some(Kind::Card), tx)),
+    },
+    Tool {
+        sign: &icons::SLIDERS,
+        name: "Preset Co-Creator",
+        about: "Edits and tests a preset with you",
+        goes: Some(|app, tx| app.list_sessions(Some(Kind::Preset), tx)),
+    },
+    Tool { sign: &icons::STUDIO, name: "Studio", about: "Writes a card by hand", goes: None },
 ];
 const TEST: [Tool; 2] = [
-    Tool { sign: &icons::ARENA, name: "Arena", later: Some("Finds the model that writes them best") },
-    Tool { sign: &icons::STATS, name: "Stats", later: None },
+    Tool { sign: &icons::ARENA, name: "Arena", about: "Finds the model that writes them best", goes: None },
+    Tool {
+        sign: &icons::STATS,
+        name: "Stats",
+        about: "What you spend, in TokenTrail",
+        goes: Some(|app, _| app.send(Command::Stats)),
+    },
 ];
 
 /// A pill over the page.
@@ -65,7 +82,7 @@ fn ground(theme: &Theme, tall: f32) -> El {
 
 fn tool(of: &'static Tool, wordy: bool, theme: &Theme) -> El {
     const TALL: f32 = 40.0;
-    let Tool { sign, name, later } = of;
+    let Tool { sign, name, about, goes } = of;
     let pill = if wordy {
         pill(Some(sign), name, theme, TALL)
     } else {
@@ -73,16 +90,15 @@ fn tool(of: &'static Tool, wordy: bool, theme: &Theme) -> El {
         ground(theme, TALL).w(TALL).justify_center().label_static(name).child(sign)
     };
     let pill = pill.key(*name);
-    match later {
-        None => {
-            let pill = pill.help("What you spend, in TokenTrail");
-            pill.on_press(|app: &mut App, _: &mut Tx| app.send(Command::Stats))
-        }
+    match goes {
+        // Without its name, it has to say that too.
+        Some(goes) if wordy => pill.help(*about).on_press(*goes),
+        Some(goes) => pill.help(format!("{name}. {about}")).on_press(*goes),
         // They are all built, one after the other, and are where they are going to be until then.
-        Some(what) => pill
+        None => pill
             .opacity(0.5)
             .cursor(Cursor::Default)
-            .help(format!("{name}. {what}. Not in this version yet."))
+            .help(format!("{name}. {about}. Not in this version yet."))
             .on_press(move |app: &mut App, tx: &mut Tx| {
                 app.tell(Notice::new(sign, *name, "isn’t in this version yet"), tx.clock());
             }),

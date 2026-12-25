@@ -92,10 +92,8 @@ impl Service {
         self.count_books()?;
         self.fetch_faces();
         self.show_people();
-        self.arrive(arrived);
-        if !refused.is_empty() {
-            self.refuse(&format!("Not everything could be read: {}.", refused.join(", ")));
-        }
+        let refused = (!refused.is_empty()).then(|| format!("Not everything could be read: {}.", refused.join(", ")));
+        self.arrive(arrived, refused);
         Ok(())
     }
 }

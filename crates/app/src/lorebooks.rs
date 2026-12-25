@@ -48,6 +48,8 @@ pub struct Lorebooks {
     laid: u64,
     /// The entry that was open last, which is where the list is.
     last: Option<u64>,
+    /// The list that was brought there: of which book, and whether an entry is beside it.
+    brought: Option<(Tome, Option<u64>)>,
     /// The name of the book, and the last one it was asked to have.
     name: TextEdit,
     named: Option<String>,
@@ -135,6 +137,32 @@ impl App {
             (self.lorebooks.book, self.lorebooks.last) = (None, None);
         }
         self.shelve(Shelve::Look(Some(Leaf { book, entry: None })));
+    }
+
+    /// Has the list be where the last entry is. Rune can do that by itself, and leaves it out when the pointer
+    /// happens to be over something else in that very frame.
+    pub fn follow_entry(&mut self, tx: &mut Tx) {
+        let state = &mut self.lorebooks;
+        let Some(open) = self.view.books.open.as_ref().filter(|_| state.book.is_some()) else { return };
+        let beside = state.editor.as_ref().map(|editor| editor.uid);
+        let now = Some((open.tome.clone(), beside));
+        if state.brought == now {
+            return;
+        }
+        let was = std::mem::replace(&mut state.brought, now);
+        let same = was.is_some_and(|(tome, was)| tome == open.tome && was.is_some() == beside.is_some());
+        let Some(last) = state.last else { return };
+        let page = if beside.is_some() { book::RAIL } else { book::PAGE };
+        // A list that can be sorted has names of its own for its rows. The other one isn't there then, and asking
+        // for what isn't there does nothing.
+        for row in [last.to_string(), format!("{}-item-{last}", book::ENTRIES)] {
+            if same {
+                tx.scroll_center_unless_visible_in(page, row);
+            } else {
+                // It has only just come, and is there from the start.
+                tx.scroll_center_in_instant(page, row);
+            }
+        }
     }
 
     /// Opens an entry of the book that is open, or closes the one that is.

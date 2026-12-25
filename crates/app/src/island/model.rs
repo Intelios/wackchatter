@@ -141,6 +141,7 @@ impl App {
         let desk = &self.view.desk;
         match job {
             Job::Cocreator => self.session().map_or(desk.creator.as_ref(), |session| session.model.as_ref()),
+            Job::SideChat => desk.workshop.side.as_ref(),
             Job::Bench => self.session().and_then(|session| session.trials.as_ref()?.model.as_ref()),
             _ => desk.model.as_ref(),
         }

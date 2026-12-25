@@ -4,9 +4,11 @@ use rune::{Cursor, Curve, Easing, El, Icon, Live as Bound, Tx, col, el, row};
 
 use super::{HEIGHT, Stand, apart, over, surface};
 use crate::app::{App, timers};
+use crate::cocreator::learn;
 use crate::controls::QUICK;
 use crate::icons::{self, icon};
 use crate::margin::{Side, Tool};
+use crate::popup::Popup;
 use crate::theme::GLIDE;
 
 /// How long they stay once nobody is there, in seconds. Enough to cross from the island to one.
@@ -85,7 +87,8 @@ impl App {
     pub fn spread_wings(&self) -> bool {
         // Home has room for them, and so have the Co-Creators.
         let roomy = self.is_home() || self.is_creating();
-        let pinned = self.margin.tool.is_some() || roomy && self.stand().seats(self.island.size.wide.get());
+        let open = matches!(self.popup, Some(Popup::Learn | Popup::Setup));
+        let pinned = self.margin.tool.is_some() || open || roomy && self.stand().seats(self.island.size.wide.get());
         let wings = &self.island.wings;
         let out = wings.out || pinned;
         wings.seen.set(f32::from(u8::from(out)));
@@ -183,6 +186,15 @@ fn own(app: &App, side: Side) -> Vec<El> {
             vec![home(), button(app, "All sessions", &icons::LIST, false, App::show_sessions)]
         }
         Side::Left if app.view.chat.is_some() || app.is_creating() => vec![home()],
+        Side::Right => {
+            let Some(session) = app.session() else { return Vec::new() };
+            let is_open = |popup: Popup| app.popup.as_ref() == Some(&popup);
+            let learn = learn::title(session.kind);
+            vec![
+                button(app, learn, &icons::LAYERS, is_open(Popup::Learn), App::open_learn),
+                button(app, "Setup", &icons::GEAR, is_open(Popup::Setup), App::open_setup),
+            ]
+        }
         _ => Vec::new(),
     }
 }

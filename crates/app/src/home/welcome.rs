@@ -26,6 +26,8 @@ const ROOMY: f32 = 1080.0;
 const LOW: f32 = 700.0;
 /// So does one of the ways.
 const SHORT: f32 = 300.0;
+/// Two rows of them, where four don't fit beside each other: only what they are called, and the button.
+const FLAT: f32 = 112.0;
 
 /// Somebody who isn't there, a dotted line around where they would be. Only their hair says who.
 macro_rules! somebody {
@@ -56,8 +58,6 @@ struct Way {
     about: Cow<'static, str>,
     button: &'static str,
     goes: fn(&mut App, &mut Tx),
-    /// It can't be gone yet.
-    later: bool,
 }
 
 fn copy(older: &Older) -> Way {
@@ -79,7 +79,6 @@ fn copy(older: &Older) -> Way {
         about: found.into(),
         button: "Copy my library",
         goes: App::bring_older,
-        later: false,
     }
 }
 
@@ -95,7 +94,6 @@ fn tavern() -> Way {
         about: "Point at its folder. Your cards, presets and lorebooks come along.".into(),
         button: "Choose the folder",
         goes: App::come_from_tavern,
-        later: false,
     }
 }
 
@@ -111,7 +109,6 @@ fn cards() -> Way {
         about: "Let go of them anywhere on this window, as many as you like.".into(),
         button: "Choose files",
         goes: App::pick_cards,
-        later: false,
     }
 }
 
@@ -126,10 +123,7 @@ fn make() -> Way {
         title: "Make somebody up",
         about: "Talk it through with the Co‑Creator, and it writes the card.".into(),
         button: "Start talking",
-        goes: |app, tx| {
-            app.tell(Notice::new(&icons::SPARKLES, "The Co-Creator", "isn’t in this version yet"), tx.clock())
-        },
-        later: true,
+        goes: |app, tx| app.create_card(None, tx),
     }
 }
 
@@ -182,11 +176,7 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
     let theme = &app.look.theme;
     let (room, side) = ground(app);
     let from_3x = app.view.beginning.as_ref().and_then(|beginning| beginning.from_3x.as_ref());
-    let mut ways: Vec<Way> = from_3x.map(copy).into_iter().chain([tavern(), cards(), make()]).collect();
-    if room < WIDE {
-        // It says that it can't be gone yet, which needs no room of its own in a narrow window.
-        ways.retain(|way| !way.later);
-    }
+    let ways: Vec<Way> = from_3x.map(copy).into_iter().chain([tavern(), cards(), make()]).collect();
 
     let low = cx.window_height() < LOW;
     let title = if low || room < WIDE { 40.0 } else { 60.0 };
@@ -210,14 +200,16 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
         430.0
     };
     let tall = (cx.window_height() - taken).clamp(190.0, 640.0);
-    let shares: f32 = ways.iter().enumerate().map(|(n, _)| share(n, ways.len())).sum();
-    let each = (room - GAP * (ways.len() - 1) as f32) / shares;
     let many = ways.len();
+    let in_two = room < WIDE && many > 3;
+    let shares: f32 = ways.iter().enumerate().map(|(n, _)| share(n, many)).sum();
+    let each = (room - GAP * (many - 1) as f32) / shares;
     let ways = ways.into_iter().enumerate().map(|(n, one)| {
-        let wide = each * share(n, many);
-        way(app, one, [wide, tall], n == 0)
+        let size = if in_two { [(room - GAP) / 2.0, FLAT] } else { [each * share(n, many), tall] };
+        way(app, one, size, n == 0)
     });
-    let ways = row().key("ways").w(room).h(tall).mt(if low { 14.0 } else { 38.0 }).gap(GAP).children(ways);
+    let line = row().key("ways").w(room).mt(if low { 14.0 } else { 38.0 }).gap(GAP);
+    let ways = if in_two { line.flex_wrap().children(ways) } else { line.h(tall).children(ways) };
     let voice = voice(app, room).map(|voice| voice.mt(if low { 14.0 } else { 28.0 }));
     let foot = row().pin(Some(side), None, None, Some(if low { 8.0 } else { 22.0 })).h(44.0).child(version(app));
     let top = if low { ABOVE - 16.0 } else { ABOVE + 12.0 };
@@ -236,7 +228,7 @@ pub fn beside(app: &App, many: usize, wide: f32) -> Vec<El> {
 
 fn way(app: &App, way: Way, [wide, tall]: [f32; 2], first: bool) -> El {
     let theme = &app.look.theme;
-    let Way { key, tint, who, title, about, button, goes, later } = way;
+    let Way { key, tint, who, title, about, button, goes } = way;
     let light = tint.at(0.77, 0.15, 1.0);
     let who = icon(who, 310.0, light).mask_linear(PI, [(0.42, 1.0), (0.72, 0.0)]).opacity(0.5);
     let who = row().pin(Some(0.0), Some(26.0), Some(0.0), None).justify_center().child(who).inert();
@@ -244,15 +236,21 @@ fn way(app: &App, way: Way, [wide, tall]: [f32; 2], first: bool) -> El {
     // `beside` has as much of it as there is in the line, which is always enough.
     let roomy = tall == 0.0 || tall >= SHORT;
     let who = roomy.then_some(who);
-    let size = if first && roomy && wide > 260.0 { 34.0 } else { 26.0 };
+    let flat = tall == FLAT;
+    let size = match (flat, first && roomy && wide > 260.0) {
+        (true, _) => 21.0,
+        (false, true) => 34.0,
+        (false, false) => 26.0,
+    };
     let title = text(title).font(shown(size)).color(theme.text).wrap();
     let about = text(about.into_owned()).font(TextStyle { line_height: 21.75, ..body(15.0, 400.0) });
+    let high = if flat { 40.0 } else { 46.0 };
     let press = if first {
         row()
-            .h(46.0)
+            .h(high)
             .items_center()
             .px(20.0)
-            .radius(23.0)
+            .radius(high / 2.0)
             .fill(light)
             .hover_brightness(1.1)
             .hover_motion(QUICK, QUICK)
@@ -260,14 +258,13 @@ fn way(app: &App, way: Way, [wide, tall]: [f32; 2], first: bool) -> El {
             .label_static(button)
             .child(text(button).font(body(15.0, 600.0)).color(tint.at(0.2, 0.06, 1.0)).nowrap())
     } else {
-        pill(None, button, theme, 46.0).px(20.0)
+        pill(None, button, theme, high).px(20.0)
     };
     let press = press.key(button).on_press(goes);
-    let press = if later { press.opacity(0.5).cursor(Cursor::Default).help("Not in this version yet") } else { press };
     let words = col()
         .pin(Some(0.0), None, Some(0.0), Some(0.0))
-        .px(24.0)
-        .py(24.0)
+        .px(if flat { 18.0 } else { 24.0 })
+        .py(if flat { 16.0 } else { 24.0 })
         .gap(10.0)
         .child(title)
         .children(roomy.then(|| about.color(theme.soft).wrap().mb(8.0)))

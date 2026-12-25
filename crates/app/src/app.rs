@@ -63,6 +63,8 @@ pub struct App {
     pub window: Cell<f32>,
     /// How large everything was drawn, where 1 is as it was designed.
     pub zoomed: Cell<f32>,
+    /// The size last asked for, and with which command.
+    pub zooms: Option<(u64, f32)>,
     pub dates: RefCell<Dates>,
     /// Somebody asked their Mac to keep things still.
     pub still: Cell<bool>,
@@ -146,6 +148,7 @@ impl App {
             width: Cell::new(0.0),
             window: Cell::new(0.0),
             zoomed: Cell::new(1.0),
+            zooms: None,
             dates: RefCell::new(Dates::new(&Zoned::now(), None, true)),
             still: Cell::new(false),
             behind: Cell::new(false),
@@ -255,6 +258,7 @@ impl App {
         changed |= self.follow_change(tx);
         changed |= self.look_for_pictures();
         self.show_new_folder(tx);
+        self.follow_entry(tx);
         self.move_margin(tx);
         self.move_weather(tx);
         self.backdrop.poll() || changed

@@ -1,6 +1,6 @@
 //! What `--snap` and the tests draw: made-up chats, read by the real engine.
 
-mod creating;
+pub mod creating;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -327,6 +327,40 @@ pub const SCENES: &[Scene] = &[
     ("co-creator, model", |app| {
         creating::show(app, Some(sessions::LETTERS));
         app.popup = Some(Popup::Island(Pane::Model(Job::Cocreator)));
+    }),
+    ("co-creator, search", |app| {
+        creating::show(app, Some(sessions::LETTERS));
+        app.search(&mut Tx::default());
+    }),
+    ("co-creator, side chat", |app| {
+        creating::show(app, Some(sessions::LETTERS));
+        app.open_side(true, &mut Tx::default());
+    }),
+    ("co-creator, examples", |app| {
+        creating::show(app, Some(sessions::LETTERS));
+        app.open_learn(&mut Tx::default());
+    }),
+    ("co-creator, sets", |app| {
+        creating::show(app, Some(sessions::LETTERS));
+        app.open_learn(&mut Tx::default());
+        app.show_sets();
+    }),
+    ("co-creator, references", |app| {
+        creating::show(app, Some(sessions::EVENINGS));
+        app.open_learn(&mut Tx::default());
+    }),
+    ("co-creator, setup", |app| {
+        creating::show(app, Some(sessions::LETTERS));
+        app.open_setup(&mut Tx::default());
+    }),
+    ("co-creator, every session", |app| {
+        creating::show(app, Some(sessions::LETTERS));
+        app.open_setup(&mut Tx::default());
+        app.show_every_session();
+    }),
+    ("co-creator, commands", |app| {
+        creating::show(app, Some(sessions::LETTERS));
+        app.open_sheet(Popup::CreatorCommands, &mut Tx::default());
     }),
     ("welcome", |app| app.show(nobody(Some(64), true))),
     ("welcome without anything", |app| app.show(nobody(None, false))),
