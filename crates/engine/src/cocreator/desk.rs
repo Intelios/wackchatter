@@ -34,6 +34,15 @@ const IN_THE_WAY: &str = "Something newer changed the same words. Undo that firs
 /// Goes up when an older app couldn't read what this one writes.
 const VERSION: u32 = 1;
 
+/// Something a person gives a model to look at.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Given {
+    /// Whose reply it is, for whoever reads the conversation.
+    pub who: String,
+    /// All of it, as the model gets it.
+    pub text: String,
+}
+
 /// Something that happened in a session, as a line of its file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "entry", rename_all = "snake_case")]
@@ -74,7 +83,13 @@ pub enum Entry {
         references: Vec<String>,
     },
     /// What the person said.
-    Said { text: String, at: Timestamp },
+    Said {
+        text: String,
+        /// Something they gave along with it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        given: Option<Given>,
+        at: Timestamp,
+    },
     /// What the model said, and which tools it called.
     Reply {
         message: Message,
@@ -278,7 +293,8 @@ impl Now {
                 self.hear(text);
                 self.know(references);
             }
-            Entry::Said { text, .. } => self.hear(text),
+            Entry::Said { text, given: None, .. } => self.hear(text),
+            Entry::Said { text, given: Some(given), .. } => self.hear(&format!("{text}\n\n{}", given.text)),
             Entry::Reply { message, usage, .. } => {
                 self.messages.push(message.clone());
                 self.counted = usage.map(|usage| (usage, self.messages.len()));
@@ -434,6 +450,14 @@ impl Desk {
     }
 
     /// Everything the person said that still counts, oldest first.
+    /// What somebody gave along with what they said at this turn.
+    pub fn given(&self, turn: usize) -> Option<Given> {
+        match self.entries.get(self.turns().get(turn)?.said)? {
+            Entry::Said { given, .. } => given.clone(),
+            _ => None,
+        }
+    }
+
     pub fn turns(&self) -> &[Turn] {
         &self.now.thread.turns
     }
@@ -503,13 +527,18 @@ impl Desk {
 
     /// The person says something. The model answers when it is next run.
     pub fn say(&mut self, words: &str) -> Result<()> {
+        self.give(words, None)
+    }
+
+    /// The same, with something for the model to look at.
+    pub fn give(&mut self, words: &str, given: Option<Given>) -> Result<()> {
         self.free()?;
         if self.now.messages.is_empty() {
             self.show(None, 0, None)?
         } else {
             self.brief()?
         }
-        self.record(Entry::Said { text: words.trim().into(), at: Timestamp::now() })
+        self.record(Entry::Said { text: words.trim().into(), given, at: Timestamp::now() })
     }
 
     /// The person changes the draft by hand. The edit's number, if that changed anything.

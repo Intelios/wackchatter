@@ -8,7 +8,7 @@ use rune::{Cursor, El, Icon, Shadow, SurfaceFit, TextStyle, Tx, col, el, oklcha,
 use serde_json::Value;
 use wackchatter_engine::cocreator::Kind;
 use wackchatter_engine::session::{Face, Session, called};
-use wackchatter_engine::{Command, Work};
+use wackchatter_engine::{Command, Tune, Work};
 use wackchatter_story::draft::{Clash, Side};
 
 use super::Ground;
@@ -20,6 +20,7 @@ use crate::theme::{Theme, body, display};
 const TALL: f32 = 44.0;
 /// With less room than this it says less.
 const ROOMY: f32 = 560.0;
+const ROOMY_PRESET: f32 = 470.0;
 
 impl App {
     /// Puts the draft into the library, over what it came from or as something new.
@@ -39,7 +40,8 @@ impl super::Cocreator {
 
 pub fn view(app: &App, session: &Arc<Session>, ground: Ground) -> El {
     let theme = &app.look.theme;
-    let foot = row().key("foot").w_full().h(TALL).mt(16.0).items_center().gap(8.0);
+    let is_preset = session.kind == Kind::Preset;
+    let foot = row().key("foot").w_full().h(TALL).mt(if is_preset { 8.0 } else { 16.0 }).items_center().gap(8.0);
     if !session.clashes.is_empty() {
         return choosing(app, session, foot);
     }
@@ -51,23 +53,27 @@ pub fn view(app: &App, session: &Arc<Session>, ground: Ground) -> El {
         Work::Redo,
         theme,
     ));
-    let wide = ground.card >= ROOMY;
-    let note = text(note(session, wide)).font(TextStyle { line_height: 18.0, ..body(13.0, 400.0) });
+    let wide = ground.card >= if is_preset { ROOMY_PRESET } else { ROOMY };
+    let note = text(note(app, session, wide)).font(TextStyle { line_height: 18.0, ..body(13.0, 400.0) });
     let note = note.color(theme.muted).wrap().shrink().min_w(0.0).grow(1.0).px(6.0);
-    let foot = foot.child(note);
+    // Beside a preset the bench has some of the room, so what there is to say stands over the buttons.
+    let (above, foot) = if is_preset { (Some(note), foot.child(el().grow(1.0))) } else { (None, foot.child(note)) };
+    let whole = |foot: El| match above {
+        Some(note) => col().w_full().mt(12.0).child(row().w_full().min_h(18.0).child(note)).child(foot),
+        None => foot,
+    };
     let has_file = session.file.is_some();
     let done = has_file && session.changes == 0;
     if done {
-        let chat = (session.kind == Kind::Card).then(|| start_chat(session, theme)).flatten();
-        return foot.children(chat).child(saved(theme));
+        let next = if is_preset { use_it(app, session, theme) } else { start_chat(session, theme) };
+        return whole(foot.children(next).child(saved(theme)));
     }
     let nothing = !has_file && session.changes == 0;
     let copy = (has_file && wide).then(|| {
         let label = if session.kind == Kind::Card { "Save as a new character" } else { "Save as new" };
-        quiet(label, theme)
-            .border(0.0, theme.line)
-            .px(12.0)
-            .on_press(|app: &mut App, _: &mut Tx| app.save_session(Some(String::new())))
+        let button = quiet(label, theme);
+        let button = if is_preset { button } else { button.border(0.0, theme.line).px(12.0) };
+        button.on_press(|app: &mut App, _: &mut Tx| app.save_session(Some(String::new())))
     });
     let label = match (&session.file, session.kind) {
         (Some(_), _) if wide => format!("Save to {}", session.who.name),
@@ -78,16 +84,25 @@ pub fn view(app: &App, session: &Arc<Session>, ground: Ground) -> El {
     };
     let save = pill(&icons::CHECK, label, theme);
     let save = if busy || nothing {
-        off(save).help(if busy { "Once it is done writing" } else { "There is nothing on the card yet" })
+        let empty = if is_preset { "Nothing is written yet" } else { "There is nothing on the card yet" };
+        off(save).help(if busy { "Once it is done writing" } else { empty })
     } else {
         save.on_press(|app: &mut App, _: &mut Tx| app.save_session(None))
     };
-    foot.children(copy.map(|copy| if busy { off(copy) } else { copy })).child(save)
+    whole(foot.children(copy.map(|copy| if busy { off(copy) } else { copy })).child(save))
 }
 
 /// What there is to say about it.
-fn note(session: &Session, wide: bool) -> String {
+fn note(app: &App, session: &Session, wide: bool) -> String {
     let many = session.changes;
+    if let (Kind::Preset, Some(file), 1..) = (session.kind, &session.file, many) {
+        // The count is over the blocks. What somebody could wonder about is what their chats do meanwhile.
+        return if app.view.bench.name.as_deref() == Some(&**file) {
+            format!("Your chats use {file} as it was, until you save.")
+        } else {
+            format!("{file} stays as it was in your library, until you save.")
+        };
+    }
     let count = if many == 1 { "1 change".to_owned() } else { format!("{many} changes") };
     let is_card = session.kind == Kind::Card;
     match (&session.file, many) {
@@ -181,6 +196,13 @@ fn start_chat(session: &Session, theme: &Theme) -> Option<El> {
     let card = session.file.as_ref().filter(|_| session.saved)?.to_string();
     let chat = quiet("Start a chat", theme);
     Some(chat.on_press(move |app: &mut App, _: &mut Tx| app.send(Command::NewChat(card.clone()))))
+}
+
+/// Once the library has it, chats can be written with it, unless they are already.
+fn use_it(app: &App, session: &Session, theme: &Theme) -> Option<El> {
+    let name = session.file.as_ref().filter(|file| app.view.bench.name.as_ref() != Some(file))?.to_string();
+    let button = quiet("Use it in your chats", theme);
+    Some(button.on_press(move |app: &mut App, _: &mut Tx| app.send(Command::Preset(Tune::Pick(name.clone())))))
 }
 
 /// While somebody picks what to keep.

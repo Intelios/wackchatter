@@ -38,6 +38,10 @@ pub enum Popup {
     Folder(Arc<str>),
     /// Which card to work on with the Co-Creator.
     WhichCard,
+    /// Which preset to.
+    WhichPreset,
+    /// Who a preset is tried with next.
+    NewTest,
     /// How something should get onto a card that has none of it.
     Blank(&'static str),
 }

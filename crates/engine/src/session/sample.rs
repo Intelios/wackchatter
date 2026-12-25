@@ -5,9 +5,12 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 use wackchatter_library::Library;
+use wackchatter_story::chat::{self, Chat, Swipe};
 use wackchatter_story::draft::{Change, Draft};
+use wackchatter_story::js;
 use wackcore::{Block, Message, Role};
 
+use super::trials::{RAN, Setup, version};
 use crate::cocreator::{CARD, Desk, Kind, Result};
 
 /// Each of them, by its id. The first is about [`HESTER`], and the last thing in it is some of the card
@@ -218,19 +221,70 @@ fn ferryman(desk: &mut Desk) -> Result<()> {
 fn evenings(desk: &mut Desk) -> Result<()> {
     turn(
         desk,
-        "The replies are too long, and it keeps deciding what I do.",
+        "Every reply ends on a question. It’s like being interviewed.",
         vec![
             Says(
-                "Two things caused that. Nothing in the preset said whose turn it is to act, and the replies had no shape to end on.",
+                "Pacing never said where a reply may end, so I put that in. I also put “What will you do?” among the \
+                 worn-out phrases, and took the temperature down a little, as it liked to pile endings on top of each \
+                 other.",
             ),
             Calls(
-                "add_block",
-                json!({ "name": "Whose words are whose", "text": "Write what {{char}} does and says, and leave {{user}} to {{user}}. Stop as soon as they would want to answer." }),
+                "edit_block",
+                json!({
+                    "block": "Pacing",
+                    "old_text": "Keep the Pacing rules in mind above all else.",
+                    "new_text": "End where the scene has somewhere to go. That can be a look, a sound or a closed door. \
+                                 Ask {{user}} a question only when {{char}} wants to know."
+                }),
             ),
-            Calls("change_setting", json!({ "setting": "temperature", "value": 0.9 })),
-            Says("I left the length to that first block. A number would only cut a good reply short."),
+            Calls(
+                "edit_block",
+                json!({
+                    "block": "Worn-out Phrases",
+                    "old_text": "- Never a silence that hangs heavy. Rather what the person does with the cup in front of them.",
+                    "new_text": "- Never “What will you do?” or anything like it. Rather an end that leaves room for an answer.\n\
+                                 - Never a silence that hangs heavy. Rather what the person does with the cup in front of them."
+                }),
+            ),
+            Calls("change_setting", json!({ "setting": "temperature", "value": "0.9" })),
+            Calls(
+                "propose_test",
+                json!({
+                    "message": "I sit down across from her and say nothing.",
+                    "restart": false,
+                    "why": "With nothing to answer, it should let the silence stand.",
+                }),
+            ),
+            Says("I’ve left a test for you beside it. A flat line like that one is where it used to ask back."),
         ],
     )
+}
+
+/// What was tried on the bench: a flat line, answered by the preset as it was and as it is.
+fn bench(library: &Library, desk: &Desk) -> Result<String> {
+    const LAMP_KEEPER: &str = "Mira Vale.png";
+    let card = library.character(LAMP_KEEPER).map_err(|why| why.to_string())?;
+    let card = card.ok_or("The made-up library has no lamp keeper.")?.card;
+    let (first, later) = ("2026-10-05T19:20:00.000Z", "2026-10-05T19:21:00.000Z");
+    let mut chat = Chat::start(LAMP_KEEPER, &card, None, "off", (1_791_228_000_000, first));
+    let yours = Swipe::new("I put the lamp down. Nothing else.", later);
+    chat.messages.push(chat::Message::new("bench-1", "Sam", true, yours));
+    let take = |text: &str, with: &Draft| {
+        let mut take = Swipe::new(text, later);
+        take.set_extra(RAN, version(with));
+        take
+    };
+    let before = "Mira looks at the lamp, then at you, and the wind leans on the glass as if it wanted to be told as \
+                  well.\n\n\"You carried that up a hundred and twelve steps to put it on my table.\" She does not touch \
+                  it. \"So what will you do now? Go back down? Or tell me what you are really here for?\"";
+    let with = "Mira looks at the lamp, then at you. The wind leans on the glass.\n\nShe moves the second mug an inch \
+                towards your side of the table, and goes back to her sum.";
+    let mut reply = chat::Message::new("bench-2", card.name(), false, take(before, desk.base()));
+    reply.push(take(with, desk.draft()));
+    chat.messages.push(reply);
+    let setup = Setup { card: Some(LAMP_KEEPER.into()), ..Setup::default() };
+    let chat = js::parse(&chat.to_json()).map_err(|why| why.to_string())?;
+    Ok(js::stringify(&json!({ "at": 0, "dealt": [], "tests": [{ "setup": setup, "global": {}, "chat": chat }] })))
 }
 
 /// Adds them to a made-up library that has the village in it.
@@ -257,6 +311,10 @@ pub fn write(root: &Path) -> Result<()> {
         let own = if kind == Kind::Card { CARD.trim() } else { "" };
         let mut desk = Desk::create(&folder.journal(), kind, file, draft, own, Vec::new())?;
         play(&mut desk)?;
+        if kind == Kind::Preset {
+            let bench = bench(&library, &desk)?;
+            folder.write(&folder.tests(), &bench).map_err(|why| why.to_string())?;
+        }
     }
     Ok(())
 }

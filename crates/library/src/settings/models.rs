@@ -49,10 +49,12 @@ pub enum Job {
     Nexus,
     Cocreator,
     SideChat,
+    /// The chats a preset is tried in.
+    Bench,
 }
 
 impl Job {
-    pub const ALL: [Self; 5] = [Self::Chat, Self::Summary, Self::Nexus, Self::Cocreator, Self::SideChat];
+    pub const ALL: [Self; 6] = [Self::Chat, Self::Summary, Self::Nexus, Self::Cocreator, Self::SideChat, Self::Bench];
 
     fn key(self) -> &'static str {
         match self {
@@ -61,6 +63,7 @@ impl Job {
             Self::Nexus => "nexus",
             Self::Cocreator => "cocreator",
             Self::SideChat => "sideChat",
+            Self::Bench => "bench",
         }
     }
 
@@ -72,13 +75,14 @@ impl Job {
             Self::Nexus => "Nexus",
             Self::Cocreator => "Co-Creator",
             Self::SideChat => "side chat",
+            Self::Bench => "bench",
         }
     }
 
     /// Whether the chat's model does it when none is picked for it. Nexus spends where nobody looks,
     /// and the side chat never borrows another's: neither may quietly start to use the chat's.
     pub fn follows_chat(self) -> bool {
-        matches!(self, Self::Summary | Self::Cocreator)
+        matches!(self, Self::Summary | Self::Cocreator | Self::Bench)
     }
 }
 

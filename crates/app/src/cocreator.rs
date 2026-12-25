@@ -19,7 +19,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use rune::{Cx, El, FileDialogOptions, Key, KeyEvent, TextEdit, Tx, col, el, row};
+use rune::{Cx, El, FileDialogOptions, Key, KeyEvent, TextEdit, TextStyle, Tx, col, el, row, text};
 use serde_json::Value;
 use wackchatter_engine::cocreator::Kind;
 use wackchatter_engine::session::{Session, Talk};
@@ -31,6 +31,7 @@ use crate::app::App;
 use crate::controls::few;
 use crate::island::Notice;
 use crate::margin::glides;
+use crate::theme::{Theme, display};
 
 #[cfg(any(debug_assertions, test))]
 pub use self::card::cuts;
@@ -51,6 +52,23 @@ const WIDEST: f32 = 1560.0;
 /// With less room than this there is only one of the two, and a switch over it.
 const BOTH: f32 = 860.0;
 const SWITCH: f32 = 46.0;
+/// With this much there is room for the bench beside a preset as well.
+const ALL_THREE: f32 = 1_200.0;
+/// Between those, how wide the two at the sides are, and the share of the page they take.
+const NEAR: f32 = 24.0;
+const TALK_OF_THREE: ([f32; 2], f32) = ([330.0, 430.0], 0.262);
+const BENCH: ([f32; 2], f32) = ([340.0, 460.0], 0.284);
+/// The line over a preset and over the bench.
+const HEADING: f32 = 30.0;
+
+/// What is in front where not all of it has room.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Front {
+    #[default]
+    Talk,
+    Draft,
+    Bench,
+}
 
 /// What somebody has open here, and what they type.
 #[derive(Default)]
@@ -88,8 +106,17 @@ pub struct Cocreator {
     rewords: Option<(usize, TextEdit)>,
     /// Thoughts that are unfolded, by their line and their place in it.
     unfolded: HashSet<(usize, usize)>,
-    /// The card is in front, where there is no room for both.
-    card_first: bool,
+    front: Front,
+    /// Which sessions are listed: about cards, about presets, or all of them.
+    only: Option<Kind>,
+    /// The block of a preset that is open, and the last one a model began to write in.
+    block: Option<Arc<str>>,
+    pen: Option<Arc<str>>,
+    /// The block that was on screen when somebody last looked, and whether what was changed in it still
+    /// has to come into view.
+    shown: Option<String>,
+    brings: bool,
+    bench: bench::State,
     /// What is typed to find a card, and as another tag.
     seek: TextEdit,
     tag: TextEdit,
@@ -107,6 +134,8 @@ enum Armed {
     /// Takes something out of the draft.
     Place(Arc<str>),
     Face,
+    /// Takes a chat off the bench.
+    Trial(usize),
 }
 
 impl Cocreator {
@@ -126,6 +155,7 @@ impl Cocreator {
             left: std::mem::take(&mut self.left),
             seek: std::mem::take(&mut self.seek),
             width: self.width.clone(),
+            only: self.only,
             ..Self::default()
         };
     }
@@ -145,6 +175,12 @@ impl App {
 
     /// Goes to the list of sessions, wherever somebody is.
     pub fn show_sessions(&mut self, tx: &mut Tx) {
+        self.list_sessions(None, tx);
+    }
+
+    /// The same for one kind of them.
+    pub fn list_sessions(&mut self, only: Option<Kind>, tx: &mut Tx) {
+        self.cocreator.only = only;
         self.come_to_cocreator(tx);
         if self.view.session.is_some() {
             self.cocreator.came = self.order(Command::Sessions(Sit::Leave));
@@ -170,6 +206,12 @@ impl App {
     pub fn create_card(&mut self, card: Option<String>, tx: &mut Tx) {
         self.come_to_cocreator(tx);
         self.cocreator.came = self.order(Command::Sessions(Sit::Card(card)));
+    }
+
+    /// Begins a session about a preset.
+    pub fn work_on_preset(&mut self, name: String, tx: &mut Tx) {
+        self.come_to_cocreator(tx);
+        self.cocreator.came = self.order(Command::Sessions(Sit::Preset(name)));
     }
 
     pub fn open_session(&mut self, id: &str, tx: &mut Tx) {
@@ -220,6 +262,9 @@ impl App {
         if self.heard(self.cocreator.sent) {
             self.follow_draft(&session);
         }
+        self.follow_pen(&session);
+        self.come_to_change(&session);
+        self.tend_bench(&session);
         let busy = session.live.is_some();
         let asked =
             |turn: usize| session.talk.iter().any(|talk| matches!(talk, Talk::You { turn: n, .. } if *n == turn));
@@ -282,37 +327,55 @@ struct Ground {
     side: f32,
     talk: f32,
     card: f32,
+    /// The bench, which only a preset has.
+    bench: f32,
+    gap: f32,
     /// What is above them: the island, and the switch between the two where there is one.
     above: f32,
 }
 
 impl Ground {
-    fn of(room: f32, card_first: bool) -> Self {
+    fn of(kind: Kind, room: f32, front: Front) -> Self {
         let side = if room < BOTH { SIDE[1] } else { SIDE[0] };
         let width = room - 2.0 * side;
+        let nothing = Self { side, talk: 0.0, card: 0.0, bench: 0.0, gap: 0.0, above: ABOVE };
         if room < BOTH {
-            let (talk, card) = if card_first { (0.0, width) } else { (width, 0.0) };
-            return Self { side, talk, card, above: ABOVE + SWITCH };
+            let above = ABOVE + SWITCH;
+            return match front {
+                Front::Bench if kind == Kind::Preset => Self { bench: width, above, ..nothing },
+                Front::Talk => Self { talk: width, above, ..nothing },
+                _ => Self { card: width, above, ..nothing },
+            };
+        }
+        if kind == Kind::Preset && room >= ALL_THREE {
+            // Three of them have more to say than two.
+            let all = width.min(WIDEST + BENCH.0[1]);
+            let share = |([least, most], share): ([f32; 2], f32)| (all * share).clamp(least, most);
+            let (talk, bench) = (share(TALK_OF_THREE), share(BENCH));
+            let card = all - talk - bench - 2.0 * NEAR;
+            return Self { side: side + (width - all) / 2.0, talk, card, bench, gap: NEAR, above: ABOVE };
         }
         let all = width.min(WIDEST);
         let talk = (all * SHARE).clamp(TALK[1], TALK[0]);
-        Self { side: side + (width - all) / 2.0, talk, card: all - talk - BETWEEN, above: ABOVE }
+        let gap = if kind == Kind::Preset { NEAR } else { BETWEEN };
+        let rest = all - talk - gap;
+        let (card, bench) = if kind == Kind::Preset && front == Front::Bench { (0.0, rest) } else { (rest, 0.0) };
+        Self { side: side + (width - all) / 2.0, talk, card, bench, gap, above: ABOVE }
     }
 }
 
 pub fn view(app: &App, cx: &Cx<App>) -> El {
     let page = match app.session() {
-        Some(session) if session.kind == Kind::Card => about_a_card(app, session, cx).key("session"),
-        Some(session) => about_a_card(app, session, cx).key("session"),
+        Some(session) => at_work(app, session, cx).key("session"),
         None => start::view(app).key("sessions"),
     };
     glides(col().w_full().h_full().child(page), &app.margin.home)
 }
 
-fn about_a_card(app: &App, session: &Arc<Session>, cx: &Cx<App>) -> El {
+fn at_work(app: &App, session: &Arc<Session>, cx: &Cx<App>) -> El {
     let (_, room) = app.margin.room(cx.window_width());
     let tall = cx.window_height();
-    let ground = Ground::of(room, app.cocreator.card_first);
+    let ground = Ground::of(session.kind, room, app.cocreator.front);
     app.cocreator.width.set(ground.talk);
     let talk = (ground.talk > 0.0).then(|| {
         let talk = col().key("conversation").w(ground.talk).h_full().pb(BELOW);
@@ -320,17 +383,32 @@ fn about_a_card(app: &App, session: &Arc<Session>, cx: &Cx<App>) -> El {
     });
     let card = (ground.card > 0.0).then(|| {
         let card = col().key("card").w(ground.card).h_full().pt(ground.above).pb(BELOW);
-        card.child(card::view(app, session, ground.card)).child(keep::view(app, session, ground))
+        let inside = match session.kind {
+            Kind::Card => card::view(app, session, ground.card),
+            Kind::Preset => preset::view(app, session, ground),
+        };
+        card.child(inside).child(keep::view(app, session, ground))
     });
-    let both = row().w_full().h_full().px(ground.side).gap(BETWEEN).children(talk).children(card);
-    let one = ground.talk == 0.0 || ground.card == 0.0;
-    let switch = one.then(|| {
-        let first = app.cocreator.card_first;
-        let sides = [("Conversation", !first), ("The card", first)];
-        let switch = few("What is shown", sides, &app.look.theme, |app, at, _| app.cocreator.card_first = at == 1);
+    let bench = (ground.bench > 0.0).then(|| bench::view(app, session, ground, tall));
+    let both = row().w_full().h_full().px(ground.side).gap(ground.gap).children(talk).children(card).children(bench);
+    let switch = (room < BOTH).then(|| {
+        let front = app.cocreator.front;
+        let is_card = session.kind == Kind::Card;
+        let draft = if is_card { "The card" } else { "The preset" };
+        let sides = [("Conversation", Front::Talk), (draft, Front::Draft), ("Bench", Front::Bench)];
+        let sides = sides.into_iter().take(if is_card { 2 } else { 3 }).map(|(name, side)| (name, side == front));
+        let switch = few("What is shown", sides, &app.look.theme, |app, at, _| {
+            app.cocreator.front = [Front::Talk, Front::Draft, Front::Bench][at];
+        });
         row().key("switch").pin(Some(0.0), Some(ABOVE - 6.0), Some(0.0), None).justify_center().child(switch)
     });
     el().w_full().h_full().children(switch.map(|switch| switch.paint_order(1))).child(both)
+}
+
+/// The name over a part of the page.
+fn heading(name: &'static str, theme: &Theme) -> El {
+    let font = TextStyle { tracking: -0.3, line_height: 24.0, ..display(20.0, 750.0) };
+    text(name).font(font).color(theme.text).nowrap()
 }
 
 /// What lies over the page.

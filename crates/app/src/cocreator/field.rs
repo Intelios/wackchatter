@@ -6,10 +6,12 @@ use std::sync::Arc;
 
 use rune::text::{InlineAlign, InlineBox};
 use rune::{
-    Beat, Color, Cursor, El, LoopSpec, Sequence, Span, TextEdit, TextStyle, Tx, col, el, rich, row, text, text_input,
+    Beat, Color, Cursor, El, LoopSpec, Sequence, Span, TextEdit, TextHighlight, TextStyle, Tx, col, el, rich, row,
+    text, text_input,
 };
 use serde_json::Value;
 use wackchatter_engine::Work;
+use wackchatter_engine::cocreator::Kind;
 use wackchatter_engine::session::{Lit, Session, Writing};
 use wackchatter_story::ink::{Ink, ink};
 use wackchatter_story::lore;
@@ -64,6 +66,10 @@ fn read(typed: &str, place: &str) -> Value {
 /// The places of a draft that somebody writes in.
 fn places(session: &Session) -> Vec<String> {
     let draft = &session.draft;
+    if session.kind == Kind::Preset {
+        let blocks = draft.list("prompts").into_iter();
+        return blocks.flat_map(|id| ["name", "content"].map(|part| format!("prompt/{id}/{part}"))).collect();
+    }
     let fields = [
         "name",
         "description",
@@ -119,7 +125,18 @@ impl App {
     }
 }
 
+/// Whether nothing of what stood there before is gone.
+fn nothing_gone(lit: Option<&Lit>) -> bool {
+    lit.is_none_or(|lit| lit.is_new() || !lit.bits.iter().any(|(bit, _)| *bit == Bit::Gone))
+}
+
 impl Cocreator {
+    /// Whether a changed text shows what stood there before as well. A block of a preset does until
+    /// somebody hides it: how it was put is what a change to it is about.
+    fn shows_before(&self, kind: Kind, place: &str) -> bool {
+        self.before.contains(place) != (kind == Kind::Preset)
+    }
+
     /// As if somebody had asked for what stood there before.
     #[cfg(any(debug_assertions, test))]
     pub fn show_before(&mut self, place: &str) {
@@ -240,13 +257,28 @@ pub fn words(app: &App, session: &Session, place: &str, label: &str, font: TextS
     }
     let lit = session.marks.iter().find(|lit| *lit.place == *place);
     let state = &app.cocreator;
-    if let Some(lit) = lit.filter(|lit| state.before.contains(place) && !lit.edits.is_empty()) {
+    let shows = state.shows_before(session.kind, place) && !(session.kind == Kind::Preset && nothing_gone(lit));
+    // Whoever writes in it has only what is there.
+    let shows = shows && state.writing.as_deref() != Some(place);
+    if let Some(lit) = lit.filter(|lit| shows && !lit.edits.is_empty()) {
         let (all, gone, new) = both(lit, session.draft.text(place));
+        let first = gone.iter().chain(&new).min_by_key(|at| at.start).cloned();
         let mut spans = colors(&all, new.into_iter(), theme);
         spans.extend(gone.iter().map(|at| Span::new(at.start, at.end).color(theme.faint)));
         let struck = gone.iter().map(|at| (at.start, at.end, Some(theme.danger)));
         let words = rich(all, spans).strikes(struck).span_radius(5.0);
-        return selectable(words.font(font).color(theme.text).wrap().wrap_anywhere().w_full(), theme);
+        let words = words.font(font).color(theme.text).wrap().wrap_anywhere().w_full();
+        let words = selectable(words.text_highlights(first.map(change_at)), theme).key(MARKED);
+        let place: Arc<str> = place.into();
+        return el().w_full().cursor(Cursor::Text).role("group").child(words).on_press(
+            move |_: &mut App, tx: &mut Tx| {
+                let Some(point) = tx.press_point() else { return };
+                let place = Arc::clone(&place);
+                tx.text_offset_at(MARKED, point.window_x, point.window_y, move |app: &mut App, at, tx| {
+                    app.write_in(&place, at, tx);
+                });
+            },
+        );
     }
     let nothing = TextEdit::default();
     let edit = state.fields.get(place).unwrap_or(&nothing);
@@ -260,6 +292,7 @@ pub fn words(app: &App, session: &Session, place: &str, label: &str, font: TextS
         .placeholder(hint, theme.faint)
         .caret(theme.accent, theme.selection)
         .spans(colors(&edit.text, news(lit, &edit.text), theme))
+        .text_highlights(news(lit, &edit.text).next().map(change_at))
         .span_radius(5.0)
         .spellcheck(theme.spells)
         .return_inserts_newline(true)
@@ -278,12 +311,59 @@ pub fn words(app: &App, session: &Session, place: &str, label: &str, font: TextS
         })
 }
 
+/// What scrolls to the first of what was changed in a text, and what a text with its marks is called.
+pub const CHANGE: &str = "the change";
+const MARKED: &str = "marked words";
+
+/// Something to scroll to where a change begins. There is nothing of it to see.
+fn change_at(at: Range<usize>) -> TextHighlight {
+    TextHighlight::new(at, Color::TRANSPARENT).key(CHANGE)
+}
+
+/// Where a place in a text with its marks is in the text as it stands. What is gone comes to where it was.
+fn without_marks(lit: &Lit, now: &str, at: usize) -> usize {
+    let before = lit.before.as_str().unwrap_or_default();
+    let (mut seen, mut place) = (0, 0);
+    for (bit, range) in lit.bits.iter() {
+        let from = if *bit == Bit::Gone { before } else { now };
+        let Some(words) = from.get(range.clone()) else { continue };
+        let long = words.len() + usize::from(*bit == Bit::Gone && !words.ends_with(char::is_whitespace));
+        if at < seen + long {
+            return if *bit == Bit::Gone { place } else { range.start + (at - seen) };
+        }
+        seen += long;
+        if *bit != Bit::Gone {
+            place = range.end;
+        }
+    }
+    now.len()
+}
+
+impl App {
+    /// Has somebody write in a text that shows what was changed, from where they pressed.
+    fn write_in(&mut self, place: &Arc<str>, at: Option<usize>, tx: &mut Tx) {
+        let Some(session) = self.session().cloned() else { return };
+        let lit = session.marks.iter().find(|lit| *lit.place == **place);
+        let now = session.draft.text(place);
+        let at = at.zip(lit).map(|(at, lit)| without_marks(lit, now, at));
+        if let Some((edit, at)) = self.cocreator.fields.get_mut(place).zip(at)
+            && edit.text.is_char_boundary(at)
+        {
+            edit.set_selection(at, at);
+        }
+        self.cocreator.writing = Some(Arc::clone(place));
+        tx.focus_when_shown(key(place), false);
+    }
+}
+
 /// A text while a model writes it, with what it is to take the place of under it.
 fn arriving(says: &str, writing: &Writing, font: TextStyle, still: bool, theme: &Theme) -> El {
     let new = writing.bits.iter().filter(|(bit, at)| *bit == Bit::New && says.get(at.clone()).is_some());
     let new: Vec<Range<usize>> = new.map(|(_, at)| at.clone()).collect();
     let end = new.last().map_or(says.len(), |at| at.end);
+    let last = new.last().cloned();
     let words = rich(says, colors(says, new.into_iter(), theme)).span_radius(5.0);
+    let words = words.text_highlights(last.map(change_at));
     let words = words.font(font).color(theme.text).wrap().wrap_anywhere().w_full();
     let glow = rune::Shadow { blur: 14.0, color: theme.accent, ..rune::Shadow::default() };
     let caret = el().w(9.0).h(19.0).radius(3.0).fill(theme.accent).box_shadow(glow);
@@ -412,7 +492,8 @@ pub fn marks(app: &App, touched: &Touched, place: &str, see: See, width: f32) ->
         pill(&icons::UNDO, "Undo", &touched.edits, Work::TakeBack)
     };
     let shown = (see != See::No && !touched.edits.is_empty()).then(|| {
-        let on = app.cocreator.before.contains(place);
+        let kind = app.session().map_or(Kind::Card, |session| session.kind);
+        let on = app.cocreator.shows_before(kind, place);
         let label = if on { "Hide before" } else { "Show before" };
         let sign = if on { &icons::EYE_OFF } else { &icons::EYE };
         let place: Arc<str> = place.into();

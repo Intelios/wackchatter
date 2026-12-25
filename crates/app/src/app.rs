@@ -252,6 +252,7 @@ impl App {
         changed |= self.move_island(tx);
         changed |= self.follow_find(tx);
         changed |= self.follow_inspect(tx);
+        changed |= self.follow_change(tx);
         changed |= self.look_for_pictures();
         self.show_new_folder(tx);
         self.move_margin(tx);

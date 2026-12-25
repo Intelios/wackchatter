@@ -10,6 +10,8 @@ use wackchatter_story::chat::{Chat, Message, Place, Sender};
 use wackchatter_story::js;
 use wackchatter_story::lore::{Book, Owner};
 use wackchatter_story::palette::{Choice, SpeakerColors};
+use wackchatter_story::prompt::Kind;
+use wackchatter_story::random::Random;
 use wackchatter_story::regex::{Patterns, Script};
 use wackchatter_story::scene::Scene;
 use wackchatter_story::snippets::Snippet;
@@ -294,6 +296,30 @@ impl Open {
             self.rows = rows;
         }
         self.arrange();
+    }
+
+    /// Makes room for a reply. `false` when there is nothing to take again or to carry on.
+    pub fn begin(&mut self, kind: Kind, now: i64) -> bool {
+        // Another take of what isn't there is a new reply.
+        let Some((asked, _)) = kind.basis(&self.chat.messages) else { return false };
+        let last = self.chat.messages.last();
+        let id = || Random::new().uuid();
+        let place = match (asked, last) {
+            (Kind::Impersonate, _) => None,
+            (Kind::Swipe, Some(last)) => Some(Place::Take { message: last.id.clone() }),
+            (Kind::Regenerate, Some(last)) => Some(Place::Instead { message: last.id.clone(), id: id() }),
+            (Kind::Continue, Some(last)) => Some(Place::Further { message: last.id.clone() }),
+            _ => Some(Place::New { id: id(), name: self.scene.environment.character.clone() }),
+        };
+        let before = match (asked, last) {
+            (Kind::Continue, Some(last)) => last.text().to_owned(),
+            _ => String::new(),
+        };
+        self.trouble = None;
+        self.reply = Some(Writing::new(asked, place, before, now));
+        self.arrange();
+        self.hear();
+        true
     }
 
     /// Leaves out the row whose place a reply is taking.

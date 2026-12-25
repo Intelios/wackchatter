@@ -18,6 +18,7 @@ use wackchatter_story::preset::Preset;
 use wackchatter_story::random::Random;
 use wackchatter_story::tokens::Counter;
 
+use super::trials::Bench;
 use super::{Picked, Service, State, Step, now, saving};
 use crate::cocreator::{self, CARD, Desk, Ending, Event, Kind, Reference, Room, Writer};
 use crate::ledger::{Used, Whose};
@@ -25,6 +26,7 @@ use crate::model::{Model, Outgoing};
 use crate::open::character;
 use crate::people::Person;
 use crate::reply::{Arrived, BEAT, Sent, next};
+use crate::session::trials::Try;
 use crate::session::{self, About, Drafting, Face, Lit, Session, SessionLine, Talk, Writing};
 use crate::transcript::Again;
 
@@ -32,6 +34,8 @@ use crate::transcript::Again;
 const BREATH: Duration = Duration::from_millis(1_500);
 /// Where a session remembers which picture the card had when it was given another.
 const OVER: &str = "faceOver";
+/// What is said to the Co-Creator with a reply when somebody says nothing about it.
+const NOTHING_SAID: &str = "Look at this reply from the bench. How did the draft do?";
 pub(super) const NAMELESS: &str = "Untitled Character";
 
 /// What can be done with the sessions.
@@ -69,6 +73,8 @@ pub enum Work {
     Take(usize),
     /// Have it go on with a reply that was cut short.
     GoOn,
+    /// Try the preset out.
+    Try(Try),
     /// Have a summary take the place of what was said so far.
     SumUp,
     Stop,
@@ -106,8 +112,9 @@ pub enum Work {
 /// A session that is open here.
 pub(super) struct Sitting {
     pub id: String,
-    folder: SessionFolder,
+    pub folder: SessionFolder,
     desk: Arc<Mutex<Desk>>,
+    pub bench: Bench,
     run: Option<Run>,
     typed: Option<Typed>,
     trouble: Option<Arc<str>>,
@@ -225,12 +232,12 @@ impl Now {
 }
 
 impl Sitting {
-    fn desk(&self) -> MutexGuard<'_, Desk> {
+    pub fn desk(&self) -> MutexGuard<'_, Desk> {
         lock(&self.desk)
     }
 
     /// The draft with whatever is just being typed.
-    fn draft(&self, desk: &Desk) -> Draft {
+    pub fn draft(&self, desk: &Desk) -> Draft {
         let mut draft = desk.draft().clone();
         if let Some(typed) = &self.typed {
             draft.insist(&typed.change);
@@ -355,7 +362,7 @@ impl Service {
         self.sittings.iter().position(|sitting| sitting.id == id)
     }
 
-    fn at_sitting(&self, at: usize) -> bool {
+    pub(super) fn at_sitting(&self, at: usize) -> bool {
         self.seated.as_ref() == Some(&self.sittings[at].id)
     }
 
@@ -410,6 +417,7 @@ impl Service {
             Sit::Leave => self.leave()?,
             Sit::Delete(id) => {
                 if let Some(at) = self.sitting(&id) {
+                    self.stop_trials(at);
                     self.stop_run(at);
                     self.sittings.remove(at);
                 }
@@ -443,8 +451,10 @@ impl Service {
     }
 
     fn seat(&mut self, folder: SessionFolder, desk: Desk) {
+        let bench = if desk.kind() == Kind::Preset { self.set_up_bench(&folder) } else { Bench::default() };
         self.sittings.push(Sitting {
             id: folder.id.clone(),
+            bench,
             folder,
             desk: Arc::new(Mutex::new(desk)),
             run: None,
@@ -483,7 +493,7 @@ impl Service {
         }
         self.settle_typed(true);
         self.note_sessions();
-        self.sittings.retain(|sitting| sitting.run.is_some() || sitting.unseen);
+        self.sittings.retain(|sitting| sitting.run.is_some() || sitting.bench.is_busy() || sitting.unseen);
         self.show_session();
         self.list_sessions()
     }
@@ -514,6 +524,17 @@ impl Service {
                 self.sittings[at].trouble = Some(why.into());
             }
         }
+        let work = match work {
+            Work::Try(what @ Try::Give { .. }) => Work::Try(what),
+            Work::Try(what) => {
+                if let Err(why) = self.try_out(at, what) {
+                    self.sittings[at].trouble = Some(why.into());
+                }
+                self.show_session();
+                return Ok(());
+            }
+            work => work,
+        };
         let sitting = &mut self.sittings[at];
         sitting.trouble = None;
         if !matches!(work, Work::Save { .. } | Work::Set { .. }) {
@@ -536,8 +557,18 @@ impl Service {
             Work::Reword { turn, text } => {
                 goes_on = true;
                 let mut desk = lock(&sitting.desk);
-                desk.back(turn).and_then(|stayed| desk.say(js::trim(&text)).map(|()| left(stayed)))
+                let given = desk.given(turn);
+                desk.back(turn).and_then(|stayed| desk.give(js::trim(&text), given).map(|()| left(stayed)))
             }
+            Work::Try(Try::Give { note, with }) if sitting.run.is_none() => match self.hand_over(at, with) {
+                Some(given) => {
+                    goes_on = true;
+                    let note = if js::trim(&note).is_empty() { NOTHING_SAID } else { js::trim(&note) };
+                    self.sittings[at].desk().give(note, Some(given)).map(|()| None)
+                }
+                None => Ok(None),
+            },
+            Work::Try(_) => Ok(None),
             Work::Back(turn) => sitting.desk().back(turn).map(left),
             Work::Answer => {
                 goes_on = true;
@@ -877,6 +908,7 @@ impl Service {
     pub(super) fn close_sessions(&mut self) {
         self.settle_typed(true);
         for at in 0..self.sittings.len() {
+            self.stop_trials(at);
             self.stop_run(at);
             // A call that nobody answered is answered when the session is opened again.
         }
@@ -949,8 +981,7 @@ impl Service {
         };
         let person = file.and_then(|file| stock.people.iter().find(|person| *person.card == *file));
         let own = folder.face().map(|path| Face { changed: changed(&path), path });
-        let theirs = |person: &Arc<Person>| Face { path: person.facts.path.clone(), changed: person.facts.modified };
-        let face = own.or_else(|| person.map(theirs));
+        let face = own.or_else(|| person.map(|person| face_of(person)));
         let portrait = face.as_ref().and_then(|face| self.portraits.get(std::slice::from_ref(&face.path)).pop()?);
         let face = face.filter(|_| portrait.is_some()).map(Arc::new);
         (character(file.unwrap_or_default(), title, portrait, &stock.shelf.settings), face)
@@ -965,6 +996,7 @@ impl Service {
 
     fn session(&mut self, at: usize) -> Option<Session> {
         let picked = self.session_model(at);
+        let trials = self.show_bench_of(at);
         let drawn = self.draw_session(at, picked.as_ref());
         let sitting = &self.sittings[at];
         let desk = sitting.desk();
@@ -1004,6 +1036,7 @@ impl Service {
             room: Room { holds: drawn.window, ..desk.room() },
             cached: desk.cached(),
             can_fold: desk.can_fold(),
+            trials,
             set: Arc::new(desk.settings().clone()),
             draft,
         })
@@ -1038,7 +1071,7 @@ impl Service {
             talk: session::talk(&desk, name).into(),
             changes: session::changes(desk.kind(), desk.base(), &draft),
             always: (counter.text(&session::always(&draft)), counter.text(&session::always(&before))),
-            weighs: session::weighs(&draft, |text| counter.text(text)).into(),
+            weighs: session::weighs(desk.kind(), &draft, |text| counter.text(text)).into(),
             marks: marks.into(),
             base: Arc::new(desk.base().clone()),
             window,
@@ -1048,6 +1081,11 @@ impl Service {
         sitting.drawn = Some((marker, drawn.clone()));
         drawn
     }
+}
+
+/// Where somebody's picture is.
+pub(super) fn face_of(person: &Person) -> Face {
+    Face { path: person.facts.path.clone(), changed: person.facts.modified }
 }
 
 /// What a model is at, and what that does to the draft so far.

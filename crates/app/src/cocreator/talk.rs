@@ -190,12 +190,14 @@ fn build(app: &App, at: usize) -> El {
     let whole = |inside: El| col().w(width).pt(above).child(inside);
     let look = (app.look.revision, width.to_bits(), stance.last, stance.busy);
     match session.talk.get(at) {
-        Some(Talk::You { turn, line, text, .. }) => {
+        Some(Talk::You { turn, line, text, given, .. }) => {
             if let Some((_, edit)) = state.rewords.as_ref().filter(|(at, _)| at == turn) {
                 return whole(rewording(edit, theme));
             }
             let armed = state.armed == Some(Armed::Back(*turn));
-            let row = memo(format!("you {line}"), (look, armed), || yours(text, *turn, armed, &stance, theme));
+            let row = memo(format!("you {line}"), (look, armed), || {
+                yours(text, given.as_deref(), *turn, armed, &stance, theme)
+            });
             whole(row)
         }
         Some(Talk::Them(said)) => {
@@ -269,7 +271,7 @@ fn bubble(theme: &Theme) -> rune::Color {
 }
 
 /// What you said, on the right.
-fn yours(words: &Arc<str>, turn: usize, armed: bool, stance: &Stance, theme: &Theme) -> El {
+fn yours(words: &Arc<str>, given: Option<&str>, turn: usize, armed: bool, stance: &Stance, theme: &Theme) -> El {
     let said = selectable(text(&**words).font(PROSE).color(theme.text).wrap().wrap_anywhere(), theme);
     let said = said.max_w(stance.width * YOURS - 2.0 * BUBBLE[0]);
     let said = el().px(BUBBLE[0]).py(BUBBLE[1]).radius(18.0).fill(bubble(theme)).child(said);
@@ -303,7 +305,13 @@ fn yours(words: &Arc<str>, turn: usize, armed: bool, stance: &Stance, theme: &Th
     });
     let tools = tools(stance.last && !stance.busy).children(ask).child(unless_busy(edit)).child(copy);
     let tools = tools.child(unless_busy(back)).mt(3.0);
-    col().w_full().items_end().hover_group().child(said).child(tools)
+    // What came along from the bench is only named. It can be read there.
+    let along = given.map(|who| {
+        let words = text(format!("With {who}’s reply from the bench")).font(body(12.5, 400.0)).color(theme.faint);
+        let sign = icon(&icons::PLAY, 12.0, theme.faint);
+        row().items_center().gap(6.0).mt(6.0).child(sign).child(words.truncate().shrink().min_w(0.0))
+    });
+    col().w_full().items_end().hover_group().child(said).children(along).child(tools)
 }
 
 /// The same while somebody puts it another way.

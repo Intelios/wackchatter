@@ -78,7 +78,7 @@ impl Editor {
 }
 
 /// Where what the app fills in comes from.
-fn source(id: &str) -> &'static str {
+pub fn source(id: &str) -> &'static str {
     match id {
         "chatHistory" => "the chat’s messages, newest kept first",
         "worldInfoBefore" => "lore that fires before the card",

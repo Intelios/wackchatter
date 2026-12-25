@@ -24,6 +24,10 @@ pub fn show(app: &mut App, open: Option<&str>) {
     if let Some(session) = &mut view.session {
         let session = Arc::make_mut(session);
         session.model.clone_from(&opus);
+        if let Some(trials) = &mut session.trials {
+            let trials = Arc::make_mut(trials);
+            (trials.model, trials.blocked) = (opus.clone(), None);
+        }
         // As far as somebody gets in an hour with a large card.
         session.room = Room { used: 61_400, fixed: 9_800, summary: 0, holds: Some(200_000) };
         let share = |cached| Prompt { prompt: 61_400, cached };

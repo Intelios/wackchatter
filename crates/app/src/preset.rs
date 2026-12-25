@@ -16,7 +16,7 @@ use wackchatter_engine::{Command, Tune};
 use wackchatter_story::draft::{Draft, Part, SETTINGS, Setting};
 
 use self::prompt::Editor;
-pub use self::prompt::over;
+pub use self::prompt::{over, source};
 use crate::app::App;
 use crate::choice::{Choices, opens};
 use crate::controls::{self, QUICK, follow_number, hint, refill, scrolls};

@@ -255,8 +255,10 @@ impl Real {
 
     /// What a field reads that is written into by hand.
     pub fn reads(&self, field: &str) -> String {
+        // A place in a draft has slashes of its own, which Rune writes in another way.
+        let name = |path: &str| path.rsplit('/').next().map(|name| name.trim_start_matches("#!").replace("%2F", "/"));
         let elements = self.window.elements();
-        let field = elements.iter().find(|one| one.path.rsplit('/').next() == Some(field)).expect("a field");
+        let field = elements.iter().find(|one| name(&one.path).as_deref() == Some(field)).expect("a field");
         field.text.clone().unwrap_or_default()
     }
 

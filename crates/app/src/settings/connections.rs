@@ -296,6 +296,7 @@ fn serves(source: &Source, theme: &Theme) -> El {
         Job::Nexus => "memory",
         Job::Cocreator => "co-creator",
         Job::SideChat => "side chat",
+        Job::Bench => "bench",
     });
     let mut chips: Vec<El> = jobs.map(|job| chip(job, theme.accent, theme.accent_soft)).collect();
     if chips.is_empty() {

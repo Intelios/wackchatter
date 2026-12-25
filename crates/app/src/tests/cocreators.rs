@@ -3,10 +3,11 @@
 
 use std::sync::Arc;
 
-use rune::Key;
+use rune::{Key, Tx};
 use serde_json::{Map, Value, json};
 use wackchatter_engine::session::Session;
-use wackchatter_library::Library;
+use wackchatter_engine::session::trials::Trials;
+use wackchatter_library::{Library, sample};
 use wackchatter_story::card::Card;
 
 use super::common::Home;
@@ -23,12 +24,16 @@ fn on_screen(app: &App) -> Option<&Arc<Session>> {
 impl Real {
     /// The app as it opens, and a session about somebody's card begun in it.
     fn about(card: Option<&str>) -> Self {
+        let card = card.map(str::to_owned);
+        Self::sitting(|app, tx| app.create_card(card, tx))
+    }
+
+    fn sitting(begin: impl FnOnce(&mut App, &mut Tx)) -> Self {
         let home = Home::new(&json!({}));
         let mut real = Self::begun(home.root(), home, |folders| folders, SIZE);
         real.until(|app| !app.view.people.is_empty());
-        let card = card.map(str::to_owned);
         real.window.update_if(|app, tx| {
-            app.create_card(card, tx);
+            begin(app, tx);
             true
         });
         real.until(|app| on_screen(app).is_some());
@@ -151,4 +156,102 @@ fn somebody_chooses_between_two_versions_before_it_is_saved() {
     real.until_session(|session| session.saved && session.clashes.is_empty());
     assert_eq!(real.card().text("scenario"), "The lamp is lit.");
     assert_eq!(real.reads("field scenario"), "The lamp is lit.");
+}
+
+fn bench(session: &Session) -> &Trials {
+    session.trials.as_ref().expect("a preset has a bench")
+}
+
+#[test]
+fn a_preset_is_worked_on_tried_and_saved_in_the_window() {
+    let mut real = Real::sitting(|app, tx| app.work_on_preset(sample::LONG_EVENINGS.into(), tx));
+    let session = Arc::clone(on_screen(&real.window.state).unwrap());
+    let pacing = session.draft.prompts().find(|prompt| prompt.name == "Pacing").unwrap().id.to_owned();
+    let place = format!("prompt/{pacing}/content");
+
+    // What the model changed is what is open, with what was there before.
+    real.writes("It never knows where to end.");
+    let edit = json!({
+        "block": "Pacing",
+        "old_text": "Keep the Pacing rules in mind above all else.",
+        "new_text": "End on a sound.",
+    });
+    real.answers("edit_block", &edit, "Done.");
+    let field = format!("field {place}");
+    let marked =
+        |real: &Real| real.window.elements().iter().find(|one| one.path.ends_with("marked words")).map(|one| one.rect);
+    let [x, y, ..] = marked(&real).expect("the block with its marks");
+    assert!(real.says("Keep the Pacing rules") && real.says("End on a sound."));
+
+    // Whoever clicks into it writes there, and what was there before is out of the way.
+    real.press_at(x + 3.0, y + 8.0);
+    real.draw(20);
+    assert!(marked(&real).is_none());
+    assert!(real.reads(&field).starts_with("These rules are about pacing. End on a sound."));
+    real.type_in("Mind: ");
+    real.until_session(|session| session.draft.text(&place).starts_with("Mind: These rules"));
+
+    // On the bench, somebody answers with it. Nobody has to be picked first.
+    real.window.click("say on the bench");
+    real.type_in("Is the lamp lit?");
+    real.key(Key::Enter, false);
+    let mut asked = real.home.provider.asked();
+    assert!(asked.body.to_string().contains("End on a sound."));
+    asked.say("The bell rings.");
+    asked.end("stop");
+    real.until_session(|session| bench(session).ran.len() == 1);
+    assert!(real.says("The bell rings.") && marked(&real).is_some());
+
+    real.window.click_by_role("radio", "Before the changes");
+    real.draw(20);
+    assert!(!real.says("The bell rings."), "that is the other side");
+    real.window.click_by_role("button", "Run");
+    let mut asked = real.home.provider.asked();
+    assert!(!asked.body.to_string().contains("End on a sound."));
+    asked.say("What will you do?");
+    asked.end("stop");
+    real.until_session(|session| bench(session).ran.len() == 2);
+    assert!(real.says("What will you do?"));
+    real.window.click_by_role("radio", "With them");
+    real.until_session(|session| bench(session).showing == 0);
+
+    // The Co-Creator is told of it.
+    real.window.click("give it");
+    real.draw(20);
+    real.type_in("That works.");
+    real.key(Key::Enter, false);
+    let mut asked = real.home.provider.asked();
+    let shown = asked.last("user").to_owned();
+    assert!(shown.contains("That works.") && shown.contains("The bell rings."), "{shown}");
+    asked.say("Good.");
+    asked.end("stop");
+    let session = real.until_session(|session| session.live.is_none() && session.talk.len() == 4);
+    let who = bench(&session).list[0].who.name.clone();
+    assert!(real.says(&format!("With {who}’s reply from the bench")));
+
+    let was = real.library().preset(sample::LONG_EVENINGS).unwrap().unwrap().to_json();
+    assert!(!was.contains("End on a sound."));
+    real.window.click_by_role("button", "Save to Long Evenings");
+    real.until_session(|session| session.saved);
+    assert!(real.library().preset(sample::LONG_EVENINGS).unwrap().unwrap().to_json().contains("End on a sound."));
+}
+
+#[test]
+fn somebody_picks_whom_a_preset_is_tried_with() {
+    let mut real = Real::sitting(|app, tx| app.work_on_preset(sample::LONG_EVENINGS.into(), tx));
+    real.window.click("new test");
+    real.draw(20);
+    real.window.click("with nobody");
+    real.draw(4);
+    real.window.click_by_role("button", "Start");
+    let session = real.until_session(|session| bench(session).list.len() == 1);
+    assert_eq!(bench(&session).setup.as_ref().unwrap().card, None);
+    assert!(real.says("Say something"));
+
+    // It takes two presses to throw it away.
+    for left in [1, 0] {
+        real.window.click("remove");
+        real.draw(4);
+        real.until_session(|session| bench(session).list.len() == left);
+    }
 }

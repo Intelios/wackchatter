@@ -8,7 +8,7 @@ use std::time::Instant;
 use serde_json::{Map, Value};
 use wackchatter_library::{self as library, Chats, Connection, Job, Key, Persona, Pick, Thinks};
 use wackchatter_story::card::named;
-use wackchatter_story::chat::{Chat, Place, Sender};
+use wackchatter_story::chat::{Chat, Sender};
 use wackchatter_story::js;
 use wackchatter_story::macros::{Variables, write_variables};
 use wackchatter_story::prompt::Kind;
@@ -25,7 +25,7 @@ use crate::ledger::Whose;
 use crate::model::{Model, Own};
 use crate::open::{Open, character};
 use crate::people::{Person, QUOTE, you};
-use crate::reply::{Asked, End, Writing, listen};
+use crate::reply::{Asked, End, listen};
 use crate::transcript::{Drafted, Transcript, unique};
 
 /// An open library, and the chats in it.
@@ -97,7 +97,7 @@ impl Stocked {
         self.shelf.settings.get("revealReplies").and_then(Value::as_str) != Some("finished")
     }
 
-    fn persona(&self, id: &str) -> Option<&Persona> {
+    pub(super) fn persona(&self, id: &str) -> Option<&Persona> {
         self.shelf.personas.iter().find(|persona| persona.id == id)
     }
 }
@@ -475,27 +475,9 @@ impl Service {
             return;
         }
         let steer = if js::trim(steer).is_empty() { String::new() } else { self.fill_in(at, steer) };
-        let open = &self.open[at];
-        // Another take of what isn't there is a new reply.
-        let Some((asked, _)) = kind.basis(&open.chat.messages) else { return };
-        let last = open.chat.messages.last();
-        let id = || Random::new().uuid();
-        let place = match (asked, last) {
-            (Kind::Impersonate, _) => None,
-            (Kind::Swipe, Some(last)) => Some(Place::Take { message: last.id.clone() }),
-            (Kind::Regenerate, Some(last)) => Some(Place::Instead { message: last.id.clone(), id: id() }),
-            (Kind::Continue, Some(last)) => Some(Place::Further { message: last.id.clone() }),
-            _ => Some(Place::New { id: id(), name: open.scene.environment.character.clone() }),
-        };
-        let before = match (asked, last) {
-            (Kind::Continue, Some(last)) => last.text().to_owned(),
-            _ => String::new(),
-        };
-        let open = &mut self.open[at];
-        open.trouble = None;
-        open.reply = Some(Writing::new(asked, place, before, now()));
-        open.arrange();
-        open.hear();
+        if !self.open[at].begin(kind, now()) {
+            return;
+        }
         self.show();
         self.list();
         if let Err(why) = self.ask(at, kind, steer) {
@@ -581,8 +563,8 @@ impl Service {
         }
         let model = Model::known(&connection, key.as_ref(), &pick.model, listing.clone())?;
         let model = Arc::new(model.with_effort(effort));
-        // One for chats and one or two for a Co-Creator are in use at the same time.
-        self.models.truncate(3);
+        // One for chats, one or two for a Co-Creator and one for the bench are in use at the same time.
+        self.models.truncate(4);
         self.models.insert(0, Kept { key, effort, listing, model: Arc::clone(&model) });
         Ok(model)
     }
@@ -596,7 +578,7 @@ impl Service {
     /// Shows what more there is of a reply.
     pub(super) fn more(&mut self, number: u64) {
         let Some(at) = self.writing(number) else {
-            if !self.more_of_a_session(number) {
+            if !self.more_of_a_session(number) && !self.more_of_a_trial(number) {
                 self.tell_more(number);
             }
             return;
@@ -615,7 +597,11 @@ impl Service {
                 self.settle(at, end);
                 self.remember_by_itself(at);
             }
-            None => self.came_back(number, end),
+            None => {
+                if let Some(end) = self.trial_ended(number, end) {
+                    self.came_back(number, end);
+                }
+            }
         }
     }
 

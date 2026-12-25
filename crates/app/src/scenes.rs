@@ -289,6 +289,25 @@ pub const SCENES: &[Scene] = &[
     ("co-creator lore", |app| creating::show(app, Some(sessions::STREET))),
     ("co-creator, new card", |app| creating::show(app, Some(sessions::FERRYMAN))),
     ("co-creator, choosing", creating::clashing),
+    ("co-creator, preset", |app| creating::show(app, Some(sessions::EVENINGS))),
+    ("co-creator, bench", |app| {
+        creating::show(app, Some(sessions::EVENINGS));
+        app.show_bench();
+    }),
+    ("co-creator, giving", |app| {
+        creating::show(app, Some(sessions::EVENINGS));
+        app.show_bench();
+        app.begin_giving("Better. But the second mug again?");
+    }),
+    ("co-creator, new test", |app| {
+        creating::show(app, Some(sessions::EVENINGS));
+        app.show_bench();
+        app.plan_test(&mut Tx::default());
+    }),
+    ("co-creator, which preset", |app| {
+        creating::show(app, None);
+        app.popup = Some(Popup::WhichPreset);
+    }),
     ("co-creator, which card", |app| {
         creating::show(app, None);
         app.popup = Some(Popup::WhichCard);

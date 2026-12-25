@@ -4,15 +4,17 @@
 //! chat is opened or something it uses was changed, the second for every reply.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Zoned;
-use serde_json::Value;
-use wackchatter_library::{Character, Error, Library, Persona, Result, Settings};
+use serde_json::{Map, Value};
+use wackchatter_library::{Character, CharacterFile, Error, Library, Persona, Result, Settings};
+use wackchatter_story::card::Card;
 use wackchatter_story::chat::{Chat, Message, Sender};
 use wackchatter_story::lore::{Book, Lore, Owner, Search, Source};
-use wackchatter_story::macros::Moment;
+use wackchatter_story::macros::{Moment, Variables};
 use wackchatter_story::preset::Preset;
 use wackchatter_story::prompt::{
     Fitted, Guide, Kind, Memory, Note, Parts, PersonaPlace, Prompt, cache_marks, fit, marks_end,
@@ -67,12 +69,40 @@ pub struct Cast {
     pub problems: Vec<Error>,
     /// What there can be no reply without, in words for whoever would like one.
     pub lacks: Option<&'static str>,
+    /// It is only for trying a preset, and this is what it goes by.
+    trial: Option<Trial>,
+}
+
+/// What a chat a preset is tried in has of its own, where every other one goes by the settings.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Trial {
+    /// The lorebooks that are on, whoever plays.
+    pub books: Vec<String>,
+    /// Whether the regex scripts run.
+    pub scripts: bool,
+    /// Nothing that is only tried changes the variables all chats share.
+    pub global: Variables,
+}
+
+/// In place of a character's file, where a preset is tried with nobody's card.
+pub const NO_CARD: &str = "no card";
+/// What the model is called then.
+const NOBODY: &str = "Assistant";
+
+/// A card with a name and nothing else, so that only the preset says anything.
+fn nobody() -> Character {
+    let card = Card::blank().with(Map::from_iter([("name".to_owned(), NOBODY.into())]));
+    let file = CharacterFile { avatar: NO_CARD.into(), folder: String::new(), path: PathBuf::new() };
+    Character { file, card, modified: None }
 }
 
 impl Cast {
     pub fn read(chat: &Chat, shelf: &Shelf) -> Self {
         let mut cast = Self::default();
-        let character = shelf.library.character(&chat.character);
+        let character = match &*chat.character {
+            NO_CARD => Ok(Some(nobody())),
+            card => shelf.library.character(card),
+        };
         let preset = match &shelf.working {
             Some(working) => Ok(Some(Arc::clone(working.preset()))),
             // Read once more, for what there is to say about it.
@@ -90,6 +120,16 @@ impl Cast {
         };
         (cast.character, cast.preset) = (cast.found(character), cast.found(preset));
         cast.own = cast.own_lorebook();
+        cast.recast(chat, shelf);
+        cast
+    }
+
+    /// The same for a chat that a preset is tried in.
+    pub(crate) fn trying(chat: &Chat, shelf: &Shelf, preset: Arc<Preset>, trial: Trial) -> Self {
+        let mut cast = Self::read(chat, shelf);
+        (cast.preset, cast.trial) = (Some(preset), Some(trial));
+        // Whether the preset in use can be read is of no matter here.
+        cast.lacks = cast.lacks.filter(|_| cast.character.is_none());
         cast.recast(chat, shelf);
         cast
     }
@@ -139,12 +179,16 @@ impl Cast {
         let mut books: Vec<(Owner, String, Arc<Book>)> = Vec::new();
         let card = self.character.as_ref().map(|character| &character.card);
         let named = card.and_then(|card| card.data().get("extensions")?.get("world")?.as_str());
+        let everywhere: Vec<String> = match &self.trial {
+            Some(trial) => trial.books.clone(),
+            None => shelf.settings.lorebooks().map(str::to_owned).collect(),
+        };
         let wanted: Vec<(Owner, String)> = self
             .persona
             .iter()
             .filter_map(|persona| Some((Owner::Persona, persona.lorebook()?.to_owned())))
             .chain(named.map(|name| (Owner::Linked, name.to_owned())))
-            .chain(shelf.settings.lorebooks().map(|id| (Owner::Everywhere, id.to_owned())))
+            .chain(everywhere.into_iter().map(|id| (Owner::Everywhere, id)))
             .collect();
         for (owner, id) in wanted {
             // A card can name a book nobody ever gave us.
@@ -190,7 +234,7 @@ impl Cast {
         let preset = self.preset.clone().unwrap_or_default();
         let mut scene = Scene::new(card, persona, chat, &preset);
         self.name(chat).clone_into(&mut scene.environment.character);
-        scene.global = settings.variables();
+        scene.global = self.trial.as_ref().map_or_else(|| settings.variables(), |trial| trial.global.clone());
         scene.now = now();
         scene
     }
@@ -261,7 +305,7 @@ impl Cast {
             guides: Guide::read(detail("guides")),
             steer: wanted.steer.clone(),
             guidance: settings.guidance(),
-            scripts: &shelf.scripts,
+            scripts: if self.trial.as_ref().is_none_or(|trial| trial.scripts) { &shelf.scripts } else { &[] },
         };
         let sources = self.books.iter().map(|(owner, name, book)| Source { owner: *owner, name, book });
         let search = Search {

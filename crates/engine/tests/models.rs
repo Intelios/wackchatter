@@ -55,7 +55,7 @@ fn a_connection_is_asked_once_what_it_has() {
     assert_eq!((here.key.as_deref(), here.needs_key), (Some("this"), false));
     assert_eq!(
         (&*here.jobs, here.asking, here.offers.is_none()),
-        (&[Job::Chat, Job::Summary, Job::Cocreator][..], false, true)
+        (&[Job::Chat, Job::Summary, Job::Cocreator, Job::Bench][..], false, true)
     );
     assert!(desk.provider.is_idle(), "nobody asks before somebody wants to know");
 

@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use common::Desk;
 use serde_json::{Map, Value, json};
+use wackchatter_engine::session::trials::{Ran, Setup, Trials, Try, With};
 use wackchatter_engine::session::{Part, Session, Talk};
 use wackchatter_engine::{Command, Sit, State, Tune, View, Work};
 use wackchatter_library::{Library, sample};
@@ -350,4 +351,129 @@ fn a_preset_is_worked_on_the_same_way() {
     let session = room.work(Work::Save { choices: HashMap::new(), new: Some("Cold Evenings".into()) });
     assert_eq!(session.file.as_deref(), Some("Cold Evenings"));
     assert!(room.view().bench.names.iter().any(|name| name == "Cold Evenings"));
+}
+
+/// The bench of the session on screen.
+fn bench(session: &Session) -> &Trials {
+    session.trials.as_ref().expect("a preset has a bench")
+}
+
+fn said(session: &Session) -> Vec<String> {
+    bench(session).chat.iter().flat_map(|chat| chat.rows.iter()).map(|row| row.text.to_string()).collect()
+}
+
+#[test]
+fn a_preset_is_tried_before_it_is_saved_with_the_changes_and_without() {
+    let mut room = Room::new();
+    room.sit(Sit::Preset(sample::LONG_EVENINGS.into()));
+    let session = room.session();
+    assert!(bench(&session).list.is_empty() && !bench(&session).changed);
+    assert_eq!(bench(&session).model.as_ref().map(|model| &*model.pick.model), Some("made/up"), "it follows the chat");
+
+    let setup = Setup { card: Some(MIRA.into()), scripts: true, ..Setup::default() };
+    let session = room.work(Work::Try(Try::Begin(setup)));
+    assert_eq!((bench(&session).list.len(), said(&session).len()), (1, 1), "it begins with the greeting");
+    room.work(Work::Try(Try::Say(" {{setglobalvar::tried::yes}}Is the lamp lit? ".into())));
+    let mut asked = room.desk.provider.asked();
+    assert_eq!(asked.last("user"), "Is the lamp lit?");
+    let before = asked.body["temperature"].clone();
+    asked.say("It is.");
+    let session = room.until(|session| bench(session).chat.as_ref().is_some_and(|chat| chat.live.is_some()));
+    assert_eq!(bench(&session).running, Some(Side::Here));
+    asked.end("stop");
+    let session = room.until(|session| bench(session).ran.len() == 1);
+    assert_eq!(bench(&session).ran[0], Ran { side: Side::Here, current: true });
+    assert!(room.view().chat.is_none(), "it is no chat of the library");
+    assert!(room.desk.settings().get("variables").is_none_or(|all| all.get("tried").is_none()));
+
+    // The preset is changed, and that reply is from before.
+    let session = room.put("temperature", 0.4);
+    assert!(bench(&session).changed && !bench(&session).list[0].behind);
+    assert_eq!(bench(&session).ran[0], Ran { side: Side::There, current: true });
+    room.work(Work::Try(Try::Run(Side::Here)));
+    let mut asked = room.desk.provider.asked();
+    assert_eq!((asked.body["temperature"].as_f64(), before != asked.body["temperature"]), (Some(0.4), true));
+    asked.say("Still.");
+    asked.end("stop");
+    let session = room.until(|session| bench(session).ran.len() == 2);
+    assert_eq!((bench(&session).showing, bench(&session).ran[1]), (1, Ran { side: Side::Here, current: true }));
+    assert_eq!(said(&session).last().unwrap(), "Still.");
+    let session = room.work(Work::Try(Try::Take(0)));
+    assert_eq!(said(&session).last().unwrap(), "It is.");
+    room.work(Work::Try(Try::Take(1)));
+    room.work(Work::Try(Try::Run(Side::There)));
+    let asked = room.desk.provider.asked();
+    assert_eq!(asked.body["temperature"], before, "as it was before");
+    let session = room.work(Work::Try(Try::Stop));
+    assert_eq!(bench(&session).ran.len(), 2, "nothing came of it");
+    drop(asked);
+
+    // Once more is changed, the one with the changes is behind.
+    let session = room.put("temperature", 0.5);
+    assert!(bench(&session).list[0].behind && !bench(&session).ran[1].current);
+    room.put("temperature", 0.4);
+
+    // The Co-Creator is shown both.
+    let with = With { numbers: true, prompt: true, chat: false };
+    room.work(Work::Try(Try::Give { note: "Too short.".into(), with }));
+    let mut asked = room.desk.provider.asked();
+    let shown = asked.last("user").to_owned();
+    for part in
+        ["Too short.", "<reply>\nStill.\n</reply>", "<other-reply>\nIt is.", "<sent>\n[system, from Main Prompt"]
+    {
+        assert!(shown.contains(part), "{part} isn't in {shown}");
+    }
+    let test = json!({ "message": "And now?", "restart": true, "why": "To see." });
+    asked.call("propose_test", &test.to_string());
+    asked.end("tool_calls");
+    let mut asked = room.desk.provider.asked();
+    asked.say("Try that.");
+    asked.end("stop");
+    let session = room.until(|session| session.live.is_none());
+    let Talk::You { text, given, .. } = &session.talk[0] else { panic!("{:?}", session.talk) };
+    assert_eq!((&**text, given.as_deref()), ("Too short.", Some("Mira Vale")));
+    assert!(bench(&session).given);
+
+    // What it asks for waits until somebody runs it, in a chat of its own.
+    let wish = bench(&session).asked.clone().unwrap();
+    assert_eq!((&*wish.test.message, wish.more), ("And now?", 0));
+    assert!(room.desk.provider.is_idle());
+    let session = room.work(Work::Try(Try::Asked { line: wish.line, run: true }));
+    assert_eq!((bench(&session).list.len(), bench(&session).at, bench(&session).asked.is_none()), (2, 1, true));
+    let mut asked = room.desk.provider.asked();
+    assert_eq!(asked.last("user"), "And now?");
+    asked.say("Now.");
+    asked.end("stop");
+    room.until(|session| bench(session).ran.len() == 1);
+
+    // All of it is there when the session is opened again.
+    let id = room.session().id.to_string();
+    room.sit(Sit::Leave);
+    room.sit(Sit::Open(id));
+    let session = room.session();
+    assert_eq!((bench(&session).list.len(), bench(&session).at), (2, 1));
+    assert_eq!(said(&session).last().unwrap(), "Now.");
+    assert!(bench(&session).asked.is_none());
+    let session = room.work(Work::Try(Try::Remove(1)));
+    assert_eq!((bench(&session).list.len(), said(&session).last().unwrap().as_str()), (1, "Still."));
+    let tried = room.desk.usage().iter().filter(|line| line["feature"] == "presetTest").count();
+    assert_eq!(tried, 3);
+}
+
+#[test]
+fn a_preset_can_be_tried_with_nobody() {
+    let mut room = Room::new();
+    room.sit(Sit::Preset(sample::LONG_EVENINGS.into()));
+    let session = room.work(Work::Try(Try::Begin(Setup::default())));
+    assert_eq!(said(&session).len(), 0, "nobody says hello");
+    room.work(Work::Try(Try::Say("Hello.".into())));
+    let mut asked = room.desk.provider.asked();
+    asked.say("Hello.");
+    asked.end("stop");
+    let session = room.until(|session| bench(session).ran.len() == 1);
+    assert_eq!(bench(&session).chat.as_ref().unwrap().rows[1].name, "Assistant");
+    let id = room.session().id.to_string();
+    room.sit(Sit::Leave);
+    room.sit(Sit::Open(id));
+    assert_eq!(said(&room.session()).len(), 2);
 }

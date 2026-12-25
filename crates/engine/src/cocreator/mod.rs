@@ -31,7 +31,7 @@ use wackcore::agent::compaction::compact_threshold;
 use wackcore::providers::{Arrivals, MAX_ATTEMPTS, next_wait};
 use wackcore::{Answer, Delta, Details, ErrorKind, LlmError, Message, Provider, StopReason, ToolDef};
 
-pub use desk::{By, Desk, Edit, Entry, Mark, Result, Room};
+pub use desk::{By, Desk, Edit, Entry, Given, Mark, Result, Room};
 pub use pen::Pen;
 pub use thread::Turn;
 pub use tools::{Reference, Test};

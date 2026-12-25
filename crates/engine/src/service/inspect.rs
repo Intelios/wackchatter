@@ -106,6 +106,11 @@ impl Inspector {
         self.sent.iter().rfind(|sent| sent.chat == chat).map(|sent| Arc::clone(&sent.ready.lore))
     }
 
+    /// What went into the reply with this id, as long as that is kept.
+    pub fn request(&self, id: &str) -> Option<Arc<Ready>> {
+        self.sent.iter().find(|sent| *sent.known.id == *id).map(|sent| Arc::clone(&sent.ready))
+    }
+
     /// Everything there is to look at in this chat, if anybody is looking.
     pub fn view(&mut self, open: &Open) -> Option<Arc<Inspection>> {
         let look = self.look.as_ref()?;

@@ -21,6 +21,7 @@ mod safe;
 mod saving;
 mod scripts;
 mod sessions;
+mod trials;
 
 use std::collections::HashSet;
 use std::path::PathBuf;

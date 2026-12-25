@@ -11,7 +11,7 @@ use super::Armed;
 use super::card::blank_key;
 use super::field::dots;
 use crate::app::App;
-use crate::controls::{QUICK, disarms, scrolls, seek, sought};
+use crate::controls::{QUICK, disarms, few, scrolls, seek, sought};
 use crate::faces::{Size, face, tile};
 use crate::icons::{self, icon};
 use crate::island::count;
@@ -27,9 +27,11 @@ const FACE: [f32; 2] = [220.0, 330.0];
 /// The most cards to pick from at once. Whoever wants another one looks for it.
 const MOST: usize = 40;
 
-/// What opens the list of cards, and the field in it.
+/// What opens the list of cards, and the field in it. The same for presets.
 const EXISTING: &str = "edit existing";
 const WHICH: &str = "which card";
+const PRESET: &str = "work on a preset";
+const WHICH_PRESET: &str = "which preset";
 
 pub fn cut() -> Cut {
     Cut::of(FACE, 15.0)
@@ -42,6 +44,15 @@ impl App {
         crate::controls::refill(&mut self.cocreator.seek, "");
         if !open {
             tx.focus_when_shown(WHICH, false);
+        }
+    }
+
+    fn choose_preset(&mut self, tx: &mut Tx) {
+        let open = self.popup == Some(Popup::WhichPreset);
+        self.popup = (!open).then_some(Popup::WhichPreset);
+        crate::controls::refill(&mut self.cocreator.seek, "");
+        if !open {
+            tx.focus_when_shown(WHICH_PRESET, false);
         }
     }
 
@@ -61,7 +72,11 @@ pub fn view(app: &App) -> El {
     let room = app.margin.room(app.window.get()).1;
     let side = if room < 800.0 { 24.0 } else { SIDE };
     let width = (room - 2.0 * side).min(WIDEST);
-    let sessions = &app.view.sessions;
+    let all = &app.view.sessions;
+    let is_mixed = [Kind::Card, Kind::Preset].iter().all(|kind| all.iter().any(|line| line.kind == *kind));
+    // Without the other kind there is no switch either, and nothing to leave out.
+    let only = app.cocreator.only.filter(|_| is_mixed);
+    let sessions: Vec<&SessionLine> = all.iter().filter(|line| only.is_none_or(|only| line.kind == only)).collect();
     let first = sessions.first();
     let rest = &sessions[first.map_or(0, |_| 1)..];
     let earlier = (!rest.is_empty()).then(|| {
@@ -74,21 +89,21 @@ pub fn view(app: &App) -> El {
         .w(width)
         .pt(super::ABOVE + 10.0)
         .pb(BELOW)
-        .child(head(app, sessions.len(), width))
+        .child(head(app, sessions.len(), is_mixed.then_some(only), width))
         .child(first.map_or_else(|| nobody(theme), |line| left_off(app, line, width)))
         .children(earlier);
     let page = col().key("sessions page").w_full().h_full().items_center().child(page);
     scrolls(page, theme).clip_fade_linear(0.0, super::ABOVE, 0.0, 28.0)
 }
 
-/// What this is, and how to begin.
-fn head(app: &App, many: usize, width: f32) -> El {
+/// What this is, and how to begin. `only` is which kind is listed, where there are both.
+fn head(app: &App, many: usize, only: Option<Option<Kind>>, width: f32) -> El {
     let theme = &app.look.theme;
     let size = if width < 720.0 { 34.0 } else { 46.0 };
     let title = TextStyle { tracking: -0.025 * size, line_height: size * 1.05, ..display(size, 780.0) };
     let title = text("Co-Creator").font(title).color(theme.text).nowrap();
     let about = match many {
-        0 => "Build a card by talking it through.".into(),
+        0 => "Build a card or a preset by talking it through.".into(),
         many => count(many, "session"),
     };
     let about = text(about).font(body(13.0, 400.0)).color(theme.faint).nowrap();
@@ -113,7 +128,17 @@ fn head(app: &App, many: usize, width: f32) -> El {
     let existing = existing.on_press(|app: &mut App, tx: &mut Tx| app.choose_card(tx));
     let existing = (!app.view.people.is_empty()).then_some(existing);
     let ways = row().flex_wrap().items_center().gap(8.0).child(new).children(existing);
-    let ways = ways.children(super::preset::way_in(app));
+    let open = app.popup == Some(Popup::WhichPreset);
+    let preset = way("Work on a preset", theme).key(PRESET).expanded(open);
+    let preset = preset.on_press(|app: &mut App, tx: &mut Tx| app.choose_preset(tx));
+    let ways = ways.children((!app.view.bench.names.is_empty()).then_some(preset));
+    let kinds = only.map(|only| {
+        let all = [("All", None), ("Characters", Some(Kind::Card)), ("Presets", Some(Kind::Preset))];
+        few("Which sessions", all.map(|(name, kind)| (name, kind == only)), theme, |app, at, _| {
+            app.cocreator.only = [None, Some(Kind::Card), Some(Kind::Preset)][at];
+        })
+    });
+    let about = row().items_center().gap(14.0).children(kinds).child(about);
     let words = col().gap(8.0).child(title).child(about);
     row().w_full().flex_wrap().items_end().justify_between().gap(18.0).mb(22.0).child(words).child(ways)
 }
@@ -312,6 +337,9 @@ pub fn over(app: &App) -> Vec<El> {
         Some(Popup::WhichCard) if app.is_creating() => {
             popup::beside(which(app), EXISTING, Side::Bottom, Align::End, 8.0)
         }
+        Some(Popup::WhichPreset) if app.is_creating() => {
+            popup::beside(which_preset(app), PRESET, Side::Bottom, Align::End, 8.0)
+        }
         Some(Popup::Blank(place)) if app.session().is_some() => {
             let place = *place;
             let choices = [
@@ -339,7 +367,10 @@ pub fn over(app: &App) -> Vec<El> {
                 6.0,
             )
         }
-        _ => return Vec::new(),
+        _ => match super::bench::over(app) {
+            Some(sheet) => sheet,
+            None => return Vec::new(),
+        },
     };
     popup::beneath(app).into_iter().chain([open]).collect()
 }
@@ -406,5 +437,53 @@ fn which(app: &App) -> El {
     });
     let list = col().key("cards").w_full().max_h(380.0).children(rows).children(none).children(further);
     let sheet = popup::sheet(theme, 330.0, 10.0).gap(8.0).role("dialog").label_static("Which card?");
+    sheet.child(row().w_full().child(sought(field, theme))).child(scrolls(list, theme))
+}
+
+/// The presets there are, to pick one from. The one in use comes first, as the likeliest.
+fn which_preset(app: &App) -> El {
+    let theme = &app.look.theme;
+    let bench = &app.view.bench;
+    let looks_for = app.cocreator.seek.text.trim().to_lowercase();
+    let in_use = |name: &str| bench.name.as_deref() == Some(name);
+    let mut found: Vec<&String> = bench.names.iter().filter(|name| name.to_lowercase().contains(&looks_for)).collect();
+    found.sort_by_key(|name| !in_use(name));
+    let first = found.first().map(|name| (*name).clone());
+    let field = seek(&app.cocreator.seek, WHICH_PRESET, "Which preset?", "Which preset?".into(), theme)
+        .on_edit(|app: &mut App| &mut app.cocreator.seek)
+        .on_submit(move |app: &mut App, tx: &mut Tx| {
+            if let Some(name) = first.clone() {
+                app.popup = None;
+                app.work_on_preset(name, tx);
+            }
+        });
+    let rows = found.iter().map(|name| {
+        let label = (*name).clone();
+        let used = in_use(name).then(|| text("Your chats use it").font(body(12.0, 400.0)).color(theme.faint).nowrap());
+        let sign = el().size(34.0, 34.0).center().radius(10.0).fill(theme.accent_soft);
+        row()
+            .key(format!("preset {name}"))
+            .w_full()
+            .items_center()
+            .gap(11.0)
+            .px(8.0)
+            .py(6.0)
+            .radius(12.0)
+            .hover_fill(theme.hover)
+            .hover_motion(rune::Anim::INSTANT, rune::Anim::INSTANT)
+            .cursor(Cursor::Pointer)
+            .label(label.clone())
+            .on_press(move |app: &mut App, tx: &mut Tx| {
+                app.popup = None;
+                app.work_on_preset(label.clone(), tx);
+            })
+            .child(sign.child(icon(&icons::SLIDERS, 16.0, theme.accent)))
+            .child(text(name.as_str()).font(body(14.0, 500.0)).color(theme.text).truncate().grow(1.0).min_w(0.0))
+            .children(used)
+    });
+    let rows: Vec<El> = rows.collect();
+    let none = rows.is_empty().then(|| crate::controls::hint("No preset by that name.", theme).px(8.0).py(6.0));
+    let list = col().key("presets").w_full().max_h(380.0).children(rows).children(none);
+    let sheet = popup::sheet(theme, 330.0, 10.0).gap(8.0).role("dialog").label_static("Which preset?");
     sheet.child(row().w_full().child(sought(field, theme))).child(scrolls(list, theme))
 }

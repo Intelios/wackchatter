@@ -2,6 +2,7 @@
 
 #[doc(hidden)]
 pub mod sample;
+pub mod trials;
 
 use std::ops::Range;
 use std::path::PathBuf;
@@ -63,7 +64,7 @@ pub struct About {
 }
 
 /// The session on screen.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Session {
     pub id: Arc<str>,
     pub kind: Kind,
@@ -105,6 +106,8 @@ pub struct Session {
     pub cached: Option<Cached>,
     /// There is something a summary could take the place of.
     pub can_fold: bool,
+    /// The chats a preset is tried in.
+    pub trials: Option<Arc<trials::Trials>>,
     /// What was set for this session alone.
     pub set: Arc<serde_json::Map<String, Value>>,
 }
@@ -125,6 +128,8 @@ pub enum Talk {
         /// A number that stays this one's.
         line: usize,
         text: Arc<str>,
+        /// Whose reply from the bench was given along with it.
+        given: Option<Arc<str>>,
         at: Timestamp,
     },
     Them(Arc<Said>),
@@ -318,7 +323,10 @@ pub(crate) fn talk(desk: &Desk, mut name: impl FnMut(&str) -> Arc<str>) -> Vec<T
     for (line, entry) in desk.thread() {
         let turn = turns.iter().rposition(|turn| turn.said <= line).unwrap_or_default();
         match entry {
-            Entry::Said { text, at } => talk.push(Talk::You { turn, line, text: text.as_str().into(), at: *at }),
+            Entry::Said { text, given, at } => {
+                let given = given.as_ref().map(|given| given.who.as_str().into());
+                talk.push(Talk::You { turn, line, text: text.as_str().into(), given, at: *at });
+            }
             Entry::Opening { summary: Some(summary), .. } => {
                 talk.push(Talk::Summed { line, text: summary.as_str().into() });
             }
@@ -419,12 +427,16 @@ pub(crate) fn changes(kind: Kind, base: &Draft, now: &Draft) -> usize {
     things.len()
 }
 
-/// How many tokens each of a card's texts comes to.
-pub(crate) fn weighs(draft: &Draft, count: impl Fn(&str) -> usize) -> Vec<(Arc<str>, usize)> {
+/// How many tokens each text of a card or a preset comes to.
+pub(crate) fn weighs(kind: Kind, draft: &Draft, count: impl Fn(&str) -> usize) -> Vec<(Arc<str>, usize)> {
     let greetings = draft.list("greetings").into_iter().map(|id| format!("greeting/{id}"));
     let entries = draft.list("entries").into_iter().map(|id| format!("entry/{id}/text"));
     let fields = FIELDS.iter().map(|(field, _)| (*field).to_owned());
-    let texts = fields.chain(greetings).chain(entries).filter(|place| !draft.text(place).is_empty());
+    let places: Vec<String> = match kind {
+        Kind::Card => fields.chain(greetings).chain(entries).collect(),
+        Kind::Preset => draft.list("prompts").into_iter().map(|id| format!("prompt/{id}/content")).collect(),
+    };
+    let texts = places.into_iter().filter(|place| !draft.text(place).is_empty());
     texts.map(|place| (place.as_str().into(), count(draft.text(&place)))).collect()
 }
 

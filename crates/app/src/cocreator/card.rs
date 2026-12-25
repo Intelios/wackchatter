@@ -4,12 +4,13 @@ use std::sync::Arc;
 
 use rune::{Color, Cursor, El, SurfaceFit, TextStyle, Tx, col, el, oklcha, row, text};
 use serde_json::{Value, json};
+use wackchatter_engine::cocreator::Kind;
 use wackchatter_engine::session::{FIELDS, Session};
 use wackchatter_engine::{Cut, Work};
 use wackchatter_library::PICTURES;
 
 use super::field::{self, See, Touched, bare, is_written, label, marks, new_tag, part, tool, with_marks, writing};
-use super::{Armed, lore};
+use super::{Armed, Front, lore};
 use crate::app::App;
 use crate::controls::{QUICK, disarms, scrolls};
 use crate::icons::{self, icon};
@@ -42,6 +43,9 @@ pub fn cuts() -> [Cut; 2] {
 impl App {
     /// Goes to a place on the card, and lights it.
     pub(super) fn show_place(&mut self, place: &str, tx: &mut Tx) {
+        if self.session().is_some_and(|session| session.kind == Kind::Preset) {
+            return self.show_block(place);
+        }
         let first = place.split('/').next().unwrap_or_default();
         let part = match first {
             "greeting" => {
@@ -56,7 +60,7 @@ impl App {
             "entry" => place.splitn(3, '/').take(2).collect::<Vec<_>>().join("/"),
             _ => place.to_owned(),
         };
-        self.cocreator.card_first = true;
+        self.cocreator.front = Front::Draft;
         tx.scroll_center_unless_visible_in(PAGE, format!("part {part}"));
     }
 

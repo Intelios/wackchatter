@@ -8,6 +8,7 @@ use wackchatter_engine::cocreator::Kind;
 use wackchatter_engine::session::{Session, Talk};
 use wackchatter_library::Job;
 
+use super::Front;
 use crate::app::App;
 use crate::chat::{Voice, inked};
 use crate::controls::{QUICK, words};
@@ -42,7 +43,7 @@ impl App {
         let both = if written.is_empty() { words.to_owned() } else { format!("{written}\n{words}") };
         crate::controls::refill(&mut self.cocreator.said, both.as_str());
         self.cocreator.said.set_selection(both.len(), both.len());
-        self.cocreator.card_first = false;
+        self.cocreator.front = Front::Talk;
         tx.focus_when_shown(ASK, false);
     }
 }
