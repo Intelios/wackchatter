@@ -19,7 +19,7 @@ use wackchatter_story::prompt::Guidance;
 use wackchatter_story::regex::Script;
 use wackchatter_story::{js, lore};
 
-pub use self::models::{Job, Pick};
+pub use self::models::{Job, Pick, Thinks};
 use crate::{Error, Result, files};
 
 /// The names of the settings made here.

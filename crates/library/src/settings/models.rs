@@ -236,16 +236,26 @@ impl Settings {
         self.set("modelPickerGroups", groups)
     }
 
-    /// How hard a model thinks in chats, where that was set for the model itself. 3.x has the words
+    /// How hard a model thinks at something, where that was set for the model itself. 3.x has the words
     /// of a preset for it, and 4.0 adds the levels of models those leave out.
-    pub fn chat_effort(&self, pick: &Pick) -> Option<&str> {
-        self.get("chatReasoningEfforts")?.get(&pick.connection)?.get(&pick.model)?.as_str()
+    pub fn effort(&self, at: Thinks, pick: &Pick) -> Option<&str> {
+        let efforts = match at.place() {
+            (key, None) => self.get(key)?,
+            (key, Some(of)) => self.get(key)?.get(of)?,
+        };
+        efforts.get(&pick.connection)?.get(&pick.model)?.as_str()
     }
 
-    /// `None` leaves it to the preset again.
-    pub fn set_chat_effort(&mut self, pick: &Pick, effort: Option<&str>) -> bool {
-        let mut efforts = self.get("chatReasoningEfforts").and_then(Value::as_object).cloned().unwrap_or_default();
-        let mut models = efforts.get(&pick.connection).and_then(Value::as_object).cloned().unwrap_or_default();
+    /// `None` leaves it as it is without.
+    pub fn set_effort(&mut self, at: Thinks, pick: &Pick, effort: Option<&str>) -> bool {
+        let (key, of) = at.place();
+        let object = |value: Option<&Value>| value.and_then(Value::as_object).cloned().unwrap_or_default();
+        let mut all = object(self.get(key));
+        let mut efforts = match of {
+            None => all.clone(),
+            Some(of) => object(all.get(of)),
+        };
+        let mut models = object(efforts.get(&pick.connection));
         match effort {
             Some(effort) => _ = models.insert(pick.model.clone(), effort.into()),
             None => _ = models.shift_remove(&pick.model),
@@ -255,10 +265,49 @@ impl Settings {
         } else {
             efforts.insert(pick.connection.clone(), models.into());
         }
-        if efforts.is_empty() && self.get("chatReasoningEfforts").is_none() {
+        if efforts.is_empty() && self.get(key).is_none() {
             return false;
         }
-        self.set("chatReasoningEfforts", efforts)
+        match of {
+            None => all = efforts,
+            Some(of) => _ = all.insert(of.to_owned(), efforts.into()),
+        }
+        self.set(key, all)
+    }
+
+    pub fn chat_effort(&self, pick: &Pick) -> Option<&str> {
+        self.effort(Thinks::Chat, pick)
+    }
+
+    pub fn set_chat_effort(&mut self, pick: &Pick, effort: Option<&str>) -> bool {
+        self.set_effort(Thinks::Chat, pick, effort)
+    }
+}
+
+/// What a model can be told apart for to think harder at, or less.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Thinks {
+    Chat,
+    /// A character with the Co-Creator.
+    Card,
+    /// A preset with it.
+    Preset,
+    Side,
+    /// Trying a preset out.
+    Bench,
+}
+
+impl Thinks {
+    /// Where the settings have it, and what 3.x calls it there.
+    fn place(self) -> (&'static str, Option<&'static str>) {
+        const COCREATOR: &str = "coCreatorReasoningEfforts";
+        match self {
+            Self::Chat => ("chatReasoningEfforts", None),
+            Self::Card => (COCREATOR, Some("character")),
+            Self::Preset => (COCREATOR, Some("presetAssistant")),
+            Self::Side => (COCREATOR, Some("sideChat")),
+            Self::Bench => (COCREATOR, Some("presetBench")),
+        }
     }
 }
 
@@ -297,6 +346,19 @@ mod tests {
             "chatReasoningEfforts": { "a": { "big": "high" }, "b": { "small": "min" } },
             "coCreatorReasoningEfforts": { "character": { "b": { "small": "max" } }, "sideChat": {} },
         }))
+    }
+
+    #[test]
+    fn each_job_has_its_own_effort() {
+        let mut settings = library();
+        let small = Pick::new("b", "small");
+        let effort = |settings: &Settings, at| settings.effort(at, &small).map(str::to_owned);
+        assert_eq!((effort(&settings, Thinks::Card), effort(&settings, Thinks::Preset)), (Some("max".into()), None));
+        assert!(settings.set_effort(Thinks::Preset, &small, Some("low")));
+        assert!(settings.set_effort(Thinks::Card, &small, None));
+        assert_eq!((effort(&settings, Thinks::Card), effort(&settings, Thinks::Preset)), (None, Some("low".into())));
+        assert_eq!(effort(&settings, Thinks::Chat), Some("min".into()));
+        assert_eq!(settings.get("coCreatorReasoningEfforts").unwrap()["sideChat"], json!({}));
     }
 
     #[test]

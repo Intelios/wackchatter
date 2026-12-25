@@ -107,8 +107,7 @@ impl Characters {
         Ok(self.walk()?.1)
     }
 
-    /// Puts the card in a file into a folder of the library, as a PNG or as JSON. It gets a name of its
-    /// own, whichever folder the others are in, because the name is who it is.
+    /// Puts the card in a file into a folder of the library, as a PNG or as JSON.
     pub fn import(&self, from: &Path, folder: &str) -> Result<Character> {
         let bytes = fs::read(from).map_err(Error::file(from))?;
         let is_picture = png::is_png(&bytes);
@@ -123,6 +122,16 @@ impl Characters {
         let json = json.map_err(|_| Error::damaged(from, "it is neither a PNG with a card in it nor JSON"))?;
         let card = Card::read(json).map_err(|why| Error::damaged(from, why))?;
 
+        self.add(&card, is_picture.then_some(&*bytes), folder).map_err(|error| match error {
+            // It is the file somebody picked that is no good, not the one it was to become.
+            Error::Damaged { why, .. } => Error::damaged(from, why),
+            other => other,
+        })
+    }
+
+    /// Puts a card into a folder of the library, with this PNG for its picture. It gets a name of its own,
+    /// whichever folder the others are in, because the name is who it is.
+    pub fn add(&self, card: &Card, picture: Option<&[u8]>, folder: &str) -> Result<Character> {
         let name = files::name(card.name()).unwrap_or_else(|| NAMELESS.to_owned());
         let taken = self.files()?.into_iter().map(|file| file.avatar.to_lowercase()).collect::<HashSet<_>>();
         // The way SillyTavern does it.
@@ -131,10 +140,10 @@ impl Characters {
         let avatar = names.find(|name| !taken.contains(&name.to_lowercase())).unwrap_or_default();
 
         // A card without a picture still is one.
-        let picture = if is_picture { bytes } else { png::dot() };
+        let picture = picture.map_or_else(|| png::dot().into(), std::borrow::Cow::Borrowed);
         let path = self.path(folder)?.join(&avatar);
         let written = png::write_card(&picture, &card.to_json(false), &card.to_json(true));
-        files::write(&path, &written.map_err(|error| Error::damaged(from, error))?)?;
+        files::write(&path, &written.map_err(|error| Error::damaged(&path, error))?)?;
         CharacterFile { avatar, folder: tidy(folder)?, path }.read()
     }
 
@@ -144,6 +153,19 @@ impl Characters {
         let picture = fs::read(path).map_err(Error::file(path))?;
         let written = png::write_card(&picture, &card.to_json(false), &card.to_json(true));
         files::write(path, &written.map_err(|error| Error::damaged(path, error))?)
+    }
+
+    /// The same with another picture, if there is one. Says who that is now.
+    pub fn save(&self, character: &Character, card: &Card, picture: Option<&[u8]>) -> Result<Character> {
+        match picture {
+            None => self.write(character, card)?,
+            Some(picture) => {
+                let path = &character.file.path;
+                let written = png::write_card(picture, &card.to_json(false), &card.to_json(true));
+                files::write(path, &written.map_err(|error| Error::damaged(path, error))?)?;
+            }
+        }
+        character.file.clone().read()
     }
 
     /// Moves a card into a folder, or to the top for an empty one.
@@ -246,7 +268,7 @@ fn remove_if_empty(folder: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use serde_json::{Map, json};
 
     use super::*;
 
@@ -300,6 +322,27 @@ mod tests {
         fs::write(&picture, "neither").unwrap();
         assert!(characters.import(&picture, "").is_err());
         assert_eq!(places(&characters).len(), 4);
+    }
+
+    #[test]
+    fn a_character_can_be_saved_with_another_picture() {
+        let (_folder, characters) = folder();
+        let says = |field: &str, text: &str| Map::from_iter([(field.to_owned(), json!(text))]);
+        let mut card = Card::blank().with(says("name", "Hester"));
+        let one = characters.add(&card, None, "Drafts").unwrap();
+        assert_eq!((&*one.file.folder, &*one.file.avatar), ("Drafts", "Hester.png"));
+        assert_eq!(characters.add(&card, None, "").unwrap().file.avatar, "Hester1.png");
+        let picture = png::picture(4, 6, |x, y| [x as u8, y as u8, 0]);
+        card = card.with(says("scenario", "Night."));
+        let drawn = characters.save(&one, &card, Some(&picture)).unwrap();
+        let size = |path: &Path| fs::read(path).unwrap()[16..24].to_vec();
+        assert_eq!(size(&drawn.file.path), [0, 0, 0, 4, 0, 0, 0, 6]);
+        assert_eq!(drawn.card.data()["scenario"], json!("Night."));
+        card = card.with(says("scenario", "Noon."));
+        let kept = characters.save(&drawn, &card, None).unwrap();
+        assert_eq!((size(&kept.file.path), &kept.card.data()["scenario"]), (size(&drawn.file.path), &json!("Noon.")));
+        assert!(characters.save(&kept, &card, Some(b"no picture")).is_err());
+        assert!(kept.file.clone().read().is_ok(), "it is as it was");
     }
 
     #[test]

@@ -24,6 +24,7 @@ mod personas;
 mod place;
 pub mod png;
 pub mod sample;
+mod sessions;
 mod settings;
 mod tavern;
 mod vault;
@@ -46,9 +47,12 @@ pub use parcel::Parcel;
 pub use personas::Persona;
 use personas::Personas;
 pub use place::{Holds, Moved, Spot, Verdict, Whereabouts, inspect, relocate, warnings};
-pub use settings::{Job, Pick, Settings};
+pub use sessions::SessionFolder;
+use sessions::Sessions;
+pub use settings::{Job, Pick, Settings, Thinks};
 pub use tavern::Tavern;
 pub use vault::backup_name;
+use wackchatter_story::card::Card;
 use wackchatter_story::js;
 use wackchatter_story::lore::Book;
 use wackchatter_story::preset::Preset;
@@ -350,6 +354,31 @@ impl Library {
     /// Puts the card in this file into the library, into a folder or at the top.
     pub fn import_character(&self, from: &Path, folder: &str) -> Result<Character> {
         self.characters().import(from, folder)
+    }
+
+    /// Puts a card into the library that was never in a file, with this PNG for its picture or none.
+    pub fn add_character(&self, card: &Card, picture: Option<&[u8]>, folder: &str) -> Result<Character> {
+        self.characters().add(card, picture, folder)
+    }
+
+    /// Writes a character's card over what their file says, and this PNG over their picture if there is
+    /// one.
+    pub fn save_character(&self, character: &Character, card: &Card, picture: Option<&[u8]>) -> Result<Character> {
+        self.characters().save(character, card, picture)
+    }
+
+    fn all_sessions(&self) -> Sessions {
+        Sessions(self.root.join("cocreator/sessions"))
+    }
+
+    /// Every session with a Co-Creator, in no order.
+    pub fn sessions(&self) -> Result<Vec<SessionFolder>> {
+        self.all_sessions().all()
+    }
+
+    /// Where the session with this id is, or would be.
+    pub fn session(&self, id: &str) -> Option<SessionFolder> {
+        self.all_sessions().at(id)
     }
 
     /// Moves a card into a folder, or to the top for an empty one. Nothing else changes: a character is
