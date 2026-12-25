@@ -61,7 +61,7 @@ pub enum Tune {
 /// The bench, as far as only this thread needs to know.
 #[derive(Default)]
 pub(super) struct Scales {
-    names: Arc<[String]>,
+    pub names: Arc<[String]>,
     said: Option<Arc<str>>,
     /// Somebody looks.
     out: bool,
@@ -173,6 +173,7 @@ impl Service {
                     let was = working.id.clone();
                     let name = stock.shelf.library.rename_preset(&was, &name)?;
                     self.scales.names = stock.shelf.library.presets()?.into();
+                    self.preset_gone(&was, Some(&name));
                     self.use_preset(&name)?;
                     self.preset_moved(&was, &name)?;
                 }
@@ -191,15 +192,27 @@ impl Service {
                     self.refuse("The last preset can't be deleted. Duplicate or import another first.");
                     return Ok(());
                 }
-                stock.shelf.library.remove_preset(&working.id)?;
+                let was = working.id.clone();
+                stock.shelf.library.remove_preset(&was)?;
                 let names = stock.shelf.library.presets()?;
                 let first = names.first().cloned().unwrap_or_default();
                 self.scales.names = names.into();
                 self.scales.said = None;
+                self.preset_gone(&was, None);
                 self.use_preset(&first)?;
             }
         }
         Ok(())
+    }
+
+    /// Whatever goes by a preset of its own is told what that is called now, or that it is gone.
+    fn preset_gone(&mut self, from: &str, to: Option<&str>) {
+        if let Some(stock) = &mut self.stock
+            && stock.shelf.settings.follow_preset(from, to)
+        {
+            stock.settled = false;
+            self.later();
+        }
     }
 
     /// Uses a preset that has just come into the library.

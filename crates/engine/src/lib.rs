@@ -5,6 +5,7 @@
 //! here, on threads of the engine's own, so nothing on screen ever waits for them.
 
 mod almanac;
+pub mod arena;
 mod background;
 mod bench;
 mod books;
@@ -47,7 +48,8 @@ pub use portrait::Portrait;
 pub use safe::{Care, Safe};
 pub use service::{
     Act, Amend, Arrange, Beginning, Change, ChatLine, Choose, Command, Craft, Desk, Engine, Folders, Leaf, Library,
-    Older, Outside, Picked, Recast, Remember, Retell, Rules, Shelve, Sit, Sketching, State, Tried, Tune, View, Work,
+    Older, Outside, Picked, Play, Recast, Remember, Retell, Rules, Shelve, Sit, Sketching, State, Tried, Tune, View,
+    Work,
 };
 pub use sheet::{Fold, Notes, Reading, Sheet, Text, Update};
 pub use transcript::{

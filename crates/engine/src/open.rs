@@ -19,14 +19,12 @@ use wackchatter_story::snippets::Snippet;
 use crate::books::Drawn;
 use crate::cast::{Cast, Shelf};
 use crate::memory::{Remembered, Run};
-use crate::pieces::cut_arriving;
+use crate::pieces::{cut_arriving, marked};
 use crate::portrait::{Portrait, Portraits};
 use crate::reply::Writing;
 use crate::service::{State, blocked};
 use crate::sheet::{Notes, Reading};
-use crate::transcript::{
-    Cached, Drafted, Live, Reasoning, Row, Speaker, Stage, Transcript, numbered, read, row, unique,
-};
+use crate::transcript::{Cached, Drafted, Live, Reasoning, Row, Speaker, Stage, Transcript, numbered, read, row};
 
 /// Every message of a chat, as rows. The list is another one whenever any of them is.
 pub(crate) type Rows = Arc<[Arc<Row>]>;
@@ -360,17 +358,13 @@ impl Open {
             }
             row
         });
-        let marks = row.iter().flat_map(|row| {
+        let marks = row.as_ref().map(|row| {
             let before = old.and_then(|live| Some((live.row.as_ref()?, &live.marks)));
-            row.pieces.iter().enumerate().map(move |(n, piece)| {
-                let kept = before.filter(|(old, _)| {
-                    // The first one has the thoughts above it.
-                    old.pieces.get(n) == Some(piece) && (n > 0 || old.reasoning == row.reasoning)
-                });
-                kept.map_or_else(unique, |(_, marks)| marks[n])
-            })
+            // The first piece has the thoughts above it.
+            let same_top = before.is_some_and(|(old, _)| old.reasoning == row.reasoning);
+            marked(before.map(|(old, marks)| (&old.pieces, &**marks)), &row.pieces, same_top)
         });
-        let marks = marks.collect();
+        let marks = marks.unwrap_or_default();
         self.live = Some(Arc::new(Live {
             number: reply.number,
             kind: reply.kind,

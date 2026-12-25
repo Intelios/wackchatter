@@ -134,7 +134,7 @@ fn in_short(why: &str) -> &str {
 
 impl Shop {
     /// A model with everything that is known about it.
-    fn offer(&mut self, catalog: &Catalog, connection: &Connection, id: &str) -> Offer {
+    pub fn offer(&mut self, catalog: &Catalog, connection: &Connection, id: &str) -> Offer {
         let answer = self.answers.get(&connection.id).and_then(|answer| answer.offers.as_ref());
         if let Some(offer) = answer.and_then(|offers| offers.iter().find(|offer| offer.pick.model == id)) {
             return offer.clone();

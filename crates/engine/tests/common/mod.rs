@@ -169,7 +169,11 @@ impl DerefMut for Desk {
 impl Desk {
     /// Opens it on `chat`.
     pub fn new(chat: &str, settings: &Value) -> Self {
-        let home = Home::new(settings);
+        Self::at(Home::new(settings), chat)
+    }
+
+    /// The same for one that something was done to already.
+    pub fn at(home: Home, chat: &str) -> Self {
         let mut desk = Self { window: Window::with(home.folders()), home };
         desk.open(chat);
         desk

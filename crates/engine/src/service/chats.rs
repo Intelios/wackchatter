@@ -564,8 +564,9 @@ impl Service {
         }
         let model = Model::known(&connection, key.as_ref(), &pick.model, listing.clone())?;
         let model = Arc::new(model.with_effort(effort));
-        // One for chats, one or two for a Co-Creator, its side chat and the bench are in use at once.
-        self.models.truncate(5);
+        // One for chats, one or two for a Co-Creator, its side chat and the bench are in use at once, and
+        // four in the Arena.
+        self.models.truncate(9);
         self.models.insert(0, Kept { key, effort, listing, model: Arc::clone(&model) });
         Ok(model)
     }
@@ -579,7 +580,11 @@ impl Service {
     /// Shows what more there is of a reply.
     pub(super) fn more(&mut self, number: u64) {
         let Some(at) = self.writing(number) else {
-            if !self.more_of_a_session(number) && !self.more_of_a_trial(number) && !self.more_of_a_side(number) {
+            let elsewhere = self.more_of_a_session(number)
+                || self.more_of_a_trial(number)
+                || self.more_of_a_side(number)
+                || self.more_of_a_bout(number);
+            if !elsewhere {
                 self.tell_more(number);
             }
             return;
@@ -599,7 +604,8 @@ impl Service {
                 self.remember_by_itself(at);
             }
             None => {
-                if let Some(end) = self.trial_ended(number, end) {
+                let end = self.trial_ended(number, end).and_then(|end| self.bout_ended(number, end));
+                if let Some(end) = end {
                     self.came_back(number, end);
                 }
             }

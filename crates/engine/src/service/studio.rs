@@ -502,6 +502,7 @@ impl Service {
                 }
             }
         }
+        self.arena_moved(from, to)?;
         self.show_session();
         self.list_sessions()
     }

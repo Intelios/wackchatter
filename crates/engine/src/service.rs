@@ -3,6 +3,7 @@
 //! One thing happens at a time here, in the order it was asked for. Only replies are written
 //! elsewhere, and what comes of them comes in through the same queue.
 
+mod arena;
 mod beginning;
 mod books;
 mod characters;
@@ -45,6 +46,8 @@ use wackchatter_story::snippets::{self, Edit, Of, Snippet};
 use wackchatter_story::tokens::{Counter, Encoding};
 use wackcore::catalog::Level;
 
+pub use self::arena::Play;
+use self::arena::{Floor, Ranges};
 use self::books::Lectern;
 pub use self::books::{Leaf, Shelve};
 pub use self::characters::Arrange;
@@ -66,6 +69,7 @@ use self::sessions::Sitting;
 pub use self::sessions::{Sit, Work};
 pub use self::studio::Craft;
 use crate::almanac::Almanac;
+use crate::arena::Arena;
 use crate::background::Background;
 use crate::bench::{Bench, Working};
 use crate::books::Bookcase;
@@ -194,6 +198,8 @@ pub enum Command {
     },
     /// Work on a card by hand.
     Studio(Craft),
+    /// Find out which model writes best.
+    Arena(Play),
     /// Show in TokenTrail what was spent here, on whoever is on screen if anybody is.
     Stats,
     /// Try again to write down what couldn't be.
@@ -284,6 +290,8 @@ pub struct View {
     pub session: Option<Arc<Session>>,
     /// The cards somebody works on by hand, while they do.
     pub studio: Studio,
+    /// The Arena, for as long as somebody is there.
+    pub arena: Option<Arc<Arena>>,
     /// The regex scripts.
     pub rules: Arc<Rules>,
     /// The connections, and the models on them. Empty until somebody could want to see it.
@@ -482,6 +490,8 @@ enum Step {
     Nearby(usize, Running),
     /// Something about the library as a whole.
     Found(Found),
+    /// How sure the Arena's ratings are, and which time that was asked.
+    Ranged(u64, Ranges),
     Quit,
 }
 
@@ -576,6 +586,7 @@ struct Service {
     scales: Scales,
     lectern: Lectern,
     crafting: studio::Crafting,
+    floor: Floor,
     album: Album,
     seeker: find::Seeker,
     /// How often something was let go over the window.
@@ -646,6 +657,7 @@ impl Service {
             scales: Scales::default(),
             lectern: Lectern::default(),
             crafting: studio::Crafting::default(),
+            floor: Floor::default(),
             album: Album::default(),
             seeker: find::Seeker::default(),
             arrivals: 0,
@@ -688,7 +700,9 @@ impl Service {
             };
             let mut heard = None;
             for step in worth_doing(std::iter::once(first).chain(queue.try_iter()).collect()) {
-                self.scales.stale |= !matches!(step, Step::More(_) | Step::Faces(_));
+                let new = !matches!(step, Step::More(_) | Step::Faces(_));
+                self.scales.stale |= new;
+                self.floor.stale |= new;
                 let done = match step {
                     Step::Do(number, command) => {
                         heard = Some(number);
@@ -728,6 +742,10 @@ impl Service {
                         Ok(())
                     }
                     Step::Found(found) => self.found_out(found),
+                    Step::Ranged(turn, ranges) => {
+                        self.ranged(turn, ranges);
+                        Ok(())
+                    }
                     Step::Quit => break 'open,
                 };
                 if let Err(error) = done {
@@ -738,6 +756,7 @@ impl Service {
             self.weigh();
             self.show_books();
             self.show_studio();
+            self.show_arena();
             self.show_memory();
             self.show_finding();
             if let Some(heard) = heard {
@@ -774,6 +793,7 @@ impl Service {
             Command::Sessions(what) => self.sit(what)?,
             Command::Session { id, work } => self.work(&id, work)?,
             Command::Studio(what) => self.craft(what)?,
+            Command::Arena(what) => self.play(what)?,
             Command::Stats => self.open_stats(),
             Command::CloseChat => self.look_away(),
             Command::PlayAs(persona) => self.become_somebody(persona, true),
@@ -924,11 +944,13 @@ impl Service {
             self.stop_memory(at);
         }
         self.call_everybody_off();
+        self.stop_bouts(|_| true);
         self.close_sessions();
         (self.sketched, self.studied) = (None, None);
         self.save_craft(true);
         self.save();
         self.crafting.put_away();
+        self.floor.put_away();
         self.open.clear();
         self.current = None;
         self.inspector.forget(None);

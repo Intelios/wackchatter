@@ -273,20 +273,45 @@ impl Errand {
 
     /// What the model answered, or why there is no answer, and what it used.
     pub fn settle(&self, end: End, now: i64, counter: &Counter) -> (Result<String, String>, Option<Used>) {
+        let Finished { text, trouble, cut, used, .. } = self.finish(end, now, counter);
+        // Half of an answer to a question is none.
+        let cut = || cut.then(|| "The reply was cut short by the provider.".to_owned());
+        let answer = match trouble.or_else(cut) {
+            Some(why) => Err(why),
+            None => Ok(text),
+        };
+        (answer, used)
+    }
+
+    /// The same where whatever came of it is worth reading.
+    pub fn finish(&self, end: End, now: i64, counter: &Counter) -> Finished {
         let ended_at = Instant::now();
         let arrived = self.arriving.so_far();
         let came = Came::of(end, &arrived);
         let Self { id, feature, model, outgoing, sent, .. } = self;
         let sent = Sent { id, feature, model, outgoing, at: *sent };
         let used = sent.used(&arrived, &came.text, &came.details, &came.verdict, (ended_at, now), counter);
-        // Half of an answer to a question is none.
-        let cut = || came.verdict.cut.then(|| "The reply was cut short by the provider.".to_owned());
-        let answer = match came.trouble.or_else(cut) {
-            Some(why) => Err(why),
-            None => Ok(came.text),
-        };
-        (answer, used)
+        let counted = came.details.usage.filter(|usage| usage.context_tokens() > 0);
+        Finished {
+            read: counted.map(|usage| usage.context_tokens()),
+            text: came.text,
+            trouble: came.trouble,
+            cut: came.verdict.cut,
+            used,
+        }
     }
+}
+
+/// What came of an errand.
+pub(crate) struct Finished {
+    pub text: String,
+    /// Why it isn't what was asked for.
+    pub trouble: Option<String>,
+    /// The model could have gone on.
+    pub cut: bool,
+    /// How many tokens the provider says it read, out of its cache included.
+    pub read: Option<u64>,
+    pub used: Option<Used>,
 }
 
 /// A number nothing else a model was asked for has, since the app was started.

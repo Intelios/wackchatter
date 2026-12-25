@@ -9,6 +9,8 @@ use std::thread;
 
 use wackchatter_story::markdown::{Block, Link, Run, Words, read, read_arriving};
 
+use crate::transcript::unique;
+
 /// How many bytes of text a piece should have, more or less. One laid out in full is about a
 /// third of a millisecond's work.
 const PIECE: usize = 1_000;
@@ -43,6 +45,17 @@ pub(crate) fn cut_all(texts: &[(Arc<str>, bool)]) -> Vec<Pieces> {
 /// The same for a reply that is still being written.
 pub(crate) fn cut_arriving(text: &str) -> Pieces {
     cut(read_arriving(text), false)
+}
+
+/// A number for each piece. One that is as it was keeps the number it had, so that only what is new has
+/// to be laid out.
+pub(crate) fn marked(old: Option<(&Pieces, &[u64])>, new: &Pieces, same_top: bool) -> Arc<[u64]> {
+    let marks = new.iter().enumerate().map(|(n, piece)| {
+        // Something may stand above the first one.
+        let kept = old.filter(|(old, _)| old.get(n) == Some(piece) && (n > 0 || same_top));
+        kept.and_then(|(_, marks)| marks.get(n).copied()).unwrap_or_else(unique)
+    });
+    marks.collect()
 }
 
 fn cut(blocks: Vec<Block>, yours: bool) -> Pieces {

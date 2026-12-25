@@ -47,6 +47,8 @@ pub struct ArenaSettings {
     pub holds: bool,
     /// Whose rounds count as whose: the same model on two connections.
     pub merged: Vec<(String, String)>,
+    /// Two who look like the same model and aren't to count as one. 3.3 kept this in the browser.
+    pub apart: Vec<(String, String)>,
 }
 
 impl Default for ArenaSettings {
@@ -59,6 +61,7 @@ impl Default for ArenaSettings {
             persona: None,
             holds: true,
             merged: Vec::new(),
+            apart: Vec::new(),
         }
     }
 }
@@ -104,6 +107,10 @@ impl ArenaSettings {
             persona: some("personaId"),
             holds: all.get("holdBlindUntilComplete") != Some(&Value::Bool(false)),
             merged: merged.filter_map(|(from, to)| Some((from.clone(), to.as_str()?.to_owned()))).collect(),
+            apart: all
+                .get("keptApart")
+                .and_then(|pairs| serde_json::from_value(pairs.clone()).ok())
+                .unwrap_or_default(),
         }
     }
 
@@ -142,6 +149,10 @@ impl ArenaSettings {
             ("mergedContenders", Value::Object(merged.collect())),
         ] {
             all.insert(key.into(), value);
+        }
+        // Ours alone, so it is only there once somebody needs it.
+        if !self.apart.is_empty() || all.contains_key("keptApart") {
+            all.insert("keptApart".into(), json!(self.apart));
         }
         Value::Object(all)
     }
