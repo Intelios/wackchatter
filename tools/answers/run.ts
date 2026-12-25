@@ -116,7 +116,8 @@ const environment = {
   personality: 'Dry.',
   scenario: 'An evening.',
   persona: 'Rows the post.',
-  mesExamples: '<START>\n{{char}}: Hm.',
+  // No macros in it: 3.3 leaves those in a card's texts as they are, and 4.0 fills them in.
+  mesExamples: '<START>\nMira Vale: Hm.',
   charVersion: '1.2',
   charPrompt: 'Be her.',
   charJailbreak: 'Still her.',
@@ -764,7 +765,13 @@ const WORDING = [
   '{{lastMessage}}', '{{lastUserMessage}}', '{{lastCharMessage}}', '{{persona}}', '{{scenario}}', '{{personality}}', '{{maxPrompt}}', '{{// a note}}', '{{trim}}', '<USER>', '<BOT>',
   '<rules>', '{{original}}', '{{input}}', '{{summary}}', '{{memories}}', '{{charPrompt}}', '灯台守', '😀', '*nods*', '"No," she said.', '{{noop}}',
 ];
-const prose = (most: number) => many(1 + Math.floor(random() * most), () => pick(WORDING)).join(pick([' ', '', '\n']));
+// A macro that names one of a card's texts, where that text has macros of its own: 3.3 puts it in as
+// it was written, and 4.0 fills it in like SillyTavern. So a prompt has either the one or the other.
+const NAMING = ['{{persona}}', '{{scenario}}', '{{personality}}', '{{charPrompt}}'];
+const WITHOUT_MACROS = WORDING.filter((words) => !/\{\{|<(USER|BOT)>/.test(words));
+const UNNAMED = WORDING.filter((words) => !NAMING.includes(words));
+let wording = WORDING;
+const prose = (most: number, from = wording) => many(1 + Math.floor(random() * most), () => pick(from)).join(pick([' ', '', '\n']));
 const sometimes = (chance: number, make: () => string) => (random() < chance ? make() : '');
 const promptScript = (i: number) => ({
   id: `s${i}`, scriptName: 's', findRegex: pick(['/lamp/g', 'the', '/[aeiou]/gi', '/^.*tide.*$/gm', '/{{char}}/g', '/[\\s\\S]*rows[\\s\\S]*/', 'nods', '/(\\w+) lit/']),
@@ -775,6 +782,9 @@ const promptScript = (i: number) => ({
 await save('prompts', () => many(cases(250), (i) => {
   const kind = pick(['normal', 'normal', 'normal', 'swipe', 'regenerate', 'continue', 'continue', 'impersonate']);
   const prefill = random() < 0.4;
+  const named = random() < 0.5;
+  wording = named ? WORDING : UNNAMED;
+  const written = named ? WITHOUT_MACROS : UNNAMED;
   // Words of the character's after a reply that is carried on: a mistake of 3.3's, tested on its own.
   const role = () => pick(kind === 'continue' && prefill ? ['system', 'user'] : ['system', 'user', 'assistant']);
   const extras = (id: string) => ({
@@ -794,11 +804,13 @@ await save('prompts', () => many(cases(250), (i) => {
     identifier: prompt.identifier, enabled: ['chatHistory', 'main'].includes(prompt.identifier) ? random() < 0.95 : random() < 0.85,
   }));
   const character = {
-    name: pick(['Mira', 'Mira Vale 灯']), description: sometimes(0.9, () => prose(8)), personality: `Dry. ${prose(2)}`, scenario: `An evening. ${prose(2)}`,
+    name: pick(['Mira', 'Mira Vale 灯']), description: sometimes(0.9, () => prose(8, written)),
+    // A preset always names these two.
+    personality: `Dry. ${prose(2, WITHOUT_MACROS)}`, scenario: `An evening. ${prose(2, WITHOUT_MACROS)}`,
     mes_example: sometimes(0.6, () => many(1 + Math.floor(random() * 6), () => pick([
       '<START>\n', '<start>', '{{char}}: Hm. {{getvar::mood}}\n', '{{user}}: Well?\n', '<USER>: Old.\n', '  {{CHAR}} : Spaced.\n', '\n\n{{char}}:\n', 'Nobody says this.\n', '{{char}}: Two\nlines {{user}}: here.\n', '<BOT>:{{noop}}\n',
     ])).join('')),
-    system_prompt: sometimes(0.3, () => `Card: {{original}} ${prose(3)} {{original}}`), post_history_instructions: sometimes(0.3, () => prose(5)),
+    system_prompt: sometimes(0.3, () => (named ? `Card: ${prose(3, WITHOUT_MACROS)}` : `Card: {{original}} ${prose(3)} {{original}}`)), post_history_instructions: sometimes(0.3, () => prose(5)),
     creator_notes: 'Notes.', character_version: '1',
   };
   const raw = {
@@ -812,7 +824,7 @@ await save('prompts', () => many(cases(250), (i) => {
   };
   const preset = normalizePreset(structuredClone(raw));
   const persona = random() < 0.2 ? null : {
-    id: 'p', name: pick(['Sam', 'Sam', 'Łucja of the Long Pier, Keeper of the Lamp and of Everything Else Besides']), description: sometimes(0.85, () => prose(4)), ...some(0.5, { position: () => pick(['inPrompt', 'topAuthorNote', 'bottomAuthorNote', 'atDepth', 'none']), depth: () => pick([0, 1, 3]), role }),
+    id: 'p', name: pick(['Sam', 'Sam', 'Łucja of the Long Pier, Keeper of the Lamp and of Everything Else Besides']), description: sometimes(0.85, () => prose(4, written)), ...some(0.5, { position: () => pick(['inPrompt', 'topAuthorNote', 'bottomAuthorNote', 'atDepth', 'none']), depth: () => pick([0, 1, 3]), role }),
   };
   const count = Math.floor(random() ** 2 * 24);
   const messages = many(count, (at) => ({

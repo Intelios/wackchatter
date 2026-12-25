@@ -223,13 +223,26 @@ pub fn substitute_with(
     source: &str,
     finish: Option<&dyn Fn(&str) -> String>,
 ) -> String {
+    fill(text, environment, seed, runtime, source, finish, false)
+}
+
+/// The same for a text that may be `part_of_a_card` itself, and came out of another one.
+fn fill(
+    text: &str,
+    environment: &Environment,
+    seed: &str,
+    runtime: &mut Runtime,
+    source: &str,
+    finish: Option<&dyn Fn(&str) -> String>,
+    part_of_a_card: bool,
+) -> String {
     let text = trim_macro(&legacy_names(text, environment)).into_owned();
     if !text.contains("{{") {
         return text;
     }
 
     let mut out = String::with_capacity(text.len());
-    let mut pass = Pass::default();
+    let mut pass = Pass { part_of_a_card, ..Pass::default() };
     let mut rest = text.as_str();
     while let Some((before, body, after)) = next_macro(rest) {
         out.push_str(before);
@@ -325,6 +338,9 @@ struct Pass {
     /// `{{pick}}`s so far. Two that are written alike still choose for themselves.
     picks: u32,
     used: HashSet<String>,
+    /// The text is out of a card. Another of its texts isn't put into it, or two that name each
+    /// other would never end.
+    part_of_a_card: bool,
 }
 
 /// One macro, or `None` when nobody knows it.
@@ -414,13 +430,18 @@ fn resolve(
                     String::new()
                 }
             }
-            None => {
-                let value = value(&name, environment, runtime.now);
-                if value.is_none() {
+            None => match value(&name, environment, runtime.now) {
+                Some(_) if pass.part_of_a_card && WRITTEN.contains(&&*name) => {
                     runtime.warn(whole, source);
+                    return None;
                 }
-                return value;
-            }
+                Some(text) if WRITTEN.contains(&&*name) => fill(&text, environment, seed, runtime, source, None, true),
+                Some(value) => value,
+                None => {
+                    runtime.warn(whole, source);
+                    return None;
+                }
+            },
         },
     })
 }
@@ -464,6 +485,21 @@ fn value(name: &str, e: &Environment, now: Moment) -> Option<String> {
         _ => return None,
     })
 }
+
+/// Those of [`VALUES`] that somebody wrote macros into, as cards and personas are full of them.
+/// They are filled in on the way, as in SillyTavern. A name or a message never is.
+const WRITTEN: &[&str] = &[
+    "description",
+    "personality",
+    "scenario",
+    "persona",
+    "mesexamples",
+    "mesexamplesraw",
+    "charprompt",
+    "charjailbreak",
+    "charinstruction",
+    "creatornotes",
+];
 
 /// Every macro that reads something out.
 pub const VALUES: &[&str] = &[
@@ -612,6 +648,20 @@ mod tests {
         assert_eq!(text, "{{nope}} {{NOPE}} {{}} Mira");
         assert_eq!(runtime.warnings.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(), ["{{nope}}", "{{}}"]);
         assert!(runtime.warnings.iter().all(|w| w.source == "main"));
+    }
+
+    #[test]
+    fn what_a_card_says_is_filled_in_where_it_goes() {
+        let environment = Environment {
+            scenario: "{{user}} waits for {{char}}. {{setvar::late::yes}}{{personality}}".into(),
+            personality: "Dry, says {{scenario}}".into(),
+            ..environment()
+        };
+        let mut runtime = runtime();
+        let text = substitute("[Where: {{scenario}}] {{getvar::late}}", &environment, "", &mut runtime, "scenario");
+        // One text of a card isn't put into another, or these two would never end.
+        assert_eq!(text, "[Where: Sam waits for Mira. {{personality}}] yes");
+        assert_eq!(runtime.warnings.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(), ["{{personality}}"]);
     }
 
     #[test]

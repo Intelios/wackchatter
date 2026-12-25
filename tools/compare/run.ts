@@ -128,6 +128,13 @@ async function theirs(checkout: string, work: string) {
       continue;
     }
     const persona = personas.find((each: Line) => each.id === chat.metadata.persona) ?? null;
+    // 3.3 leaves these names as they are where a preset names one of a card's texts. 4.0 doesn't.
+    const names = (about: Line | null) => about && Object.fromEntries(Object.entries(about).map(([key, value]) => [
+      key, typeof value === 'string' && key !== 'name'
+        ? value.replace(/\{\{user\}\}|<USER>/gi, () => persona?.name ?? 'User').replace(/\{\{char\}\}|<BOT>|<CHAR>/gi, () => card.name)
+        : value,
+    ]));
+    const [named, somebody] = [names(card), names(persona)];
     const sources = composeLorebookSources({
       character: card, linkedName: typeof card.extensions?.world === 'string' ? card.extensions.world : null, loaded: books,
       globalIds: settings.globalLorebooks ?? [], personaId: persona?.lorebookId ?? undefined,
@@ -141,7 +148,7 @@ async function theirs(checkout: string, work: string) {
       const lore = worldInfoForChat({ sources, messages: toChatMessages(started), settings: settings.worldInfo, preset, chatId: id, countTokens });
       // What Nexus recalls is left out on both sides.
       const { inspection: it } = prepareChatRequest({
-        mode: started.mode, started, model, preset, character: card, persona, lore, countTokens, nexusRecall: undefined,
+        mode: started.mode, started, model, preset, character: named, persona: somebody, lore, countTokens, nexusRecall: undefined,
         memoryMode: chat.metadata.memoryMode ?? settings.memoryMode, nexusSettings: settings.nexus, summarySettings: settings.summary,
         guidanceSettings: settings.guidance, globalVariables: settings.variables, regexScripts: settings.regexScripts,
       });

@@ -135,6 +135,18 @@ fn words_around_nothing_are_left_out() {
 }
 
 #[test]
+fn a_cards_macros_are_filled_in_where_a_preset_names_its_text() {
+    let own = json!({ "identifier": "own", "content": "About {{user}}: {{persona}}" });
+    let prompts = json!([marker("scenario"), marker("charPersonality"), own, marker(HISTORY)]);
+    let card = json!({ "name": "Mira", "scenario": "{{user}} is late.", "personality": "<USER>'s friend." });
+    let mut table = Table::new(preset(prompts, json!({ "new_chat_prompt": "" })), card, &[">Hi."]);
+    table.scene.environment.persona = "{{user}} rows for {{char}}.".into();
+    // 3.3 sends the braces, and SillyTavern doesn't.
+    assert_eq!(table.texts(Kind::Send), ["Sam is late.", "Sam's friend.", "About Sam: Sam rows for Mira.", "Hi."]);
+    assert!(table.build(Kind::Send, &Lore::default(), None).warnings.is_empty());
+}
+
+#[test]
 fn a_reply_is_carried_on_and_nothing_else_is() {
     let prompts = json!([marker(HISTORY), { "identifier": "own", "role": "assistant", "content": "Mm." }]);
     let raw = json!({ "continue_prefill": true, "continue_postfix": "", "new_chat_prompt": "" });
