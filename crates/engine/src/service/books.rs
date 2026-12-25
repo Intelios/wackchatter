@@ -33,21 +33,21 @@ pub enum Shelve {
     /// Delete it. Nobody asks for it any more.
     Remove(Arc<str>),
     /// Put a new entry at the end of a book, and open that.
-    Add(Arc<str>),
+    Add(Tome),
     /// Have this in one of the fields of an entry, by the names a book's file has for them.
     Put {
-        book: Arc<str>,
+        book: Tome,
         entry: u64,
         field: &'static str,
         value: Value,
     },
     Drop {
-        book: Arc<str>,
+        book: Tome,
         entry: u64,
     },
     /// List a book's entries in this order.
     Arrange {
-        book: Arc<str>,
+        book: Tome,
         entries: Vec<u64>,
     },
     /// Change how lore is looked for in every chat, by what the settings call it.
@@ -170,9 +170,15 @@ impl Service {
         Ok(())
     }
 
-    fn revise(&mut self, book: &str, change: impl FnOnce(&mut Book)) -> library::Result<()> {
+    fn revise(&mut self, book: &Tome, change: impl FnOnce(&mut Book)) -> library::Result<()> {
         let Some(stock) = &self.stock else { return Ok(()) };
-        if stock.shelf.books.change(&stock.shelf.library, book, change)? {
+        let changed = match book {
+            Tome::Shelf(book) => stock.shelf.books.change(&stock.shelf.library, book, change)?,
+            Tome::Studio => self.crafting.revise(change),
+            // Whoever is talked to is read there, and not worked on.
+            Tome::Card => false,
+        };
+        if changed {
             self.later();
         }
         Ok(())
@@ -287,6 +293,7 @@ impl Service {
         let mut trouble = None;
         let read = leaf.book.as_ref().and_then(|tome| match tome {
             Tome::Card => own,
+            Tome::Studio => self.crafting.book(),
             Tome::Shelf(name) => match books.get(library, name) {
                 Ok(book) => Some((Arc::clone(name), book?)),
                 Err(error) => {

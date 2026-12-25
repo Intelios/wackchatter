@@ -169,6 +169,22 @@ impl Pictures {
         None
     }
 
+    /// A picture is in this version of a file now, and still the same. Whoever hasn't heard of that yet
+    /// finds it where it was.
+    pub(crate) fn also(&self, from: (&Path, Option<i64>), to: (&Path, Option<i64>)) {
+        let mut state = self.state();
+        let cuts: Vec<_> = (state.cuts.iter())
+            .filter(|((path, changed, _), _)| (&**path, *changed) == from)
+            .filter_map(|((.., cut), (made, asked))| match made {
+                Made::Picture(picture) => Some((*cut, picture.clone(), *asked)),
+                _ => None,
+            })
+            .collect();
+        for (cut, picture, asked) in cuts {
+            state.cuts.entry((to.0.to_owned(), to.1, cut)).or_insert((Made::Picture(picture), asked));
+        }
+    }
+
     /// How many have been read so far. Once it is another number, there is more to see.
     pub fn made(&self) -> u64 {
         self.state().made

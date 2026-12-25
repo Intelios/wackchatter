@@ -394,6 +394,34 @@ impl Library {
         self.characters().save(character, card, picture)
     }
 
+    /// Writes a character's card under the name that is on it now, and has their file called after it. What
+    /// knew them by the old one is told by [`Chats::follow`] and [`Settings::follow_character`].
+    pub fn rename_character(&self, character: &Character, card: &Card) -> Result<Character> {
+        let renamed = self.characters().rename(character, card)?;
+        if renamed.file.avatar != character.file.avatar {
+            backup::note_name(&self.root, &character.file.avatar, &renamed.file.avatar)?;
+        }
+        Ok(renamed)
+    }
+
+    /// Deletes a card for good, and nothing else.
+    pub fn remove_character(&self, avatar: &str) -> Result<()> {
+        self.characters().remove(avatar)
+    }
+
+    /// Writes a character's card to a file for somebody else: as a picture, or as JSON.
+    pub fn export_character(&self, avatar: &str, to: &Path) -> Result<()> {
+        let Some(character) = self.character(avatar)? else { return Ok(()) };
+        let card = character.card.for_others();
+        let path = &character.file.path;
+        if to.extension().is_some_and(|end| end.eq_ignore_ascii_case("json")) {
+            return files::write(to, card.to_file().as_bytes());
+        }
+        let picture = std::fs::read(path).map_err(Error::file(path))?;
+        let written = png::write_card(&picture, &card.to_json(false), &card.to_json(true));
+        files::write(to, &written.map_err(|error| Error::damaged(path, error))?)
+    }
+
     fn all_sessions(&self) -> Sessions {
         Sessions(self.root.join("cocreator/sessions"))
     }

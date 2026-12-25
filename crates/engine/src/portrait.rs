@@ -91,6 +91,14 @@ impl Portraits {
         }
     }
 
+    /// The same after a file was written that has other words in it, and the same picture.
+    pub(crate) fn rewritten(&self, from: &Path, to: &Path) {
+        let mut known = self.read.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, portrait)) = known.remove(from) {
+            known.insert(to.to_owned(), (Stamp::of(to), portrait));
+        }
+    }
+
     /// The portraits in these files, in the same order. A missing or broken one is `None`: a chat
     /// can be read without its pictures.
     pub(crate) fn get(&self, paths: &[PathBuf]) -> Vec<Option<Arc<Portrait>>> {

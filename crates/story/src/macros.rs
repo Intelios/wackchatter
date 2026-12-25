@@ -270,7 +270,7 @@ fn fill(
 }
 
 /// The first `{{…}}` with no brace inside it: what comes before, its body, and what comes after.
-fn next_macro(text: &str) -> Option<(&str, &str, &str)> {
+pub(crate) fn next_macro(text: &str) -> Option<(&str, &str, &str)> {
     let mut from = 0;
     loop {
         let open = from + text[from..].find("{{")?;

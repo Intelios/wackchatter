@@ -58,6 +58,17 @@ impl Bench {
         self.list.get_mut(self.at)
     }
 
+    /// Somebody a preset is tried with is called something else now.
+    pub fn follow_card(&mut self, from: &str, to: Option<&str>) {
+        let Some(to) = to else { return };
+        for trial in &mut self.list {
+            if trial.setup.card.as_deref() == Some(from) {
+                Arc::make_mut(&mut trial.setup).card = Some(to.to_owned());
+                to.clone_into(&mut trial.open.chat.character);
+            }
+        }
+    }
+
     fn writing(&self, number: u64) -> Option<usize> {
         self.list.iter().position(|trial| trial.open.reply.as_ref().is_some_and(|reply| reply.number == number))
     }

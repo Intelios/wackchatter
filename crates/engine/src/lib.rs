@@ -30,6 +30,7 @@ mod service;
 pub mod session;
 mod sheet;
 mod stats;
+pub mod studio;
 mod transcript;
 pub mod workshop;
 
@@ -45,8 +46,8 @@ pub use pieces::Pieces;
 pub use portrait::Portrait;
 pub use safe::{Care, Safe};
 pub use service::{
-    Act, Amend, Arrange, Beginning, Change, ChatLine, Choose, Command, Desk, Engine, Folders, Leaf, Library, Older,
-    Outside, Picked, Recast, Remember, Retell, Rules, Shelve, Sit, Sketching, State, Tried, Tune, View, Work,
+    Act, Amend, Arrange, Beginning, Change, ChatLine, Choose, Command, Craft, Desk, Engine, Folders, Leaf, Library,
+    Older, Outside, Picked, Recast, Remember, Retell, Rules, Shelve, Sit, Sketching, State, Tried, Tune, View, Work,
 };
 pub use sheet::{Fold, Notes, Reading, Sheet, Text, Update};
 pub use transcript::{

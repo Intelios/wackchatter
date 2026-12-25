@@ -113,7 +113,7 @@ impl Somebody {
 }
 
 /// Milliseconds since 1970.
-fn since(at: SystemTime) -> Option<i64> {
+pub(crate) fn since(at: SystemTime) -> Option<i64> {
     i64::try_from(at.duration_since(UNIX_EPOCH).ok()?.as_millis()).ok()
 }
 

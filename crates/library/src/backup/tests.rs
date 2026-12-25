@@ -313,6 +313,50 @@ fn a_renewed_copy_keeps_the_files_that_changed_here() {
     }
 }
 
+/// A character who is called something else here, and is still talked to in 3.x under the old name.
+#[test]
+fn a_renamed_character_keeps_their_chats_when_the_copy_is_renewed() {
+    let both = Both::new();
+    let mira = "Mira Vale.png";
+    let library = Library::open(&both.to).unwrap();
+    let theirs = |root: &Path, card: &str| Library::open(root).unwrap().chats().unwrap().with(card).unwrap().len();
+    let count = theirs(&both.to, mira);
+    assert!(count > 0);
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    let rename = |from: &str, to: &str| {
+        let character = library.character(from).unwrap().unwrap();
+        let name = serde_json::Map::from_iter([("name".to_owned(), json!(to))]);
+        let renamed = library.rename_character(&character, &character.card.with(name)).unwrap().file.avatar;
+        library.chats().unwrap().follow(from, &renamed).unwrap();
+        let mut settings = library.settings().unwrap();
+        settings.follow_character(from, Some(&renamed));
+        library.save_settings(&settings).unwrap();
+        renamed
+    };
+    let mut settings = library.settings().unwrap();
+    settings.set_rating(mira, Some(4));
+    library.save_settings(&settings).unwrap();
+    assert_eq!(rename(mira, "Mira of the Light"), "Mira of the Light.png");
+    let now = rename("Mira of the Light.png", "Mirabel");
+
+    for round in 0..3 {
+        // They were talked to there, too.
+        both.theirs(sample::LAMP_ROOM, &format!("Went on there {round}"));
+        renew(&both.from, &both.to, |_| ()).unwrap();
+        let library = Library::open(&both.to).unwrap();
+        assert_eq!((theirs(&both.to, &now), theirs(&both.to, mira)), (count, 0), "round {round}");
+        assert!(both.titles().contains(&format!("Went on there {round}")));
+        let files: Vec<String> = library.character_files().unwrap().into_iter().map(|file| file.avatar).collect();
+        assert!(files.contains(&now) && !files.contains(&mira.to_owned()), "round {round}: {files:?}");
+        assert_eq!(library.character(&now).unwrap().unwrap().name(), "Mirabel");
+        assert_eq!((library.settings().unwrap().rating(&now), files.len()), (Some(4), 3));
+    }
+    library.remove_character(&now).unwrap();
+    renew(&both.from, &both.to, |_| ()).unwrap();
+    renew(&both.from, &both.to, |_| ()).unwrap();
+    assert_eq!(Library::open(&both.to).unwrap().character_files().unwrap().len(), 2, "and stay gone");
+}
+
 #[test]
 fn a_copy_from_before_files_were_noted_is_renewed_as_well() {
     let both = Both::new();

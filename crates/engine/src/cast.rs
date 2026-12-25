@@ -355,7 +355,7 @@ fn memory(chat: &Chat, settings: &Settings, recalled: &str) -> Option<Memory> {
 }
 
 /// The time on the wall, for macros.
-fn now() -> Moment {
+pub(crate) fn now() -> Moment {
     let now = Zoned::now();
     Moment {
         year: i32::from(now.year()),

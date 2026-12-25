@@ -205,6 +205,20 @@ impl Chats {
         Ok(true)
     }
 
+    /// Every chat with the character in this file, whoever that is.
+    pub fn with(&self, character: &str) -> Result<Vec<String>> {
+        let mut query =
+            self.database.prepare_cached("SELECT id FROM chats WHERE character_id = ? AND kind = 'direct'")?;
+        Ok(query.query_map([character], |row| row.get(0))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Has every chat with a character know them by their new file. Nobody went on with any of them, so
+    /// they stay where they are in the list, and whoever has one open can still save it.
+    pub fn follow(&mut self, from: &str, to: &str) -> Result<()> {
+        self.database.execute("UPDATE chats SET character_id = ?2 WHERE character_id = ?1", [from, to])?;
+        Ok(())
+    }
+
     /// Writes the whole database into a new file, as it is at this moment.
     pub(crate) fn copy_to(&self, path: &Path) -> Result<()> {
         self.database.execute("VACUUM INTO ?", [path.to_string_lossy()])?;

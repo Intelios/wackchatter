@@ -29,7 +29,7 @@ fn shelf(name: &str) -> Tome {
 }
 
 fn put(desk: &mut Desk, entry: u64, field: &'static str, value: impl Into<Value>) -> Arc<OpenBook> {
-    let case = shelve(desk, Shelve::Put { book: CAUSEWAY.into(), entry, field, value: value.into() });
+    let case = shelve(desk, Shelve::Put { book: shelf(CAUSEWAY), entry, field, value: value.into() });
     case.open.clone().unwrap()
 }
 
@@ -94,13 +94,13 @@ fn what_is_written_in_a_book_counts_at_once() {
     assert!(fired.contains(&("The causeway", &said)) && fired.contains(&("What everyone knows", &Reason::Always)));
     assert!(lore.skipped.iter().any(|one| (&*one.entry.label, one.why) == ("The old ferry", Why::Off)));
 
-    let book = shelve(&mut desk, Shelve::Add(CAUSEWAY.into())).open.clone().unwrap();
+    let book = shelve(&mut desk, Shelve::Add(shelf(CAUSEWAY))).open.clone().unwrap();
     let new = book.entry.expect("a new one is open right away");
     assert_eq!((new, book.entry(new).unwrap().text("content")), (4, "New entry."));
     assert_eq!(desk.window.until_chat(|chat| chat.books[0].entries == 5).books.len(), 1);
-    let order = Shelve::Arrange { book: CAUSEWAY.into(), entries: vec![4, 0, 1, 2, 3] };
+    let order = Shelve::Arrange { book: shelf(CAUSEWAY), entries: vec![4, 0, 1, 2, 3] };
     assert_eq!(labels(shelve(&mut desk, order).open.as_ref().unwrap())[0], "#4");
-    let book = shelve(&mut desk, Shelve::Drop { book: CAUSEWAY.into(), entry: 4 }).open.clone().unwrap();
+    let book = shelve(&mut desk, Shelve::Drop { book: shelf(CAUSEWAY), entry: 4 }).open.clone().unwrap();
     assert_eq!((book.entries.len(), book.entry), (4, None));
 }
 

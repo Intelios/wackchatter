@@ -301,7 +301,7 @@ impl Sitting {
     }
 
     /// Says something is to be told about it to whoever lists them.
-    fn touch(&mut self) {
+    pub fn touch(&mut self) {
         self.listed = false;
     }
 }

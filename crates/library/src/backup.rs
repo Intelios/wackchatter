@@ -165,7 +165,7 @@ fn fill(from: &Path, to: &Path, progress: &mut impl FnMut(f32)) -> Result<Copied
         progress(0.3 + 0.7 * (i + 1) as f32 / files.len() as f32);
     }
     copied.bytes += fs::metadata(&database).map_err(Error::file(&database))?.len();
-    stamp(to, &Stamp { from: Some(from.to_owned()), made, files: Some(dates(to)?), ours: Vec::new() })?;
+    stamp(to, &Stamp { from: Some(from.to_owned()), made, files: Some(dates(to)?), ..Stamp::default() })?;
     Ok(copied)
 }
 
@@ -222,6 +222,8 @@ pub(crate) struct Stamp {
     pub files: Option<Dates>,
     /// The chats that were kept from the copy before this one.
     pub ours: Vec<String>,
+    /// The files of characters who were given another name here: what each was called there, and is here.
+    pub names: BTreeMap<String, String>,
 }
 
 impl Stamp {
@@ -231,7 +233,9 @@ impl Stamp {
         let json: Value = serde_json::from_str(&text).map_err(|error| Error::damaged(&path, error))?;
         let files = json.get("files").and_then(Value::as_object);
         let ours = json.get("ours").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+        let names = json.get("names").and_then(Value::as_object).into_iter().flatten();
         Ok(Self {
+            names: names.filter_map(|(there, here)| Some((there.clone(), here.as_str()?.to_owned()))).collect(),
             from: json.get("from").and_then(Value::as_str).map(PathBuf::from),
             made: json.get("made").and_then(Value::as_i64).unwrap_or(i64::MAX),
             files: files.map(|all| all.iter().filter_map(|(file, at)| Some((file.into(), at.as_i64()?))).collect()),
@@ -241,13 +245,38 @@ impl Stamp {
 }
 
 pub(crate) fn stamp(root: &Path, stamp: &Stamp) -> Result<()> {
-    let Stamp { from, made, files, ours } = stamp;
+    let Stamp { from, made, files, ours, names } = stamp;
     let mut json = json!({ "version": 4, "made": made, "from": from, "ours": ours });
+    if !names.is_empty() {
+        json["names"] = json!(names);
+    }
     if let Some(files) = files {
         let files = files.iter().filter_map(|(file, at)| Some((file.to_str()?.to_owned(), (*at).into())));
         json["files"] = Value::Object(files.collect());
     }
     crate::files::write(&root.join(STAMP), format!("{json:#}\n").as_bytes())
+}
+
+/// Notes that a character's file is called something else here than in 3.x, which goes on calling it what
+/// it did. Without this, whatever is said to them there would come to nobody here.
+pub(crate) fn note_name(root: &Path, from: &str, to: &str) -> Result<()> {
+    let mut old = Stamp::read(root)?;
+    if old.from.is_none() {
+        return Ok(());
+    }
+    let there = old.names.iter().find(|(_, here)| *here == from).map(|(there, _)| there.clone());
+    let there = there.unwrap_or_else(|| from.to_owned());
+    // Somebody who was made here has no name there.
+    let known = |file: &PathBuf| file.starts_with("characters") && file.file_name().is_some_and(|name| *name == *there);
+    if !old.files.iter().flatten().any(|(file, _)| known(file)) {
+        return Ok(());
+    }
+    if there == to {
+        old.names.remove(&there);
+    } else {
+        old.names.insert(there, to.to_owned());
+    }
+    stamp(root, &old)
 }
 
 /// Which library this one was copied from, and when.
@@ -307,12 +336,47 @@ pub fn renew(from: &Path, to: &Path, progress: impl FnMut(f32)) -> Result<(Copie
     Ok((copied, kept?))
 }
 
+/// Has the characters who were given another name here be called that in `fresh` as well, before anything
+/// is compared.
+fn rename(fresh: &Library, old: &mut Stamp, new: &mut Stamp) -> Result<()> {
+    if old.names.is_empty() {
+        return Ok(());
+    }
+    let (mut chats, mut settings) = (fresh.chats()?, fresh.settings()?);
+    let names = std::mem::take(&mut old.names);
+    for (there, now) in names {
+        let files = fresh.character_files()?;
+        let taken = files.iter().any(|file| file.avatar.to_lowercase() == now.to_lowercase());
+        let same = there.to_lowercase() == now.to_lowercase();
+        // 3.x has somebody else by that name now. Whoever this was is kept beside them, as any file is.
+        if taken && !same {
+            continue;
+        }
+        if let Some(file) = files.iter().find(|file| file.avatar == there) {
+            fs::rename(&file.path, file.path.with_file_name(&now)).map_err(Error::file(&file.path))?;
+        }
+        chats.follow(&there, &now)?;
+        settings.follow_character(&there, Some(&now));
+        for dates in [&mut old.files, &mut new.files].into_iter().flatten() {
+            let of = |file: &&PathBuf| file.starts_with("characters") && file.file_name() == Some(there.as_ref());
+            if let Some(file) = dates.keys().find(of).cloned() {
+                let date = dates.remove(&file).unwrap_or_default();
+                dates.insert(file.with_file_name(&now), date);
+            }
+        }
+        // The next copy comes with the old name again, whether they are still here or not.
+        new.names.insert(there, now);
+    }
+    fresh.save_settings(&settings)
+}
+
 /// For a stamp that says nothing about files.
 static NONE: Dates = Dates::new();
 
 /// Brings what was done in `here` over into `fresh`, a newer copy of the same library.
 fn keep(here: &Library, fresh: &Library) -> Result<Kept> {
-    let (old, new) = (Stamp::read(here.root())?, Stamp::read(fresh.root())?);
+    let (mut old, mut new) = (Stamp::read(here.root())?, Stamp::read(fresh.root())?);
+    rename(fresh, &mut old, &mut new)?;
     let since = old.made;
     let ours: HashSet<&str> = old.ours.iter().map(String::as_str).collect();
 

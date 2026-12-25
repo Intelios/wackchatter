@@ -22,6 +22,7 @@ mod saving;
 mod scripts;
 mod sessions;
 mod side;
+mod studio;
 mod trials;
 mod workshop;
 
@@ -63,6 +64,7 @@ use self::safe::{Found, Packing};
 pub use self::scripts::{Amend, Rules, Tried};
 use self::sessions::Sitting;
 pub use self::sessions::{Sit, Work};
+pub use self::studio::Craft;
 use crate::almanac::Almanac;
 use crate::background::Background;
 use crate::bench::{Bench, Working};
@@ -85,6 +87,7 @@ use crate::reply::End;
 use crate::safe::{Care, Safe};
 use crate::session::{Session, SessionLine};
 use crate::sheet::Sheet;
+use crate::studio::Studio;
 use crate::transcript::{Speaker, Transcript};
 use crate::workshop::Workshop;
 
@@ -189,6 +192,8 @@ pub enum Command {
         id: Arc<str>,
         work: Work,
     },
+    /// Work on a card by hand.
+    Studio(Craft),
     /// Show in TokenTrail what was spent here, on whoever is on screen if anybody is.
     Stats,
     /// Try again to write down what couldn't be.
@@ -277,6 +282,8 @@ pub struct View {
     pub sessions: Arc<[SessionLine]>,
     /// The one on screen, in place of a chat.
     pub session: Option<Arc<Session>>,
+    /// The cards somebody works on by hand, while they do.
+    pub studio: Studio,
     /// The regex scripts.
     pub rules: Arc<Rules>,
     /// The connections, and the models on them. Empty until somebody could want to see it.
@@ -508,7 +515,7 @@ impl Engine {
         let pictures = Arc::new(Pictures::new(strips, Arc::clone(&wake)));
         let shared = Arc::new(Shared { view: Mutex::default(), wake });
         let (steps, queue) = channel();
-        let service = Service::new(Arc::clone(&shared), steps.clone(), folders);
+        let service = Service::new(Arc::clone(&shared), Arc::clone(&pictures), steps.clone(), folders);
         let thread = std::thread::Builder::new().name("engine".into()).spawn(move || service.run(&queue));
         Self { steps, shared, pictures, thread: thread.ok(), sent: AtomicU64::new(0) }
     }
@@ -554,6 +561,8 @@ struct Service {
     /// For what this thread sends off to be done elsewhere.
     steps: Sender<Step>,
     portraits: Arc<Portraits>,
+    /// The ones on cards as the window draws them.
+    pictures: Arc<Pictures>,
     patterns: Patterns,
     ledger: Ledger,
     /// What replies are written on.
@@ -566,6 +575,7 @@ struct Service {
     shop: Shop,
     scales: Scales,
     lectern: Lectern,
+    crafting: studio::Crafting,
     album: Album,
     seeker: find::Seeker,
     /// How often something was let go over the window.
@@ -605,7 +615,7 @@ struct Service {
 }
 
 impl Service {
-    fn new(shared: Arc<Shared>, steps: Sender<Step>, folders: Folders) -> Self {
+    fn new(shared: Arc<Shared>, pictures: Arc<Pictures>, steps: Sender<Step>, folders: Folders) -> Self {
         let counters = [Encoding::Cl100k, Encoding::O200k].map(|encoding| Arc::new(Counter::new(encoding)));
         // Reading a word list or what is known about models takes longer than a prompt does, so it is
         // done before anybody asks.
@@ -623,6 +633,7 @@ impl Service {
         Self {
             shared,
             steps,
+            pictures,
             portraits: Arc::new(Portraits::new(folders.cache.as_ref().map(|cache| cache.join("portraits")))),
             patterns: Patterns::default(),
             ledger: Ledger::new(folders.usage),
@@ -634,6 +645,7 @@ impl Service {
             shop: Shop::default(),
             scales: Scales::default(),
             lectern: Lectern::default(),
+            crafting: studio::Crafting::default(),
             album: Album::default(),
             seeker: find::Seeker::default(),
             arrivals: 0,
@@ -668,6 +680,8 @@ impl Service {
                 Ok(first) => first,
                 Err(RecvTimeoutError::Timeout) => {
                     self.save();
+                    self.show_books();
+                    self.show_studio();
                     continue;
                 }
                 Err(RecvTimeoutError::Disconnected) => break,
@@ -723,6 +737,7 @@ impl Service {
             self.follow();
             self.weigh();
             self.show_books();
+            self.show_studio();
             self.show_memory();
             self.show_finding();
             if let Some(heard) = heard {
@@ -730,6 +745,8 @@ impl Service {
             }
             if self.due.is_some_and(|due| due <= Instant::now()) {
                 self.save();
+                self.show_books();
+                self.show_studio();
             }
         }
         self.stop_packing();
@@ -756,6 +773,7 @@ impl Service {
             Command::DeleteChat(id) => self.delete_chat(&id)?,
             Command::Sessions(what) => self.sit(what)?,
             Command::Session { id, work } => self.work(&id, work)?,
+            Command::Studio(what) => self.craft(what)?,
             Command::Stats => self.open_stats(),
             Command::CloseChat => self.look_away(),
             Command::PlayAs(persona) => self.become_somebody(persona, true),
@@ -888,6 +906,7 @@ impl Service {
             self.show_desk();
         }
         self.save_books();
+        self.save_craft(false);
         let Some(stock) = &mut self.stock else { return };
         let now = now();
         let tried = self.open.iter_mut().filter(|open| !open.is_saved());
@@ -907,7 +926,9 @@ impl Service {
         self.call_everybody_off();
         self.close_sessions();
         (self.sketched, self.studied) = (None, None);
+        self.save_craft(true);
         self.save();
+        self.crafting.put_away();
         self.open.clear();
         self.current = None;
         self.inspector.forget(None);

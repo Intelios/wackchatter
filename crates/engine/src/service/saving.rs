@@ -16,7 +16,7 @@ use crate::cocreator::Kind;
 use crate::portrait;
 
 /// The folder new characters are put into, as in 3.x.
-const DRAFTS: &str = "Drafts";
+pub(super) const DRAFTS: &str = "Drafts";
 /// The picture on a card, among what somebody has to choose between.
 const FACE: &str = "portrait";
 /// How large a portrait is kept, at most.
@@ -206,7 +206,7 @@ impl Service {
 }
 
 /// The middle of a picture, two wide and three high, as a PNG.
-fn cut(bytes: &[u8]) -> Result<Vec<u8>, rune_image::ImageError> {
+pub(super) fn cut(bytes: &[u8]) -> Result<Vec<u8>, rune_image::ImageError> {
     let [width, height] = portrait::size(bytes)?;
     // What will be left of it, and how much smaller all of it has to be for that to fit.
     let tall = f64::from(height).min(f64::from(width) * 1.5);

@@ -10,6 +10,8 @@ pub mod openings;
 mod outline;
 pub mod reading;
 pub mod sheet;
+pub mod talk;
+pub mod work;
 
 use std::sync::LazyLock;
 
@@ -185,6 +187,29 @@ impl Card {
         card.insert("spec".into(), json!(if v3 { "chara_card_v3" } else { "chara_card_v2" }));
         card.insert("spec_version".into(), json!(if v3 { "3.0" } else { "2.0" }));
         js::stringify(&card)
+    }
+
+    /// The card for somebody else, without what only means something in the library it is in.
+    #[must_use]
+    pub fn for_others(&self) -> Self {
+        let mut card = self.clone();
+        // Where a version of SillyTavern's keeps the chat somebody last had open.
+        card.0.shift_remove("chat");
+        let extensions = card.data_mut().entry("extensions").or_insert_with(|| json!({}));
+        if let Value::Object(extensions) = extensions {
+            extensions.insert("fav".into(), json!(false));
+        }
+        card.mirror();
+        card
+    }
+
+    /// The same as text, for a file of its own.
+    pub fn to_file(&self) -> String {
+        let mut card = self.0.clone();
+        let v3 = card.get("spec").and_then(Value::as_str) == Some("chara_card_v3");
+        card.insert("spec".into(), json!(if v3 { "chara_card_v3" } else { "chara_card_v2" }));
+        card.insert("spec_version".into(), json!(if v3 { "3.0" } else { "2.0" }));
+        js::stringify_pretty(&card)
     }
 
     fn data_mut(&mut self) -> &mut Map<String, Value> {

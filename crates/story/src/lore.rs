@@ -323,6 +323,20 @@ impl Book {
         self.entries.remove(&uid)
     }
 
+    /// Has an entry be as it is in `before`: back again if it is gone, and gone if it wasn't there. It
+    /// stays where it is in the list.
+    pub fn restore(&mut self, uid: u64, before: &Self) {
+        let Some(old) = before.entries.get(&uid) else {
+            self.entries.remove(&uid);
+            return;
+        };
+        let mut entry = Entry::clone(old);
+        if let Some(at) = self.entries.get(&uid).and_then(|now| now.get("displayIndex")) {
+            entry.set("displayIndex", at.clone());
+        }
+        self.entries.insert(uid, Arc::new(entry));
+    }
+
     /// What was made of this book here, on top of what somebody else has made of it: `was` is what
     /// both of them began with. Where both changed the same thing, what was made of it here stands.
     #[must_use]

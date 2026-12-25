@@ -101,6 +101,16 @@ impl Settings {
         self.note(&format!("{COLOR}{group}/{key}"));
     }
 
+    /// Has a character's colours be those of the file they are in now, or nobody's.
+    pub(super) fn move_color(&mut self, from: &str, to: Option<&str>) -> bool {
+        let Some(raw) = self.raw_color(CHARACTERS, from).cloned() else { return false };
+        self.put_color(CHARACTERS, from, None);
+        if let Some(to) = to {
+            self.put_color(CHARACTERS, to, Some(raw));
+        }
+        true
+    }
+
     /// Takes over a speaker's colours as they are in `other`, when that is what `name` is a note of.
     pub(super) fn keep_color(&mut self, name: &str, other: &Self) -> bool {
         let Some((group, key)) = name.strip_prefix(COLOR).and_then(|name| name.split_once('/')) else { return false };

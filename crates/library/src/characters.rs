@@ -133,11 +133,7 @@ impl Characters {
     /// whichever folder the others are in, because the name is who it is.
     pub fn add(&self, card: &Card, picture: Option<&[u8]>, folder: &str) -> Result<Character> {
         let name = files::name(card.name()).unwrap_or_else(|| NAMELESS.to_owned());
-        let taken = self.files()?.into_iter().map(|file| file.avatar.to_lowercase()).collect::<HashSet<_>>();
-        // The way SillyTavern does it.
-        let more = (1..).map(|n| format!("{name}{n}.png"));
-        let mut names = std::iter::once(format!("{name}.png")).chain(more);
-        let avatar = names.find(|name| !taken.contains(&name.to_lowercase())).unwrap_or_default();
+        let avatar = free(&name, self.files()?);
 
         // A card without a picture still is one.
         let picture = picture.map_or_else(|| png::dot().into(), std::borrow::Cow::Borrowed);
@@ -166,6 +162,41 @@ impl Characters {
             }
         }
         character.file.clone().read()
+    }
+
+    /// Writes a character's card under the name that is on it now, which their file gets as well. It stays
+    /// in its folder. Whoever knows them by the old file has to be told.
+    pub fn rename(&self, character: &Character, card: &Card) -> Result<Character> {
+        let old = &character.file;
+        let name = files::name(card.name()).unwrap_or_else(|| NAMELESS.to_owned());
+        let others = self.files()?.into_iter().filter(|file| file.avatar != old.avatar);
+        let avatar = free(&name, others);
+        if avatar == old.avatar {
+            return self.save(character, card, None);
+        }
+        let path = old.path.with_file_name(&avatar);
+        // A Mac takes the two for one when only the capitals differ, and then the old one is this one.
+        let one = avatar.to_lowercase() == old.avatar.to_lowercase();
+        if !one && path.exists() {
+            return Err(Error::Taken { what: "file", name: avatar });
+        }
+        let picture = fs::read(&old.path).map_err(Error::file(&old.path))?;
+        let written = png::write_card(&picture, &card.to_json(false), &card.to_json(true));
+        let written = written.map_err(|error| Error::damaged(&path, error))?;
+        if one {
+            fs::rename(&old.path, &path).map_err(Error::file(&old.path))?;
+            files::write(&path, &written)?;
+        } else {
+            files::write(&path, &written)?;
+            fs::remove_file(&old.path).map_err(Error::file(&old.path))?;
+        }
+        CharacterFile { avatar, folder: old.folder.clone(), path }.read()
+    }
+
+    /// Deletes a card for good.
+    pub fn remove(&self, avatar: &str) -> Result<()> {
+        let Some(file) = self.files()?.into_iter().find(|file| file.avatar == avatar) else { return Ok(()) };
+        fs::remove_file(&file.path).map_err(Error::file(&file.path))
     }
 
     /// Moves a card into a folder, or to the top for an empty one.
@@ -234,6 +265,14 @@ impl Characters {
         let folder = tidy(folder)?;
         Ok(if folder.is_empty() { self.0.clone() } else { self.0.join(folder) })
     }
+}
+
+/// What a card of this name is called when none of these has its name, the way SillyTavern does it.
+fn free(name: &str, taken: impl IntoIterator<Item = CharacterFile>) -> String {
+    let taken: HashSet<String> = taken.into_iter().map(|file| file.avatar.to_lowercase()).collect();
+    let more = (1..).map(|n| format!("{name}{n}.png"));
+    let mut names = std::iter::once(format!("{name}.png")).chain(more);
+    names.find(|name| !taken.contains(&name.to_lowercase())).unwrap_or_default()
 }
 
 fn inside(folder: &str, name: &str) -> String {
@@ -343,6 +382,31 @@ mod tests {
         assert_eq!((size(&kept.file.path), &kept.card.data()["scenario"]), (size(&drawn.file.path), &json!("Noon.")));
         assert!(characters.save(&kept, &card, Some(b"no picture")).is_err());
         assert!(kept.file.clone().read().is_ok(), "it is as it was");
+    }
+
+    #[test]
+    fn a_renamed_card_takes_its_file_along() {
+        let (_folder, characters) = folder();
+        let named = |name: &str| Card::blank().with(Map::from_iter([("name".to_owned(), json!(name))]));
+        let picture = png::picture(4, 6, |x, y| [x as u8, y as u8, 0]);
+        characters.add(&named("Wren"), None, "").unwrap();
+        let hester = characters.add(&named("Hester"), Some(&picture), "Harbour").unwrap();
+        let same = |one: &Character| fs::read(&one.file.path).unwrap()[16..24] == [0, 0, 0, 4, 0, 0, 0, 6];
+
+        let vane = characters.rename(&hester, &named("Hester: Vane")).unwrap();
+        assert_eq!((&*vane.file.avatar, vane.name(), same(&vane)), ("Hester Vane.png", "Hester: Vane", true));
+        assert_eq!(places(&characters), ["Harbour/Hester Vane.png", "Wren.png"]);
+        // The same file does for both names.
+        assert_eq!(characters.rename(&vane, &named("Hester Vane")).unwrap().file.avatar, "Hester Vane.png");
+        let wren = characters.rename(&vane, &named("Wren")).unwrap();
+        assert_eq!((&*wren.file.avatar, &*wren.file.folder, same(&wren)), ("Wren1.png", "Harbour", true));
+        let loud = characters.rename(&wren, &named("WREN1")).unwrap();
+        assert_eq!((loud.file.avatar.as_str(), places(&characters).len()), ("WREN1.png", 2));
+        assert_eq!(characters.rename(&loud, &named("??")).unwrap().file.avatar, "Character.png");
+
+        characters.remove("Character.png").unwrap();
+        characters.remove("nobody.png").unwrap();
+        assert_eq!(places(&characters), ["Wren.png"]);
     }
 
     #[test]

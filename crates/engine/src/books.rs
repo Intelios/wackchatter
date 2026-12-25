@@ -30,6 +30,8 @@ pub struct Bookcase {
 pub enum Tome {
     /// In the card of whoever the chat on screen is with.
     Card,
+    /// In the card that somebody works on in the Studio.
+    Studio,
     /// In a file of its own, by its name.
     Shelf(Arc<str>),
 }
@@ -39,6 +41,7 @@ impl Tome {
     pub fn holds(&self, owner: Owner, book: &str) -> bool {
         match self {
             Self::Card => owner == Owner::Card,
+            Self::Studio => false,
             Self::Shelf(name) => owner != Owner::Card && **name == *book,
         }
     }

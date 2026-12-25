@@ -200,6 +200,7 @@ impl Service {
         if self.studied.is_some() {
             self.show_sheet();
         }
+        self.craft_again();
     }
 
     /// Makes somebody who you are from here on. `picked` when that is what was asked for, rather than
