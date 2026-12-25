@@ -90,13 +90,15 @@ pub(super) fn tool(name: &str, about: &str, properties: Value, required: &[&str]
 pub(super) struct Args(Map<String, Value>);
 
 /// Models that learnt on other apps' tools use their names for things now and then.
-const OTHER_NAMES: [(&str, &[&str]); 10] = [
+const OTHER_NAMES: [(&str, &[&str]); 12] = [
     ("old_text", &["old_string", "old_str", "old", "find", "search"]),
     ("new_text", &["new_string", "new_str", "new", "replace", "replacement"]),
     ("text", &["content", "new_text", "new_content", "value"]),
     ("everywhere", &["replace_all", "all"]),
     ("field", &["name", "slot"]),
     ("number", &["index"]),
+    ("entry", &["name", "title", "comment", "lorebook_entry"]),
+    ("keys", &["key", "keywords", "triggers"]),
     ("block", &["name", "identifier", "id"]),
     ("setting", &["key", "name"]),
     ("value", &["new_value", "text", "content"]),

@@ -103,6 +103,11 @@ impl Card {
         Ok(card)
     }
 
+    /// A card with nothing on it.
+    pub fn blank() -> Self {
+        Self::read(json!({ "spec": "chara_card_v2", "data": {} })).expect("it has a version")
+    }
+
     /// Lays `changes` over the card's `data`, leaving everything else as it was.
     ///
     /// `extensions` are joined key by key. A `character_book` replaces the whole book: a missing

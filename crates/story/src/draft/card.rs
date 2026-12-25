@@ -1,7 +1,8 @@
 //! A character card as a draft.
 //!
 //! Each greeting has a number of its own that stays with it, and `greetings` holds their order. So
-//! moving one doesn't change what an edit to another was about.
+//! moving one doesn't change what an edit to another was about. The card's own lorebook is in
+//! `lore.rs`.
 
 use serde_json::{Map, Value, json};
 
@@ -33,6 +34,7 @@ impl Draft {
         for (index, greeting) in greetings.into_iter().enumerate() {
             draft.put(format!("greeting/{}", index + 1), greeting);
         }
+        draft.read_book(card);
         draft
     }
 
@@ -46,6 +48,9 @@ impl Draft {
         let greetings: Vec<&str> =
             self.list("greetings").into_iter().map(|number| self.text(&format!("greeting/{number}"))).collect();
         changes.insert("alternate_greetings".into(), Value::from(greetings));
+        if let Some(book) = self.written_book(card) {
+            changes.insert("character_book".into(), Value::Object(book));
+        }
         card.with(changes)
     }
 }

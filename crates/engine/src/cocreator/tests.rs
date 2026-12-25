@@ -243,6 +243,96 @@ fn greetings_are_numbered_as_the_person_sees_them() {
 }
 
 #[test]
+fn the_cards_own_lorebook_is_written_entry_by_entry() {
+    let (_folder, mut desk) = begun(Kind::Card, wren());
+    let none = refused(&mut desk, "remove_entry", json!({ "entry": "The wreck" }));
+    assert_eq!(none, "The card has no lorebook entries yet. write_entry adds one.");
+    let keyless = refused(&mut desk, "write_entry", json!({ "entry": "The wreck", "text": "Off the point." }));
+    assert!(keyless.contains("“keys” was left out"), "{keyless}");
+    let told = done(
+        &mut desk,
+        "write_entry",
+        json!({ "entry": "The wreck", "keys": ["wreck", " Marigold", "Wreck", ""], "text": "Wren found the Marigold.\n" }),
+    );
+    assert_eq!(told, "Edit 1: lorebook entry “The wreck” added.");
+    let entry = desk.draft().entries().next().unwrap();
+    assert_eq!((entry.keys, entry.text), (vec!["wreck", "Marigold"], "Wren found the Marigold."));
+    done(
+        &mut desk,
+        "write_entry",
+        json!({ "name": "The stairs", "keys": "stairs, /nine(ty|teen)/i", "content": "Ninety." }),
+    );
+    let told = done(&mut desk, "write_entry", json!({ "entry": "the wreck", "keys": ["wreck"], "always": true }));
+    assert_eq!(told, "Edit 3: lorebook entry “The wreck” changed: its keys and it always goes in.");
+    assert_eq!(desk.draft().entries().next().unwrap().text, "Wren found the Marigold.");
+
+    // The words are found in entries as well, and a new name reaches their names and keys.
+    let told = done(&mut desk, "edit_field", json!({ "old_text": "Ninety", "new_text": "Ninety-one" }));
+    assert_eq!(told, "Edit 4: lorebook entry “The stairs” changed.");
+    let input = json!({ "field": "lorebook_entry", "old_text": "Marigold", "new_text": "Mary" });
+    assert_eq!(done(&mut desk, "edit_field", input), "Edit 5: lorebook entry “The wreck” changed.");
+    done(
+        &mut desk,
+        "write_entry",
+        json!({ "entry": "The wreck", "new_name": "Wren’s wreck", "keys": ["wreck", "Wren"] }),
+    );
+    let told = done(&mut desk, "edit_field", json!({ "old_text": "Wren", "new_text": "Merrin", "everywhere": true }));
+    assert_eq!(told, "Edit 7: name, description and lorebook entry “Wren’s wreck” changed.");
+    let entry = desk.draft().entries().next().unwrap();
+    assert_eq!(
+        (entry.name, entry.keys, entry.text),
+        ("Merrin’s wreck", vec!["wreck", "Merrin"], "Merrin found the Mary.")
+    );
+
+    let read = done(&mut desk, "read_field", json!({ "entry": "The stairs" }));
+    assert_eq!(read, "Ninety-one.");
+    let missing = refused(&mut desk, "write_entry", json!({ "entry": "The stair", "always": true }));
+    assert!(missing.contains("There are “Merrin’s wreck” and “The stairs”. A new one needs its text."), "{missing}");
+    let whole = done(&mut desk, "read_field", json!({}));
+    assert!(whole.contains("<lorebook_entry name=\"Merrin’s wreck\" keys=\"wreck, Merrin\" always>\n"), "{whole}");
+    let told = done(&mut desk, "remove_entry", json!({ "entry": "The stairs" }));
+    assert_eq!(told, "Edit 8: lorebook entry “The stairs” removed.");
+    assert_eq!((desk.draft().list("entries").len(), desk.draft().under("entry/new-2/").len()), (1, 0));
+    desk.undo(8).unwrap();
+    assert_eq!(desk.draft().entries().nth(1).unwrap().keys, ["stairs", "/nine(ty|teen)/i"]);
+
+    // Two of one name go by their numbers.
+    desk.change("a name", vec![desk.draft().changing("entry/new-2/name", "Merrin’s wreck").unwrap()]).unwrap();
+    let which = refused(&mut desk, "write_entry", json!({ "entry": "Merrin’s wreck", "on": false }));
+    assert!(which.contains("“Merrin’s wreck” (id new-1) and “Merrin’s wreck” (id new-2)"), "{which}");
+    done(&mut desk, "write_entry", json!({ "entry": "“Merrin’s wreck” (id new-2)", "on": false }));
+    assert!(desk.draft().entry("new-2").off);
+}
+
+#[test]
+fn what_others_do_to_an_entry_is_news() {
+    let (_folder, mut desk) = begun(Kind::Card, wren());
+    done(
+        &mut desk,
+        "write_entry",
+        json!({ "entry": "The wreck", "keys": ["wreck"], "text": "Off the point. It is rusty." }),
+    );
+    let change = |desk: &mut Desk, place: &str, value: Value| {
+        desk.change(place, vec![desk.draft().changing(place, value).unwrap()]).unwrap();
+    };
+    change(&mut desk, "entry/new-1/text", json!("Off the point. It is green."));
+    let late = refused(&mut desk, "write_entry", json!({ "entry": "The wreck", "text": "Sunk." }));
+    assert!(late.starts_with("The user has just changed lorebook entry “The wreck”"), "{late}");
+    change(&mut desk, "entry/new-1/keys", json!(["wreck", "hull"]));
+    change(&mut desk, "entry/own/text", json!("Loud."));
+    change(&mut desk, "entries", json!(["new-1", "own"]));
+    desk.say("There.").unwrap();
+    let heard = desk.messages_sent().replace("\\n", "\n").replace("\\\"", "\"");
+    assert!(heard.contains("“The wreck”.\nWas: It is rusty.\nNow: It is green."), "{heard}");
+    assert!(heard.contains("It is now <lorebook_entry name=\"The wreck\" keys=\"wreck, hull\">."), "{heard}");
+    let new = "The user added a lorebook entry:\n<lorebook_entry name=\"New entry\" keys=\"\">\nLoud.";
+    assert!(heard.contains(new), "{heard}");
+    change(&mut desk, "entries", json!(["own"]));
+    desk.say("There.").unwrap();
+    assert!(desk.messages_sent().contains("The user took out lorebook entry “The wreck”."));
+}
+
+#[test]
 fn a_block_goes_by_its_name() {
     let (_folder, mut desk) = begun(Kind::Preset, preset());
     done(&mut desk, "edit_block", json!({ "block": "style", "old_text": "No similes.", "new_text": "Few similes." }));
@@ -371,7 +461,7 @@ fn a_card_is_shown_field_by_field() {
     assert!(shown.contains("<field name=\"tags\">\nsea, slow burn\n</field>"));
     assert!(
         shown.ends_with(
-            "Empty: personality, example_dialogue, creator_notes, system_prompt, post_history_instructions."
+            "Empty: personality, example_dialogue, creator_notes, system_prompt, post_history_instructions, lorebook_entry."
         ),
         "{shown}"
     );
