@@ -14,10 +14,11 @@ mod desk;
 mod preset;
 #[cfg(test)]
 mod tests;
+mod thread;
 mod tools;
 mod words;
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -29,7 +30,8 @@ use wackcore::agent::compaction::compact_threshold;
 use wackcore::providers::{Arrivals, MAX_ATTEMPTS, next_wait};
 use wackcore::{Answer, Delta, Details, ErrorKind, LlmError, Message, Provider, StopReason, ToolDef};
 
-pub use desk::{By, Desk, Edit, Entry, Result};
+pub use desk::{By, Desk, Edit, Entry, Mark, Result};
+pub use thread::Turn;
 pub use tools::{Reference, Test};
 pub use words::CARD;
 
@@ -88,6 +90,8 @@ pub struct Writer<'a> {
 /// What happens while a model works, for whoever is watching. What stays of it is in the desk.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
+    /// A request goes off, the first of a reply or another try.
+    Asked(Arc<Outgoing>),
     /// More of what it says.
     Said(String),
     /// More of what it thinks before that.
@@ -105,8 +109,16 @@ pub enum Event {
     Folding,
     /// It was, and the conversation goes on from there. Or it wasn't, for this reason.
     Folded(Result<()>),
-    /// What a provider says one request used.
-    Used(Details),
+    /// The last request is over, with what the provider said about it.
+    Came { details: Details, outcome: Outcome },
+}
+
+/// How one request ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Finished,
+    Stopped,
+    Failed,
 }
 
 /// How a run ended, when nothing went wrong.
@@ -130,7 +142,7 @@ pub async fn run(desk: &Mutex<Desk>, writer: &Writer<'_>, stop: &CancellationTok
     if std::mem::replace(&mut lock(desk).busy, true) {
         return Err(desk::BUSY.into());
     }
-    let _turn = Turn(desk);
+    let _busy = Busy(desk);
     let model = writer.model.id();
     lock(desk).settle()?;
     let mut may_fold = true;
@@ -149,7 +161,7 @@ pub async fn run(desk: &Mutex<Desk>, writer: &Writer<'_>, stop: &CancellationTok
                 return Ok(Ending::Done);
             }
             desk.brief()?;
-            desk.asking(writer)
+            Arc::new(desk.asking(writer))
         };
         let answer = match ask(writer, &outgoing, stop, tell).await {
             Ok(answer) => answer,
@@ -204,9 +216,9 @@ pub async fn run(desk: &Mutex<Desk>, writer: &Writer<'_>, stop: &CancellationTok
 }
 
 /// The desk is the model's until this is dropped, however the run ends.
-struct Turn<'a>(&'a Mutex<Desk>);
+struct Busy<'a>(&'a Mutex<Desk>);
 
-impl Drop for Turn<'_> {
+impl Drop for Busy<'_> {
     fn drop(&mut self) {
         lock(self.0).busy = false;
     }
@@ -253,12 +265,13 @@ impl Arrivals for Watch<'_> {
 /// Asks for a reply, and again when it fails to come for a reason that may pass.
 async fn ask(
     writer: &Writer<'_>,
-    outgoing: &Outgoing,
+    outgoing: &Arc<Outgoing>,
     stop: &CancellationToken,
     tell: Tell<'_>,
 ) -> Result<Answer, Broken> {
     let mut attempt = 1;
     loop {
+        tell(Event::Asked(Arc::clone(outgoing)));
         let watch = Watch { tell, said: Mutex::default(), used: Mutex::default() };
         let answer = tokio::select! {
             biased;
@@ -266,9 +279,14 @@ async fn ask(
             answer = writer.provider.answer(&outgoing.request, &outgoing.extras, &watch) => Some(answer),
         };
         // One that broke off was paid for too.
-        if let Some(used) = lock(&watch.used).take() {
-            tell(Event::Used(used));
-        }
+        tell(Event::Came {
+            details: lock(&watch.used).take().unwrap_or_default(),
+            outcome: match &answer {
+                Some(Ok(_)) => Outcome::Finished,
+                Some(Err(_)) => Outcome::Failed,
+                None => Outcome::Stopped,
+            },
+        });
         let said = std::mem::take(&mut *lock(&watch.said));
         match answer {
             Some(Ok(answer)) => return Ok(answer),
@@ -318,7 +336,15 @@ async fn fold(desk: &Mutex<Desk>, writer: &Writer<'_>, stop: &CancellationToken,
         biased;
         () = stop.cancelled() => Err("It was stopped.".into()),
         summary = summary => match summary {
-            Ok(Some(done)) => lock(desk).fold(done.summary, foldable.kept, done.usage),
+            Ok(Some(done)) => {
+                if let Some(usage) = done.usage {
+                    tell(Event::Came {
+                        details: Details { usage: Some(usage), ..Details::default() },
+                        outcome: Outcome::Finished,
+                    });
+                }
+                lock(desk).fold(done.summary, foldable.kept, done.usage)
+            }
             Ok(None) => Err("There is nothing to summarise.".into()),
             Err(error) => Err(error.message),
         },

@@ -467,7 +467,8 @@ fn a_card() -> Vec<Turn> {
 async fn ten_turns_on_a_card() {
     let folder = tempfile::tempdir().unwrap();
     let examples = vec![example("Marrow", 40), example("The Ferryman", 50)];
-    let desk = Desk::create(&folder.path().join("a.jsonl"), Kind::Card, Draft::default(), CARD, examples).unwrap();
+    let desk =
+        Desk::create(&folder.path().join("a.jsonl"), Kind::Card, None, Draft::default(), CARD, examples).unwrap();
     let (desk, shares, total) = play("A character card", desk, &model(None), a_card()).await;
     good(&shares, total);
     let draft = desk.draft();
@@ -602,7 +603,7 @@ fn on_a_preset() -> Vec<Turn> {
 async fn ten_turns_on_a_preset() {
     let folder = tempfile::tempdir().unwrap();
     let nova = Reference { name: "Nova".into(), draft: a_preset() };
-    let desk = Desk::create(&folder.path().join("a.jsonl"), Kind::Preset, a_preset(), "", vec![nova]).unwrap();
+    let desk = Desk::create(&folder.path().join("a.jsonl"), Kind::Preset, None, a_preset(), "", vec![nova]).unwrap();
     let (desk, shares, total) = play("A preset of 50,000 letters", desk, &model(None), on_a_preset()).await;
     good(&shares, total);
     let draft = desk.draft();
@@ -618,7 +619,8 @@ async fn ten_turns_on_a_preset() {
 async fn a_session_too_long_for_its_model() {
     let folder = tempfile::tempdir().unwrap();
     let examples = vec![example("Marrow", 40), example("The Ferryman", 50)];
-    let desk = Desk::create(&folder.path().join("a.jsonl"), Kind::Card, Draft::default(), CARD, examples).unwrap();
+    let desk =
+        Desk::create(&folder.path().join("a.jsonl"), Kind::Card, None, Draft::default(), CARD, examples).unwrap();
     let small = Listing { context: Some(10_000), ..Listing::default() };
     let (desk, ..) = play("A card, on a model that holds 10,000 tokens", desk, &model(Some(small)), a_card()).await;
     let folds = desk.entries().iter().filter(|entry| matches!(entry, Entry::Opening { summary: Some(_), .. })).count();

@@ -5,12 +5,12 @@
 //! just happened or is read back. So a session that is opened again goes on exactly where it was,
 //! down to the letters a provider has in its cache.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use wackchatter_library::Journal;
 use wackchatter_story::draft::{Change, Draft};
 use wackchatter_story::js;
@@ -18,6 +18,7 @@ use wackchatter_story::random::Random;
 use wackcore::agent::compaction;
 use wackcore::{Block, Message, Role, Usage};
 
+use super::thread::{Thread, Turn};
 use super::tools::{self, Bench, Done, Reference, Test};
 use super::words::{self, Past};
 use super::{Kind, Writer};
@@ -27,6 +28,7 @@ use crate::model::Outgoing;
 pub type Result<T, E = String> = std::result::Result<T, E>;
 
 pub(super) const BUSY: &str = "It is still working on the last thing you said.";
+const IN_THE_WAY: &str = "Something newer changed the same words. Undo that first.";
 
 /// Goes up when an older app couldn't read what this one writes.
 const VERSION: u32 = 1;
@@ -35,8 +37,17 @@ const VERSION: u32 = 1;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "entry", rename_all = "snake_case")]
 pub enum Entry {
-    /// The first line of every session.
-    Start { version: u32, id: String, kind: Kind, draft: Draft, at: Timestamp },
+    /// The first line of every session. `file` is the card or the preset it is about, unless that is
+    /// a new one.
+    Start {
+        version: u32,
+        id: String,
+        kind: Kind,
+        draft: Draft,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<String>,
+        at: Timestamp,
+    },
     /// What the model is told to be from here on: the person's part of it, and a fingerprint of
     /// the app's own part and the tools, which an update may change.
     Setup { own: String, print: u32 },
@@ -88,6 +99,26 @@ pub enum Entry {
     },
     /// An edit by the person.
     Edit(Edit),
+    /// This turn of the conversation and all after it no longer count.
+    Back { turn: usize },
+    /// Nor does what came of the last thing the person said. Another take of that follows.
+    Again,
+    /// The take with this number, counted from 0, counts again in place of the one that did.
+    Take { number: usize },
+    /// Something about the session that isn't in its draft, such as which model it is held with.
+    Set { what: String, to: Value },
+    /// The draft went into the library, into this file.
+    Saved {
+        file: String,
+        /// The draft as it is there.
+        draft: Draft,
+        /// What the file calls the entries that have another name here.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        names: BTreeMap<String, String>,
+        at: Timestamp,
+    },
+    /// The file it is about is called this now, or is gone.
+    Moved { file: Option<String> },
 }
 
 /// A change to the draft, with all it takes to undo it.
@@ -102,7 +133,22 @@ pub struct Edit {
     /// The edit this one takes back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undoes: Option<u32>,
+    /// That was because the take it belongs to was put aside. It comes back with that.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub aside: bool,
     pub at: Timestamp,
+}
+
+/// What a model's last reply did to one place of the draft.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mark {
+    pub place: String,
+    /// What would stand there without it.
+    pub before: Value,
+    /// Its edits to that place, oldest first.
+    pub edits: Vec<u32>,
+    /// Those of them that were undone.
+    pub undone: Vec<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,6 +178,12 @@ pub(super) struct Now {
     pub print: u32,
     pub draft: Draft,
     pub edits: Vec<Edit>,
+    /// The card or preset it is about, and the draft as that last was here and there.
+    pub file: Option<String>,
+    pub base: Draft,
+    pub names: BTreeMap<String, String>,
+    pub set: Map<String, Value>,
+    pub thread: Thread,
     pub told: Told,
     /// The conversation as it is sent.
     pub messages: Vec<Message>,
@@ -149,10 +201,10 @@ pub(super) struct Now {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Told {
     pub draft: Draft,
-    /// Those of its edits it knows are undone.
+    /// The edits of its own it can look back on. A summary takes the ones before it.
+    pub edits: BTreeSet<u32>,
+    /// Those of them it knows are undone.
     pub undone: BTreeSet<u32>,
-    /// The first edit it can look back on. A summary took the ones before.
-    pub since: u32,
     pub references: Vec<String>,
 }
 
@@ -165,6 +217,11 @@ impl Now {
             print: 0,
             draft: Draft::default(),
             edits: Vec::new(),
+            file: None,
+            base: Draft::default(),
+            names: BTreeMap::new(),
+            set: Map::new(),
+            thread: Thread::default(),
             told: Told::default(),
             messages: Vec::new(),
             loose: 0,
@@ -174,9 +231,30 @@ impl Now {
         }
     }
 
-    fn take(&mut self, entry: &Entry) {
+    /// What all of these come to. The first is a [`Entry::Start`].
+    fn of(entries: &[Entry]) -> Self {
+        let kind = match entries.first() {
+            Some(Entry::Start { kind, .. }) => *kind,
+            _ => Kind::Card,
+        };
+        let mut now = Self::new(kind);
+        let thread = Thread::of(entries);
+        for (line, entry) in entries.iter().enumerate() {
+            now.take(entry, thread.counts(line));
+        }
+        Self { thread, ..now }
+    }
+
+    /// Takes in what happened next. What no longer `counts` changed the draft all the same: it was
+    /// undone by an edit of its own.
+    fn take(&mut self, entry: &Entry, counts: bool) {
         match entry {
-            Entry::Start { id, draft, .. } => (self.id, self.draft) = (id.clone(), draft.clone()),
+            Entry::Answer { edit, .. } if !counts => edit.iter().for_each(|edit| self.make(edit)),
+            Entry::Opening { .. } | Entry::Note { .. } | Entry::Said { .. } | Entry::Reply { .. } if !counts => {}
+            Entry::Start { id, draft, file, .. } => {
+                (self.id, self.file) = (id.clone(), file.clone());
+                (self.draft, self.base) = (draft.clone(), draft.clone());
+            }
             Entry::Setup { own, print } => {
                 (self.own, self.print) = (own.clone(), *print);
                 self.loose = self.messages.len();
@@ -192,7 +270,7 @@ impl Now {
                 }
                 self.loose = self.messages.len();
                 (self.counted, self.summary, self.opening) = (None, summary.clone(), text.len());
-                self.told.since = self.next_edit();
+                self.told.edits.clear();
                 self.know(references);
             }
             Entry::Note { text, references } => {
@@ -207,6 +285,7 @@ impl Now {
             Entry::Answer { call, text, failed, edit, .. } => {
                 if let Some(edit) = edit {
                     self.make(edit);
+                    self.told.edits.insert(edit.id);
                     edit.changes.iter().for_each(|change| self.told.draft.follow(change));
                 }
                 let result = if *failed { Block::error(call, text) } else { Block::result(call, text) };
@@ -216,6 +295,13 @@ impl Now {
                 }
             }
             Entry::Edit(edit) => self.make(edit),
+            Entry::Set { what, to } if to.is_null() => _ = self.set.shift_remove(what),
+            Entry::Set { what, to } => _ = self.set.insert(what.clone(), to.clone()),
+            Entry::Saved { file, draft, names, .. } => {
+                (self.file, self.base, self.names) = (Some(file.clone()), draft.clone(), names.clone());
+            }
+            Entry::Moved { file } => self.file.clone_from(file),
+            Entry::Back { .. } | Entry::Again | Entry::Take { .. } => {}
         }
     }
 
@@ -251,7 +337,13 @@ impl Now {
     }
 
     fn is_undone(&self, edit: u32) -> bool {
-        self.edits.iter().any(|other| other.undoes == Some(edit) && !self.is_undone(other.id))
+        self.undone_by(edit).is_some()
+    }
+
+    /// The edit that took this one back, unless it was taken back itself.
+    fn undone_by(&self, edit: u32) -> Option<u32> {
+        let undoer = self.edits.iter().rev().find(|other| other.undoes == Some(edit) && !self.is_undone(other.id));
+        undoer.map(|other| other.id)
     }
 
     /// Those of the model's edits that are undone.
@@ -284,10 +376,18 @@ pub(super) struct Foldable {
 
 impl Desk {
     /// Starts a session, in a file that isn't there yet.
-    pub fn create(path: &Path, kind: Kind, draft: Draft, own: &str, references: Vec<Reference>) -> Result<Self> {
+    pub fn create(
+        path: &Path,
+        kind: Kind,
+        file: Option<&str>,
+        draft: Draft,
+        own: &str,
+        references: Vec<Reference>,
+    ) -> Result<Self> {
         let journal = Journal::create(path).map_err(|error| error.to_string())?;
         let mut desk = Self { journal, entries: Vec::new(), references, busy: false, now: Now::new(kind) };
-        desk.record(Entry::Start { version: VERSION, id: Random::new().uuid(), kind, draft, at: Timestamp::now() })?;
+        let (id, file) = (Random::new().uuid(), file.map(str::to_owned));
+        desk.record(Entry::Start { version: VERSION, id, kind, draft, file, at: Timestamp::now() })?;
         desk.record(Entry::Setup { own: own.into(), print: print(kind) })?;
         Ok(desk)
     }
@@ -302,9 +402,10 @@ impl Desk {
         }
         let entries = lines.into_iter().map(serde_json::from_value).collect::<Result<Vec<Entry>, _>>();
         let entries = entries.map_err(|error| damaged(&error.to_string()))?;
-        let Some(Entry::Start { kind, .. }) = entries.first() else { return Err(damaged("its beginning is missing")) };
-        let mut now = Now::new(*kind);
-        entries.iter().for_each(|entry| now.take(entry));
+        if !matches!(entries.first(), Some(Entry::Start { .. })) {
+            return Err(damaged("its beginning is missing"));
+        }
+        let now = Now::of(&entries);
         let mut desk = Self { journal, entries, references, busy: false, now };
         let print = print(desk.now.kind);
         if desk.now.print != print {
@@ -326,8 +427,61 @@ impl Desk {
         &self.entries
     }
 
+    /// What there is of the conversation, line by line, with where each stands among the entries.
+    pub fn thread(&self) -> impl Iterator<Item = (usize, &Entry)> {
+        self.now.thread.from(0).map(|line| (line, &self.entries[line]))
+    }
+
+    /// Everything the person said that still counts, oldest first.
+    pub fn turns(&self) -> &[Turn] {
+        &self.now.thread.turns
+    }
+
     pub fn edits(&self) -> &[Edit] {
         &self.now.edits
+    }
+
+    /// The card or preset in the library it is about, by its file.
+    pub fn file(&self) -> Option<&str> {
+        self.now.file.as_deref()
+    }
+
+    /// The draft as it was when it came from the library, or last went there.
+    pub fn base(&self) -> &Draft {
+        &self.now.base
+    }
+
+    /// What the file calls the entries that have another name here.
+    pub fn names(&self) -> &BTreeMap<String, String> {
+        &self.now.names
+    }
+
+    /// The person's part of the instructions.
+    pub fn own(&self) -> &str {
+        &self.now.own
+    }
+
+    /// Something that was set for this session alone.
+    pub fn setting(&self, what: &str) -> Option<&Value> {
+        self.now.set.get(what)
+    }
+
+    /// Sets it, or has it be as it is everywhere with nothing.
+    pub fn set(&mut self, what: &str, to: Value) -> Result<()> {
+        if self.now.set.get(what).unwrap_or(&Value::Null) == &to {
+            return Ok(());
+        }
+        self.record(Entry::Set { what: what.into(), to })
+    }
+
+    /// Notes that the draft is in the library as `draft`.
+    pub fn saved(&mut self, file: &str, draft: Draft, names: BTreeMap<String, String>) -> Result<()> {
+        self.record(Entry::Saved { file: file.into(), draft, names, at: Timestamp::now() })
+    }
+
+    /// Notes that the file has another name, or is gone.
+    pub fn moved(&mut self, file: Option<&str>) -> Result<()> {
+        if self.file() == file { Ok(()) } else { self.record(Entry::Moved { file: file.map(str::to_owned) }) }
     }
 
     /// Whether an edit has been taken back, and that hasn't been in turn.
@@ -337,10 +491,7 @@ impl Desk {
 
     /// The person says something. The model answers when it is next run.
     pub fn say(&mut self, words: &str) -> Result<()> {
-        if self.busy {
-            return Err(BUSY.into());
-        }
-        self.settle()?;
+        self.free()?;
         if self.now.messages.is_empty() {
             self.show(None, 0, None)?
         } else {
@@ -359,24 +510,175 @@ impl Desk {
 
     /// Takes an edit back, or an undo.
     pub fn undo(&mut self, edit: u32) -> Result<u32> {
-        let Some(undone) = self.now.edits.iter().find(|other| other.id == edit) else {
-            return Err("There is no such edit.".into());
-        };
+        self.take_back(edit, false)
+    }
+
+    /// Takes several back, the newest first: all of them, or none if something is in the way of one.
+    pub fn undo_all(&mut self, edits: &[u32]) -> Result<()> {
+        let mut edits: Vec<u32> = edits.iter().copied().filter(|edit| !self.is_undone(*edit)).collect();
+        edits.sort_unstable_by(|a, b| b.cmp(a));
+        let mut then = self.now.draft.clone();
+        for edit in &edits {
+            let changes = then.undoing(&self.edit(*edit)?.changes).map_err(|_| IN_THE_WAY)?;
+            changes.iter().for_each(|change| then.make(change));
+        }
+        edits.into_iter().try_for_each(|edit| self.undo(edit).map(|_| ()))
+    }
+
+    /// Brings back every one of these that was undone, the oldest first.
+    pub fn redo_all(&mut self, edits: &[u32]) -> Result<()> {
+        let mut edits = edits.to_vec();
+        edits.sort_unstable();
+        let undoers: Vec<u32> = edits.into_iter().filter_map(|edit| self.now.undone_by(edit)).collect();
+        undoers.into_iter().try_for_each(|undoer| self.undo(undoer).map(|_| ()))
+    }
+
+    /// The edit an undo takes back: the last that still stands, whoever made it.
+    pub fn undoable(&self) -> Option<u32> {
+        let real = self.now.edits.iter().rev().filter(|edit| edit.undoes.is_none());
+        real.map(|edit| edit.id).find(|edit| !self.is_undone(*edit))
+    }
+
+    /// The undo that can be taken back: the last, unless something was changed since.
+    pub fn redoable(&self) -> Option<u32> {
+        let since = self.now.edits.iter().rev().take_while(|edit| edit.undoes.is_some());
+        let mut undos =
+            since.filter(|edit| edit.undoes.is_some_and(|of| self.edit(of).is_ok_and(|of| of.undoes.is_none())));
+        undos.find(|edit| !edit.aside && !self.is_undone(edit.id)).map(|edit| edit.id)
+    }
+
+    fn edit(&self, id: u32) -> Result<&Edit> {
+        self.now.edits.iter().find(|edit| edit.id == id).ok_or_else(|| "There is no such edit.".into())
+    }
+
+    fn take_back(&mut self, edit: u32, aside: bool) -> Result<u32> {
+        let undone = self.edit(edit)?;
         if self.is_undone(edit) {
             return Err("This edit is undone already.".into());
         }
-        let changes = self.now.draft.undoing(&undone.changes);
-        let changes = changes.map_err(|_| "Something newer changed the same words. Undo that first.")?;
+        let changes = self.now.draft.undoing(&undone.changes).map_err(|_| IN_THE_WAY)?;
         let what = undone.what.clone();
-        self.by_hand(&what, changes, Some(edit))
-    }
-
-    fn by_hand(&mut self, what: &str, changes: Vec<Change>, undoes: Option<u32>) -> Result<u32> {
-        let edit =
-            Edit { id: self.now.next_edit(), by: By::Person, what: what.into(), changes, undoes, at: Timestamp::now() };
+        let edit = Edit { aside, ..self.new_edit(&what, changes, Some(edit)) };
         let id = edit.id;
         self.record(Entry::Edit(edit))?;
         Ok(id)
+    }
+
+    fn by_hand(&mut self, what: &str, changes: Vec<Change>, undoes: Option<u32>) -> Result<u32> {
+        let edit = self.new_edit(what, changes, undoes);
+        let id = edit.id;
+        self.record(Entry::Edit(edit))?;
+        Ok(id)
+    }
+
+    fn new_edit(&self, what: &str, changes: Vec<Change>, undoes: Option<u32>) -> Edit {
+        let id = self.now.next_edit();
+        Edit { id, by: By::Person, what: what.into(), changes, undoes, aside: false, at: Timestamp::now() }
+    }
+
+    /// The model's edits in the conversation from this line on, oldest first.
+    pub fn edits_from(&self, line: usize) -> Vec<&Edit> {
+        let answers = self.now.thread.from(line).filter_map(|line| match &self.entries[line] {
+            Entry::Answer { edit, .. } => edit.as_ref(),
+            _ => None,
+        });
+        answers.collect()
+    }
+
+    /// What the last reply did to the draft, place by place.
+    pub fn marks(&self) -> Vec<Mark> {
+        let Some(last) = self.turns().last() else { return Vec::new() };
+        let edits = self.edits_from(last.said);
+        let mut before = self.now.draft.clone();
+        for edit in edits.iter().rev().filter(|edit| !self.is_undone(edit.id)) {
+            // What somebody changed since stays as it is.
+            before.undoing(&edit.changes).unwrap_or_default().iter().for_each(|change| before.make(change));
+        }
+        let mut marks: Vec<Mark> = Vec::new();
+        for edit in edits {
+            for change in &edit.changes {
+                let at = marks.iter().position(|mark| mark.place == change.place).unwrap_or_else(|| {
+                    let (place, before) = (change.place.clone(), before.get(&change.place).clone());
+                    marks.push(Mark { place, before, edits: Vec::new(), undone: Vec::new() });
+                    marks.len() - 1
+                });
+                let mark = &mut marks[at];
+                mark.edits.push(edit.id);
+                if self.is_undone(edit.id) {
+                    mark.undone.push(edit.id);
+                }
+            }
+        }
+        marks
+    }
+
+    /// Goes back to before this turn. The model's edits since then are undone, and those by hand stay.
+    /// Says how many couldn't be, because somebody has changed the same words since.
+    pub fn back(&mut self, turn: usize) -> Result<usize> {
+        self.free()?;
+        let Some(said) = self.turns().get(turn).map(|turn| turn.said) else { return Ok(0) };
+        let left = self.put_aside(said)?;
+        self.record(Entry::Back { turn })?;
+        Ok(left)
+    }
+
+    /// Makes room for another take of the last reply. Says how many edits of this one stay.
+    pub fn again(&mut self) -> Result<usize> {
+        self.free()?;
+        let Some(said) = self.turns().last().map(|turn| turn.said) else { return Ok(0) };
+        let left = self.put_aside(said)?;
+        self.record(Entry::Again)?;
+        Ok(left)
+    }
+
+    /// Goes on from another take of the last reply. Says how many edits of this one stay.
+    pub fn show_take(&mut self, number: usize) -> Result<usize> {
+        self.free()?;
+        let Some(turn) = self.turns().last().filter(|turn| turn.shown != number && number < turn.takes()) else {
+            return Ok(0);
+        };
+        let said = turn.said;
+        let left = self.put_aside(said)?;
+        self.record(Entry::Take { number })?;
+        for edit in self.edits_from(said).iter().map(|edit| edit.id).collect::<Vec<_>>() {
+            // One that somebody undid themselves stays undone.
+            let undoer = self.now.undone_by(edit).filter(|undoer| self.edit(*undoer).is_ok_and(|edit| edit.aside));
+            if let Some(undoer) = undoer {
+                // It may not fit any more, and is told as undone then.
+                self.undo(undoer).ok();
+            }
+        }
+        Ok(left)
+    }
+
+    /// Asks the model to go on with a reply that was cut short.
+    pub fn go_on(&mut self) -> Result<()> {
+        self.free()?;
+        self.brief()?;
+        let text = words::note("Your last reply was cut short. Go on from exactly where it broke off.");
+        self.record(Entry::Note { text, references: self.now.told.references.clone() })
+    }
+
+    /// Undoes the model's edits from this line on. Says how many there was something newer in the way of.
+    fn put_aside(&mut self, from: usize) -> Result<usize> {
+        let edits: Vec<u32> = self.edits_from(from).iter().rev().map(|edit| edit.id).collect();
+        let mut left = 0;
+        for edit in edits.into_iter().filter(|edit| !self.is_undone(*edit)).collect::<Vec<_>>() {
+            if self.now.draft.undoing(&self.edit(edit)?.changes).is_err() {
+                left += 1;
+                continue;
+            }
+            self.take_back(edit, true)?;
+        }
+        Ok(left)
+    }
+
+    /// Nothing is said while the model speaks, and no call is left without its answer.
+    fn free(&mut self) -> Result<()> {
+        if self.busy {
+            return Err(BUSY.into());
+        }
+        self.settle()
     }
 
     /// Changes which cards or presets there are to learn from.
@@ -392,8 +694,13 @@ impl Desk {
 
     fn record(&mut self, entry: Entry) -> Result<()> {
         self.journal.add(&entry).map_err(|error| error.to_string())?;
-        self.now.take(&entry);
         self.entries.push(entry);
+        let entry = &self.entries[self.entries.len() - 1];
+        if self.now.thread.add(entry) {
+            self.now = Now::of(&self.entries);
+        } else {
+            self.now.take(entry, true);
+        }
         Ok(())
     }
 
@@ -413,13 +720,14 @@ impl Desk {
         // Its own edits it can look back on, so it is only told which are gone, the latest first.
         let mut believed = self.now.told.draft.clone();
         let undone = self.now.undone();
-        for edit in self.now.edits.iter().filter(|edit| edit.id >= self.now.told.since).rev() {
+        let own = |edit: &&Edit| self.now.told.edits.contains(&edit.id);
+        for edit in self.now.edits.iter().filter(own).rev() {
             if undone.contains(&edit.id) && !self.now.told.undone.contains(&edit.id) {
                 believed.undoing(&edit.changes).unwrap_or_default().iter().for_each(|change| believed.make(change));
                 news.push(format!("The user undid your edit {} ({}).", edit.id, edit.what));
             }
         }
-        for edit in self.now.edits.iter().filter(|edit| edit.id >= self.now.told.since) {
+        for edit in self.now.edits.iter().filter(own) {
             if self.now.told.undone.contains(&edit.id) && !undone.contains(&edit.id) {
                 edit.changes.iter().for_each(|change| believed.follow(change));
                 news.push(format!("The user brought your edit {} back ({}).", edit.id, edit.what));
@@ -472,7 +780,7 @@ impl Desk {
         let text = match tools::run(self.now.kind, tool, input, &bench) {
             Ok(Done::Told(told)) => told,
             Ok(Done::Edit { what, changes, told }) => {
-                edit = Some(Edit { id, by: By::Model, what, changes, undoes: None, at: Timestamp::now() });
+                edit = Some(Edit { by: By::Model, ..self.new_edit(&what, changes, None) });
                 format!("Edit {id}: {told}")
             }
             Ok(Done::Test(proposed)) => {
@@ -549,8 +857,10 @@ impl Desk {
     /// Puts a summary in the place of all but the last `kept` messages, behind the draft as it is.
     pub(super) fn fold(&mut self, summary: String, kept: usize, usage: Option<Usage>) -> Result<()> {
         // What was said since the last reply is still there, so it isn't quoted too.
-        let replied = self.entries.iter().rposition(|entry| matches!(entry, Entry::Reply { .. })).unwrap_or(0);
-        let said = self.entries[..replied].iter().filter_map(|entry| match entry {
+        let is_reply = |line: &usize| matches!(self.entries[*line], Entry::Reply { .. });
+        let replied = self.now.thread.from(0).rfind(is_reply).unwrap_or(0);
+        let said = self.now.thread.from(0).take_while(|line| *line < replied);
+        let said = said.filter_map(|line| match &self.entries[line] {
             Entry::Said { text, .. } => Some(text.clone()),
             _ => None,
         });

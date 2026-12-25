@@ -182,7 +182,7 @@ async fn cocreate(model: &Model, effort: Option<Effort>, kind: Kind, arguments: 
         std::fs::remove_file(&session).unwrap();
     }
     println!("The session is in {}.", session.display());
-    let desk = Mutex::new(Desk::create(&session, kind, draft, own, Vec::new()).unwrap());
+    let desk = Mutex::new(Desk::create(&session, kind, None, draft, own, Vec::new()).unwrap());
     let writer = Writer { model, provider: model.provider(), effort: effort.unwrap_or(Effort::Medium), sampling: None };
 
     let mut bill = Bill::default();
@@ -198,7 +198,7 @@ async fn cocreate(model: &Model, effort: Option<Effort>, kind: Kind, arguments: 
         let seen = Mutex::new(Vec::new());
         let start = Instant::now();
         let tell = |event| match event {
-            Event::Used(_) | Event::Again { .. } | Event::Folding | Event::Folded(_) => {
+            Event::Came { .. } | Event::Again { .. } | Event::Folding | Event::Folded(_) => {
                 seen.lock().unwrap().push(event)
             }
             _ => {}
@@ -207,7 +207,7 @@ async fn cocreate(model: &Model, effort: Option<Effort>, kind: Kind, arguments: 
         println!("\n── {} ── {ending:?} after {:.0?}\n   > {says}", number + 1, start.elapsed());
         for event in seen.into_inner().unwrap() {
             match event {
-                Event::Used(details) => bill.add(&details),
+                Event::Came { details, .. } => bill.add(&details),
                 other => println!("   {other:?}"),
             }
         }
