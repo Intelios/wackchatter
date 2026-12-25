@@ -2,10 +2,12 @@
 
 use rune::Key;
 use serde_json::json;
+use wackchatter_engine::models::Running;
 use wackchatter_engine::{Folders, Library};
 use wackchatter_library::sample::{self, LAMP_ROOM, LONG};
 
 use super::common::Home;
+use super::models::list;
 use super::replies::Real;
 use crate::app::App;
 use crate::margin::Tool;
@@ -173,16 +175,31 @@ fn a_new_library_says_how_people_get_there() {
     real.until(|app| {
         app.view.beginning.as_ref().is_some_and(|new| new.from_3x.as_ref().is_some_and(|it| it.holds.is_some()))
     });
-    real.until(|app| !app.view.market.nearby.is_empty());
     real.draw(30);
     assert!(real.says("Nobody here yet") && real.says("They need a model to speak"));
     assert!(real.says("3 characters and 4 chats found. They’re copied, and version 3 stays as it is."));
+
+    // A model that runs nearby is one press away, and the connection stays when the library comes.
+    assert!(real.window.state.view.market.connections.is_empty());
+    real.home.provider.asked().give(&list(&["made/up"]));
+    real.until(|app| app.view.market.nearby.iter().any(|one| matches!(one.running, Running::Yes(1..))));
+    real.draw(30);
+    assert!(real.says("Next door is running on this Mac."));
+    real.window.click("use what is near");
+    real.until(|app| !app.view.market.connections.is_empty());
+    real.draw(30);
+    // Which of its models it is comes next, and that can wait.
+    assert!(real.window.state.popup.is_some());
+    real.key(Key::Escape, false);
+    real.draw(30);
 
     real.window.click("Copy my library");
     real.until(|app| app.view.people.len() == 3 && app.view.chats.len() == 4);
     real.draw(60);
     assert_eq!(real.window.state.view.library, Library::Open(new));
     assert!(!real.says("Nobody here yet") && real.says("Continue"));
+    let connections = &real.window.state.view.market.connections;
+    assert!(connections.iter().any(|one| one.connection.name.contains("Next door")));
 }
 
 #[test]

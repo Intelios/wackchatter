@@ -13,7 +13,7 @@ use crate::popup::{Pane, Popup};
 
 const OPUS: &str = "claude-opus-5-6";
 
-fn list(ids: &[&str]) -> Value {
+pub fn list(ids: &[&str]) -> Value {
     json!({ "data": ids.iter().map(|id| json!({ "id": id })).collect::<Vec<_>>() })
 }
 
