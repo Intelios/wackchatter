@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use wackchatter_library::{self as library, CharacterFile, Connection, Job, Pick};
+use wackchatter_library::{self as library, CharacterFile, Connection, Job, Pick, Thinks};
 use wackchatter_story::alphabet::Alphabetical;
 use wackchatter_story::snippets::Snippet;
 use wackchatter_story::tokens::Counter;
@@ -61,7 +61,7 @@ impl Stocked {
     }
 
     fn desk(&mut self, portraits: &Portraits, almanac: &Almanac, counter: &Counter) -> Desk {
-        let model = self.shelf.settings.pick(Job::Chat).map(|pick| self.picked(pick, almanac));
+        let model = self.shelf.settings.pick(Job::Chat).map(|pick| self.picked(pick, Thinks::Chat, almanac));
         let summarizer = self.shelf.settings.pick(Job::Summary).map(|pick| {
             let connection = self.connection(&pick);
             Arc::clone(&self.named(&pick, connection.as_ref(), almanac).name)
@@ -116,10 +116,10 @@ impl Stocked {
     }
 
     /// A model by the name people have for it, and what can be set for it.
-    fn picked(&mut self, pick: Pick, almanac: &Almanac) -> Picked {
+    pub(super) fn picked(&mut self, pick: Pick, at: Thinks, almanac: &Almanac) -> Picked {
         let connection = self.connection(&pick);
         let effort = self.effort();
-        let own = self.shelf.settings.chat_effort(&pick).and_then(Own::read);
+        let own = self.shelf.settings.effort(at, &pick).and_then(Own::read);
         let named = self.named(&pick, connection.as_ref(), almanac);
         let model = named.model.as_ref();
         Picked {

@@ -15,6 +15,21 @@ pub(crate) fn is_png(bytes: &[u8]) -> bool {
     bytes.starts_with(&SIGNATURE)
 }
 
+/// A number that stays the same as long as the picture does, whatever card is in it.
+pub fn fingerprint(png: &[u8]) -> u32 {
+    let mut rest = png.strip_prefix(&SIGNATURE).unwrap_or_default();
+    let mut print = 0_u32;
+    while let Some((size, _)) = rest.split_first_chunk::<4>() {
+        let Some(whole) = rest.get(..(u32::from_be_bytes(*size) as usize).saturating_add(12)) else { break };
+        if let Some(sum) = whole.last_chunk::<4>().filter(|_| &whole[4..8] == b"IDAT") {
+            // Each piece of the picture has a checksum of its own already.
+            print = print.rotate_left(5) ^ u32::from_be_bytes(*sum);
+        }
+        rest = &rest[whole.len()..];
+    }
+    print
+}
+
 /// Reads the card in a PNG, stepping over the picture. The newer format wins when both are there.
 pub fn read_card(file: &mut (impl Read + Seek)) -> io::Result<Option<String>> {
     let mut signature = [0; 8];

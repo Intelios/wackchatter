@@ -332,7 +332,7 @@ impl Now {
         self.told.references = references.to_vec();
     }
 
-    fn next_edit(&self) -> u32 {
+    pub(super) fn next_edit(&self) -> u32 {
         self.edits.last().map_or(0, |edit| edit.id) + 1
     }
 
@@ -444,6 +444,17 @@ impl Desk {
     /// The card or preset in the library it is about, by its file.
     pub fn file(&self) -> Option<&str> {
         self.now.file.as_deref()
+    }
+
+    /// Whether it ever was about one in the library.
+    pub fn had_file(&self) -> bool {
+        let named = |entry: &Entry| matches!(entry, Entry::Start { file: Some(_), .. } | Entry::Saved { .. });
+        self.entries.iter().any(named)
+    }
+
+    /// Everything that was set for this session alone.
+    pub fn settings(&self) -> &Map<String, Value> {
+        &self.now.set
     }
 
     /// The draft as it was when it came from the library, or last went there.

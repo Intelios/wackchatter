@@ -19,6 +19,7 @@ pub mod loose;
 pub mod lore;
 pub mod macros;
 pub mod markdown;
+pub mod marks;
 pub mod memory;
 pub mod palette;
 pub mod passage;

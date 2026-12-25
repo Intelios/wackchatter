@@ -18,7 +18,9 @@ mod people;
 mod personas;
 mod presets;
 mod safe;
+mod saving;
 mod scripts;
+mod sessions;
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -56,11 +58,14 @@ use self::presets::Scales;
 pub use self::presets::Tune;
 use self::safe::{Found, Packing};
 pub use self::scripts::{Amend, Rules, Tried};
+use self::sessions::Sitting;
+pub use self::sessions::{Sit, Work};
 use crate::almanac::Almanac;
 use crate::background::Background;
 use crate::bench::{Bench, Working};
 use crate::books::Bookcase;
 use crate::cast::Shelf;
+use crate::cocreator::Ending;
 use crate::find::Finding;
 use crate::gallery::{Gallery, Hang};
 use crate::inspect::{Inspection, Look};
@@ -75,6 +80,7 @@ use crate::pictures::Pictures;
 use crate::portrait::Portraits;
 use crate::reply::End;
 use crate::safe::{Care, Safe};
+use crate::session::{Session, SessionLine};
 use crate::sheet::Sheet;
 use crate::transcript::{Speaker, Transcript};
 
@@ -170,6 +176,13 @@ pub enum Command {
     /// Look back at the replies of the chat on screen, and at one of them closely. `None` is enough
     /// of that.
     Inspect(Option<Look>),
+    /// Begin a session with a Co-Creator, open one, or see which there are.
+    Sessions(Sit),
+    /// Do something in the session with this id, which is open.
+    Session {
+        id: Arc<str>,
+        work: Work,
+    },
     /// Show in TokenTrail what was spent here, on whoever is on screen if anybody is.
     Stats,
     /// Try again to write down what couldn't be.
@@ -254,6 +267,10 @@ pub struct View {
     pub recap: Option<Arc<Recap>>,
     /// Where the words are that somebody looks for in the chat on screen.
     pub finding: Option<Arc<Finding>>,
+    /// Every session with a Co-Creator, the last one used first, while somebody looks.
+    pub sessions: Arc<[SessionLine]>,
+    /// The one on screen, in place of a chat.
+    pub session: Option<Arc<Session>>,
     /// The regex scripts.
     pub rules: Arc<Rules>,
     /// The connections, and the models on them. Empty until somebody could want to see it.
@@ -427,6 +444,8 @@ enum Step {
     /// There is more of the reply with this number.
     More(u64),
     Ended(u64, End),
+    /// A Co-Creator's model has nothing more to do, or couldn't.
+    Rested(u64, Result<Ending, String>),
     /// More portraits have been read, of people in this library.
     Faces(PathBuf),
     /// What a connection answered to the question with this number.
@@ -546,13 +565,19 @@ struct Service {
     /// The library of 3.x, if there is one.
     older: Option<PathBuf>,
     packing: Option<Packing>,
-    /// The model last asked, with its connection still open.
-    model: Option<Kept>,
+    /// The models last asked, with their connections still open.
+    models: Vec<Kept>,
     stock: Option<Stocked>,
     /// The chat on screen, and each one that something is still to come of.
     open: Vec<Open>,
     /// The id of the one on screen.
     current: Option<String>,
+    /// The session on screen, and each one that something is still to come of.
+    sittings: Vec<Sitting>,
+    /// The id of the one on screen.
+    seated: Option<String>,
+    /// Somebody looks at the list of them.
+    listing: bool,
     inspector: Inspector,
     /// What models were asked for beside replies.
     away: Vec<Away>,
@@ -604,10 +629,13 @@ impl Service {
             place: folders.place,
             older: folders.older,
             packing: None,
-            model: None,
+            models: Vec::new(),
             stock: None,
             open: Vec::new(),
             current: None,
+            sittings: Vec::new(),
+            seated: None,
+            listing: false,
             inspector: Inspector::default(),
             away: Vec::new(),
             sketched: None,
@@ -648,6 +676,7 @@ impl Service {
                         self.ended(number, end);
                         Ok(())
                     }
+                    Step::Rested(number, end) => self.rested(number, end),
                     Step::Faces(root) => {
                         self.meet(&root);
                         Ok(())
@@ -709,6 +738,8 @@ impl Service {
             Command::GoTo(card) => self.go_to(&card)?,
             Command::NewChat(card) => self.new_chat(&card)?,
             Command::DeleteChat(id) => self.delete_chat(&id)?,
+            Command::Sessions(what) => self.sit(what)?,
+            Command::Session { id, work } => self.work(&id, work)?,
             Command::Stats => self.open_stats(),
             Command::CloseChat => self.look_away(),
             Command::PlayAs(persona) => self.become_somebody(persona, true),
@@ -820,6 +851,7 @@ impl Service {
     /// Writes down whatever isn't yet.
     fn save(&mut self) {
         self.due = None;
+        self.settle_typed(false);
         let Some(stock) = &mut self.stock else { return };
         if !stock.settled {
             match stock.shelf.library.save_settings(&stock.shelf.settings) {
@@ -856,6 +888,7 @@ impl Service {
             self.stop_memory(at);
         }
         self.call_everybody_off();
+        self.close_sessions();
         (self.sketched, self.studied) = (None, None);
         self.save();
         self.open.clear();

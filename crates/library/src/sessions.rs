@@ -31,6 +31,11 @@ impl SessionFolder {
         self.path.join("tests.json")
     }
 
+    /// What the list says of it, to be made again from the session whenever it is out of date.
+    pub fn about(&self) -> PathBuf {
+        self.path.join("about.json")
+    }
+
     /// The picture it has of its own.
     pub fn face(&self) -> Option<PathBuf> {
         let path = self.path.join("portrait.png");
@@ -103,7 +108,7 @@ mod tests {
         one.set_face(Some(b"picture")).unwrap();
         assert!(sessions.all().unwrap().is_empty(), "nothing was ever said in it");
         one.write(&one.journal(), "{}\n").unwrap();
-        assert_eq!(sessions.all().unwrap(), [one.clone()]);
+        assert_eq!(sessions.all().unwrap(), std::slice::from_ref(&one));
         assert_eq!(fs::read(one.face().unwrap()).unwrap(), b"picture");
         one.set_face(None).unwrap();
         one.set_face(None).unwrap();

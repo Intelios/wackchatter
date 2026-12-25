@@ -1110,3 +1110,38 @@ fn a_session_from_another_version_is_told_apart() {
     let error = Desk::open(&path, Vec::new()).unwrap_err();
     assert_eq!(error, "This session can't be opened: a newer WackChatter wrote it.");
 }
+
+#[test]
+fn what_is_being_written_can_be_read_already() {
+    let (_folder, mut desk) = begun(Kind::Card, wren());
+    let pen = |desk: &Desk, tool: &str, json: &str| {
+        let Pen { place, changes, afresh } = desk.writing(tool, json);
+        let mut draft = desk.draft().clone();
+        changes.iter().for_each(|change| draft.make(change));
+        let says = place.as_deref().filter(|_| !changes.is_empty()).map(|place| draft.text(place).to_owned());
+        (place.unwrap_or_default(), says, afresh)
+    };
+    let nothing = || (String::new(), None, false);
+    assert_eq!(pen(&desk, "write_field", r#"{"field": "first_"#), nothing());
+    assert_eq!(pen(&desk, "write_field", r#"{"field": "first_message", "#), ("first_mes".into(), None, true));
+    assert_eq!(
+        pen(&desk, "write_field", r#"{"field": "first_message", "text": "“Now."#),
+        ("first_mes".into(), Some("“Now.".into()), true)
+    );
+    let half = r#"{"field":"scenario","old_text":"gone out","new_text":"gone b"#;
+    assert_eq!(pen(&desk, "edit_field", half), ("scenario".into(), Some("The lamp has gone b.".into()), false));
+    let greeting = r#"{"field":"alternate_greeting","text":"Fog"#;
+    assert_eq!(pen(&desk, "write_field", greeting), ("greeting/new-1".into(), Some("Fog".into()), true));
+    let entry = r#"{"entry":"The mill","keys":["mill"],"text":"It tur"#;
+    assert_eq!(pen(&desk, "write_entry", entry), ("entry/new-1/text".into(), Some("It tur".into()), true));
+    assert_eq!(pen(&desk, "remove_greeting", r#"{"number": 1}"#).1, None, "there is nothing to read of it");
+    assert_eq!(*desk.draft(), wren(), "nothing of it is kept");
+    done(&mut desk, "write_field", json!({ "field": "alternate_greeting", "text": "Fog." }));
+    assert_eq!(desk.draft().text("greeting/new-1"), "Fog.", "it has the name it had while it was written");
+
+    let (_folder, desk) = begun(Kind::Preset, preset());
+    let block = r#"{"name":"Pacing","after":"Notes (id a2)","text":"Let a sce"#;
+    let shown = pen(&desk, "add_block", block);
+    assert_eq!(shown, ("prompt/being-written/content".into(), Some("Let a sce".into()), true));
+    assert_eq!(shown, pen(&desk, "add_block", block));
+}

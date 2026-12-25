@@ -224,6 +224,12 @@ pub(crate) fn offer(catalog: &Catalog, connection: &Connection, id: &str) -> Off
     describe(catalog, connection, &bare, look_up(catalog, connection, id))
 }
 
+/// What to call a model of which only the id is known.
+pub(crate) fn known_as(catalog: &Catalog, id: &str) -> Arc<str> {
+    let name = offer(catalog, &Connection::default(), id).name;
+    if *name == *id { id.rsplit('/').next().unwrap_or(id).into() } else { name }
+}
+
 /// What the list says about a model, and whether it says so about this very server.
 fn look_up<'c>(catalog: &'c Catalog, connection: &Connection, id: &str) -> Option<(Cow<'c, Listing>, bool)> {
     let found = catalog.lookup(id, &connection.address)?;

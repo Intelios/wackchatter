@@ -79,6 +79,12 @@ impl Draft {
         self.make(&Change { place: place.into(), before: Value::Null, after: value.into() });
     }
 
+    /// The same without every place that isn't `shown`.
+    #[must_use]
+    pub fn part(&self, shown: impl Fn(&str) -> bool) -> Self {
+        Self(self.0.iter().filter(|(place, _)| shown(place)).map(|(at, value)| (at.clone(), value.clone())).collect())
+    }
+
     /// What it would change to have `value` there, if anything.
     pub fn changing(&self, place: impl Into<String>, value: impl Into<Value>) -> Option<Change> {
         let (place, after) = (place.into(), value.into());

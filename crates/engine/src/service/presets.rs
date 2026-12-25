@@ -170,9 +170,11 @@ impl Service {
             Tune::Rename(name) => {
                 let Some(working) = &stock.shelf.working else { return Ok(()) };
                 if !js::trim(&name).is_empty() {
-                    let name = stock.shelf.library.rename_preset(&working.id, &name)?;
+                    let was = working.id.clone();
+                    let name = stock.shelf.library.rename_preset(&was, &name)?;
                     self.scales.names = stock.shelf.library.presets()?.into();
                     self.use_preset(&name)?;
+                    self.preset_moved(&was, &name)?;
                 }
             }
             Tune::Import(path) => {
@@ -206,6 +208,14 @@ impl Service {
         self.scales.names = stock.shelf.library.presets()?.into();
         self.scales.said = Some(format!("{how} as “{name}”").into());
         self.use_preset(&name)
+    }
+
+    /// There are others now, or something else is in one.
+    pub(super) fn presets_changed(&mut self) -> library::Result<()> {
+        let Some(stock) = &self.stock else { return Ok(()) };
+        self.scales.names = stock.shelf.library.presets()?.into();
+        self.show_bench();
+        Ok(())
     }
 
     /// Has every chat written with this preset from here on.

@@ -30,13 +30,13 @@ impl Pick {
         Self { connection: connection.into(), model: model.into() }
     }
 
-    fn read(raw: &Value) -> Option<Self> {
+    pub fn read(raw: &Value) -> Option<Self> {
         let text = |key| raw.get(key).and_then(Value::as_str).filter(|text| !text.is_empty());
         let model = js::trim(text("modelId")?);
         if model.is_empty() { None } else { Some(Self::new(text("connectionId")?, model)) }
     }
 
-    fn write(&self) -> Value {
+    pub fn write(&self) -> Value {
         json!({ "connectionId": self.connection, "modelId": self.model })
     }
 }

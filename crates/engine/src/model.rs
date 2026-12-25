@@ -226,7 +226,8 @@ impl Model {
     /// is in the cache then, and it stays there for an hour: people read, think and write for longer
     /// than five minutes. `sampling` is the preset whose samplers it uses, if any.
     pub(crate) fn converse(&self, effort: Effort, sampling: Option<&Preset>, conversation: &str) -> Outgoing {
-        let mut outgoing = self.outgoing(self.think(effort.into()), conversation);
+        let strength = self.effort.map_or(effort.into(), Strength::Own);
+        let mut outgoing = self.outgoing(self.think(strength), conversation);
         outgoing.extras.cache = Cache::Automatic(Keep::Hour);
         if let Some(preset) = sampling {
             outgoing.extras.sampling = self.sampling(preset);

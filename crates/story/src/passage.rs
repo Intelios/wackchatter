@@ -350,13 +350,13 @@ pub fn changes(before: &str, after: &str) -> Vec<(String, String)> {
     told.collect()
 }
 
-fn sentences(text: &str) -> Vec<String> {
+pub(crate) fn sentences(text: &str) -> Vec<String> {
     pieces(text).into_iter().map(|piece| text[piece].to_owned()).collect()
 }
 
 /// The stretches that aren't the same in two texts, as where each begins and ends in the one and in
 /// the other. The space around a sentence doesn't count.
-fn differing(was: &[String], is: &[String]) -> Vec<(Range<usize>, Range<usize>)> {
+pub(crate) fn differing(was: &[String], is: &[String]) -> Vec<(Range<usize>, Range<usize>)> {
     let same = |(a, b): &(&String, &String)| a.trim() == b.trim();
     let start = was.iter().zip(is).take_while(same).count();
     let end = was[start..].iter().rev().zip(is[start..].iter().rev()).take_while(same).count();

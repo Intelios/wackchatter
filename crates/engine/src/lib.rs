@@ -27,6 +27,7 @@ mod portrait;
 mod reply;
 mod safe;
 mod service;
+pub mod session;
 mod sheet;
 mod stats;
 mod transcript;
@@ -44,7 +45,7 @@ pub use portrait::Portrait;
 pub use safe::{Care, Safe};
 pub use service::{
     Act, Amend, Arrange, Beginning, Change, ChatLine, Choose, Command, Desk, Engine, Folders, Leaf, Library, Older,
-    Outside, Picked, Recast, Remember, Retell, Rules, Shelve, Sketching, State, Tried, Tune, View,
+    Outside, Picked, Recast, Remember, Retell, Rules, Shelve, Sit, Sketching, State, Tried, Tune, View, Work,
 };
 pub use sheet::{Fold, Notes, Reading, Sheet, Text, Update};
 pub use transcript::{

@@ -332,7 +332,7 @@ impl Service {
             rows: Arc::clone(open.rows()),
             summary: summary(&open.chat),
             kind: kind(&open.chat, &stock.shelf.settings),
-            blocked: super::chats::picked(&stock.shelf, Job::Summary).err(),
+            blocked: super::chats::picked(&stock.shelf, Job::Summary, None).err(),
             model: chosen,
         };
         let same = |old: &Seen| Arc::ptr_eq(&old.rows, &seen.rows) && *old == seen;

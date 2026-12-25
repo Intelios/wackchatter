@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use serde_json::{Map, Value};
-use wackchatter_library::{self as library, Chats, Connection, Job, Key, Persona, Pick};
+use wackchatter_library::{self as library, Chats, Connection, Job, Key, Persona, Pick, Thinks};
 use wackchatter_story::card::named;
 use wackchatter_story::chat::{Chat, Place, Sender};
 use wackchatter_story::js;
@@ -175,6 +175,9 @@ impl Service {
 
     /// Puts an open chat on screen.
     fn look_at(&mut self, at: usize) {
+        if let Err(error) = self.leave() {
+            self.refuse(&error.to_string());
+        }
         let open = &mut self.open[at];
         self.current = Some(open.chat.id.clone());
         let seen = std::mem::take(&mut open.unseen);
@@ -552,21 +555,35 @@ impl Service {
     /// The model this is done by, or why there is none. The one used last is used again, because its
     /// connection is still open.
     pub(super) fn model_for(&mut self, job: Job) -> Result<Arc<Model>, String> {
-        let Some(stock) = &self.stock else { return Err("There is no library open.".into()) };
-        let (pick, connection) = picked(&stock.shelf, job)?;
-        let key = stock.shelf.library.key(&connection.id).map_err(|error| error.to_string())?;
         // What is set beside the composer is for replies.
-        let effort = stock.shelf.settings.chat_effort(&pick).filter(|_| job == Job::Chat).and_then(Own::read);
+        self.model_at(job, None, (job == Job::Chat).then_some(Thinks::Chat))
+    }
+
+    /// The same with `own` in place of the one that was picked for it, and thinking as hard as was
+    /// set for it there.
+    pub(super) fn model_at(
+        &mut self,
+        job: Job,
+        own: Option<Pick>,
+        thinks: Option<Thinks>,
+    ) -> Result<Arc<Model>, String> {
+        let Some(stock) = &self.stock else { return Err("There is no library open.".into()) };
+        let (pick, connection) = picked(&stock.shelf, job, own)?;
+        let key = stock.shelf.library.key(&connection.id).map_err(|error| error.to_string())?;
+        let effort = thinks.and_then(|thinks| stock.shelf.settings.effort(thinks, &pick)).and_then(Own::read);
         let listing = self.shop.correct(self.almanac.lookup(&pick.model, &connection.address), &pick);
-        if let Some(kept) = &self.model
-            && (kept.model.connection(), &*pick.model) == (&connection, kept.model.id())
-            && (&kept.key, kept.effort, &kept.listing) == (&key, effort, &listing)
-        {
+        let same = |kept: &&Kept| {
+            (kept.model.connection(), &*pick.model) == (&connection, kept.model.id())
+                && (&kept.key, kept.effort, &kept.listing) == (&key, effort, &listing)
+        };
+        if let Some(kept) = self.models.iter().find(same) {
             return Ok(Arc::clone(&kept.model));
         }
         let model = Model::known(&connection, key.as_ref(), &pick.model, listing.clone())?;
         let model = Arc::new(model.with_effort(effort));
-        self.model = Some(Kept { key, effort, listing, model: Arc::clone(&model) });
+        // One for chats and one or two for a Co-Creator are in use at the same time.
+        self.models.truncate(3);
+        self.models.insert(0, Kept { key, effort, listing, model: Arc::clone(&model) });
         Ok(model)
     }
 
@@ -578,7 +595,12 @@ impl Service {
 
     /// Shows what more there is of a reply.
     pub(super) fn more(&mut self, number: u64) {
-        let Some(at) = self.writing(number) else { return self.tell_more(number) };
+        let Some(at) = self.writing(number) else {
+            if !self.more_of_a_session(number) {
+                self.tell_more(number);
+            }
+            return;
+        };
         // Nobody sees the others, and they catch up when somebody looks.
         if self.is_current(at) {
             self.open[at].hear();
@@ -636,23 +658,22 @@ impl Service {
     }
 }
 
-/// The model picked for this, and its connection.
-pub(super) fn picked(shelf: &Shelf, job: Job) -> Result<(Pick, Connection), String> {
-    let none = match job {
-        Job::Chat => "Choose a chat model to start writing.",
-        _ => "Choose a summary model.",
+/// The model picked for this, unless it is to be `own`, and its connection.
+pub(super) fn picked(shelf: &Shelf, job: Job, own: Option<Pick>) -> Result<(Pick, Connection), String> {
+    let none = || match job {
+        Job::Chat => "Choose a chat model to start writing.".to_owned(),
+        _ => format!("Choose a {} model.", job.noun()),
     };
-    let own = shelf.settings.pick(job);
+    let own = own.or_else(|| shelf.settings.pick(job));
     let of = if own.is_none() && job.follows_chat() { Job::Chat } else { job };
-    let pick = own.or_else(|| shelf.settings.pick(of)).ok_or(none)?;
+    let pick = own.or_else(|| shelf.settings.pick(of)).ok_or_else(none)?;
     let connection = shelf.settings.connections().into_iter().find(|connection| connection.id == pick.connection);
-    let of = if of == Job::Chat { "chat" } else { "summary" };
-    let gone = || format!("The connection for the {of} model was deleted. Choose another model.");
+    let gone = || format!("The connection for the {} model was deleted. Choose another model.", of.noun());
     Ok((pick, connection.ok_or_else(gone)?))
 }
 
 /// Why there can be no reply in a chat, in words for whoever would like one. `lacks` is what it has
 /// to do without itself.
 pub(crate) fn blocked(lacks: Option<&'static str>, shelf: &Shelf) -> Option<String> {
-    lacks.map(Into::into).or_else(|| picked(shelf, Job::Chat).err())
+    lacks.map(Into::into).or_else(|| picked(shelf, Job::Chat, None).err())
 }

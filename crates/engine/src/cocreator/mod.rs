@@ -11,6 +11,7 @@
 
 mod card;
 mod desk;
+mod pen;
 mod preset;
 #[cfg(test)]
 mod tests;
@@ -31,6 +32,7 @@ use wackcore::providers::{Arrivals, MAX_ATTEMPTS, next_wait};
 use wackcore::{Answer, Delta, Details, ErrorKind, LlmError, Message, Provider, StopReason, ToolDef};
 
 pub use desk::{By, Desk, Edit, Entry, Mark, Result};
+pub use pen::Pen;
 pub use thread::Turn;
 pub use tools::{Reference, Test};
 pub use words::CARD;
@@ -38,9 +40,10 @@ pub use words::CARD;
 use crate::model::{Model, Outgoing};
 
 /// What is being worked on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
+    #[default]
     Card,
     Preset,
 }

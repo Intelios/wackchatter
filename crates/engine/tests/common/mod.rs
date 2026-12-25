@@ -279,6 +279,15 @@ impl Asked {
         self.send(&json!({ "choices": [{ "index": 0, "delta": { "reasoning": text } }] }));
     }
 
+    /// Begins to call a tool, or goes on with the arguments of the one that has no name now.
+    pub fn call(&mut self, tool: &str, arguments: &str) {
+        let mut call = json!({ "index": 0, "function": { "arguments": arguments } });
+        if !tool.is_empty() {
+            (call["id"], call["function"]["name"]) = (format!("call-{tool}").into(), tool.into());
+        }
+        self.send(&json!({ "choices": [{ "index": 0, "delta": { "tool_calls": [call] } }] }));
+    }
+
     /// Ends the reply, with a count of 1,000 tokens in, 900 of them from the cache, and 40 out.
     pub fn end(mut self, reason: &str) {
         self.send(&json!({ "choices": [{ "index": 0, "delta": {}, "finish_reason": reason }] }));

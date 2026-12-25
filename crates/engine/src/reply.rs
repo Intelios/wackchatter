@@ -18,13 +18,14 @@ use wackcore::providers::{Arrivals, MAX_ATTEMPTS, RetryNotice, answer_with_retry
 use wackcore::{Answer, Block, Delta, Details, Response, StopReason, Usage};
 
 use crate::cast::Ready;
+use crate::cocreator::Outcome;
 use crate::ledger::Used;
 use crate::model::{Model, Outgoing};
 use crate::transcript::Again;
 
 /// How often it is told that there is more. A screen shows sixty pictures a second, and nobody sees
 /// what happens between two.
-const BEAT: Duration = Duration::from_millis(16);
+pub(crate) const BEAT: Duration = Duration::from_millis(16);
 
 /// Where a reply lands as it comes in.
 #[derive(Debug, Default)]
@@ -234,12 +235,12 @@ impl Came {
 }
 
 /// A request, as far as the usage log is concerned.
-struct Sent<'a> {
-    id: &'a str,
-    feature: &'static str,
-    model: &'a Model,
-    outgoing: &'a Outgoing,
-    at: Instant,
+pub(crate) struct Sent<'a> {
+    pub id: &'a str,
+    pub feature: &'static str,
+    pub model: &'a Model,
+    pub outgoing: &'a Outgoing,
+    pub at: Instant,
 }
 
 /// Something a model is asked for that is no reply in a chat, while nobody has the answer yet.
@@ -289,7 +290,7 @@ impl Errand {
 }
 
 /// A number nothing else a model was asked for has, since the app was started.
-fn next() -> u64 {
+pub(crate) fn next() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
@@ -436,6 +437,23 @@ impl Writing {
 }
 
 impl Sent<'_> {
+    /// The same for one of a Co-Creator's. `arrived` holds what it wrote into its calls as well.
+    pub fn tally(
+        &self,
+        arrived: &Arrived,
+        outcome: Outcome,
+        details: &Details,
+        now: i64,
+        counter: &Counter,
+    ) -> Option<Used> {
+        let verdict = match outcome {
+            Outcome::Finished => Verdict { word: None, cut: false, outcome: "finished" },
+            Outcome::Stopped => Verdict::broken_off("stopped"),
+            Outcome::Failed => Verdict::broken_off("failed"),
+        };
+        self.used(arrived, &arrived.text, details, &verdict, (Instant::now(), now), counter)
+    }
+
     /// What goes in the usage log. What the provider didn't count is counted here, and marked.
     fn used(
         &self,
