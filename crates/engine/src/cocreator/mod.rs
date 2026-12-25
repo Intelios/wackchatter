@@ -31,7 +31,7 @@ use wackcore::agent::compaction::compact_threshold;
 use wackcore::providers::{Arrivals, MAX_ATTEMPTS, next_wait};
 use wackcore::{Answer, Delta, Details, ErrorKind, LlmError, Message, Provider, StopReason, ToolDef};
 
-pub use desk::{By, Desk, Edit, Entry, Mark, Result};
+pub use desk::{By, Desk, Edit, Entry, Mark, Result, Room};
 pub use pen::Pen;
 pub use thread::Turn;
 pub use tools::{Reference, Test};
@@ -169,7 +169,8 @@ pub async fn run(desk: &Mutex<Desk>, writer: &Writer<'_>, stop: &CancellationTok
         let answer = match ask(writer, &outgoing, stop, tell).await {
             Ok(answer) => answer,
             Err(broken) => {
-                if may_fold && broken.error.as_ref().is_some_and(|error| error.kind == ErrorKind::ContextOverflow) {
+                let may_fold_now = may_fold && lock(desk).sums_up();
+                if may_fold_now && broken.error.as_ref().is_some_and(|error| error.kind == ErrorKind::ContextOverflow) {
                     may_fold = false;
                     fold(desk, writer, stop, tell).await?;
                     continue;
@@ -216,6 +217,25 @@ pub async fn run(desk: &Mutex<Desk>, writer: &Writer<'_>, stop: &CancellationTok
             tell(Event::Ran { call, edit, failed });
         }
     }
+}
+
+/// Has what was said so far summed up, because somebody asked for it.
+pub async fn sum_up(
+    desk: &Mutex<Desk>,
+    writer: &Writer<'_>,
+    stop: &CancellationToken,
+    tell: Tell<'_>,
+) -> Result<Ending> {
+    if std::mem::replace(&mut lock(desk).busy, true) {
+        return Err(desk::BUSY.into());
+    }
+    let _busy = Busy(desk);
+    lock(desk).settle()?;
+    if !lock(desk).can_fold() {
+        return Err("There is nothing to sum up yet.".into());
+    }
+    let folded = fold(desk, writer, stop, tell).await;
+    if stop.is_cancelled() { Ok(Ending::Stopped) } else { folded.map(|()| Ending::Done) }
 }
 
 /// The desk is the model's until this is dropped, however the run ends.
@@ -314,7 +334,7 @@ fn due(desk: &Mutex<Desk>, writer: &Writer<'_>) -> bool {
     let Some(window) = writer.model.context() else { return false };
     let desk = lock(desk);
     let context = desk.context();
-    context >= compact_threshold(window) && context.saturating_sub(desk.beginning()) >= window / 8
+    desk.sums_up() && context >= compact_threshold(window) && context.saturating_sub(desk.beginning()) >= window / 8
 }
 
 /// Has the older part of the conversation summarised, and goes on from there.

@@ -28,7 +28,7 @@ pub use self::editor::{Edit, name as field_of};
 pub use self::ink::inked;
 pub use self::live::dots_width;
 use self::message::{Edits, Sight, Stance, Wait, piece};
-pub use self::message::{FADES, Part, Turn, Way, face_of, more_of};
+pub use self::message::{FADES, Part, Turn, Way, face_of, glimmer, more_of, newest};
 pub use self::plan::{Place, Plan};
 #[cfg(test)]
 pub use self::words::balanced;

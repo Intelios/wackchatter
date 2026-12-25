@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use wackchatter_engine::model::Own;
 use wackchatter_engine::models::{Market, Price, Running, Source};
 use wackchatter_engine::{Act, Change, Choose, Command, View};
-use wackchatter_library::{Connection, Job, Key, Kind, Library, Pick, sample};
+use wackchatter_library::{Connection, Job, Key, Kind, Library, Pick, Thinks, sample};
 use wackchatter_story::preset::Effort;
 use wackcore::catalog::Level;
 
@@ -113,7 +113,7 @@ fn a_model_is_picked_and_answers() {
     assert_eq!(picked.preset, (Effort::Auto, Own::Auto));
 
     let mut say = |own: Option<Own>| {
-        choose(&desk, Choose::Think { pick: pick.clone(), own });
+        choose(&desk, Choose::Think { at: Thinks::Chat, pick: pick.clone(), own });
         desk.window.until(|view| view.desk.model.as_ref().is_some_and(|model| model.own == own));
         desk.window.act(Act::Say("Hello".into()));
         let mut asked = desk.provider.asked();

@@ -36,6 +36,10 @@ pub enum Popup {
     Notes(Arc<str>),
     /// What can be done with a folder of characters.
     Folder(Arc<str>),
+    /// Which card to work on with the Co-Creator.
+    WhichCard,
+    /// How something should get onto a card that has none of it.
+    Blank(&'static str),
 }
 
 /// What the island opens on.
@@ -51,6 +55,10 @@ pub enum Pane {
     Search,
     /// What happened in the chat so far.
     Recap,
+    /// Sessions with a Co-Creator.
+    Sessions,
+    /// How much of the Co-Creator's model the one that is open takes.
+    Room,
 }
 
 /// How it comes in. It is simply gone when it closes.

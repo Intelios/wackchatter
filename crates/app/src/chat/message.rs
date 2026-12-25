@@ -442,7 +442,7 @@ fn thinking(said: &Row, thoughts: &Reasoning, Sight { theme, .. }: Sight<'_>) ->
 
 /// The end of some thoughts, and enough of it to fill the lines there are. All of a long one would
 /// be laid out again with every word that comes.
-fn newest(thoughts: &str) -> &str {
+pub fn newest(thoughts: &str) -> &str {
     const LINES: usize = 4;
     const ENOUGH: usize = 600;
     let thoughts = thoughts.trim();
@@ -453,7 +453,7 @@ fn newest(thoughts: &str) -> &str {
 }
 
 /// A word that a light keeps running through.
-fn glimmer(word: &'static str, font: TextStyle, theme: &Theme) -> El {
+pub fn glimmer(word: &'static str, font: TextStyle, theme: &Theme) -> El {
     const LIGHT: &[(f32, f32)] = &[(0.0, 0.0), (0.5, 1.0), (1.0, 0.0)];
     let letters = word.chars().count() as f32;
     row().label_static(word).children(word.chars().enumerate().map(|(n, letter)| {

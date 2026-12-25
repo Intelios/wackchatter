@@ -95,7 +95,7 @@ impl Compositor<App> for Room {
         }
         self.wash = self.wash.filter(|since| !still && *since < GLIDE);
 
-        let numbers = numbers(theme, app.view.background.dim, self.lights.now(), self.wash, window, picture.is_some());
+        let numbers = numbers(theme, app.dim(), self.lights.now(), self.wash, window, picture.is_some());
         let mut changed = false;
         if self.gpu.as_ref().is_none_or(|gpu| gpu.format != frame.format) {
             self.gpu = Some(Gpu::new(device, queue, frame.format));

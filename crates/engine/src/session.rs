@@ -1,5 +1,8 @@
 //! A session with a Co-Creator, as the window draws it.
 
+#[doc(hidden)]
+pub mod sample;
+
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -12,9 +15,9 @@ use wackchatter_story::draft::{Clash, Draft};
 use wackchatter_story::marks::{Bit, marked};
 use wackcore::Block;
 
-use crate::cocreator::{Desk, Edit, Entry, Kind, Test};
+use crate::cocreator::{Desk, Edit, Entry, Kind, Room, Test};
 use crate::service::{Picked, State};
-use crate::transcript::{Again, Speaker};
+use crate::transcript::{Again, Cached, Speaker};
 
 /// A session in the list of them.
 #[derive(Clone, Debug, PartialEq)]
@@ -23,10 +26,17 @@ pub struct SessionLine {
     pub kind: Kind,
     /// Who or what is worked on there.
     pub who: Arc<Speaker>,
-    /// Where their picture is, if they have one.
-    pub face: Option<Arc<PathBuf>>,
+    /// Their picture, if they have one.
+    pub face: Option<Arc<Face>>,
     pub about: Arc<About>,
     pub state: State,
+}
+
+/// A picture somebody has: the file it is in, and when that was changed, in milliseconds since 1970.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Face {
+    pub path: PathBuf,
+    pub changed: Option<i64>,
 }
 
 /// What a session comes to in short. It lies beside its file, so that listing them reads none whole.
@@ -58,7 +68,7 @@ pub struct Session {
     pub id: Arc<str>,
     pub kind: Kind,
     pub who: Arc<Speaker>,
-    pub face: Option<Arc<PathBuf>>,
+    pub face: Option<Arc<Face>>,
     /// That picture isn't on the card in the library.
     pub own_face: bool,
     /// The card or preset in the library it is about.
@@ -78,6 +88,8 @@ pub struct Session {
     pub changes: usize,
     /// What is sent with every message of a chat, in tokens, and what that was before the last reply.
     pub always: (usize, usize),
+    /// How many tokens each of a card's texts comes to, by its place.
+    pub weighs: Arc<[(Arc<str>, usize)]>,
     /// What is going on right now.
     pub live: Option<Arc<Drafting>>,
     /// Why the last thing that was asked for didn't work.
@@ -87,10 +99,21 @@ pub struct Session {
     /// It has just been saved, and nothing was changed since.
     pub saved: bool,
     pub model: Option<Picked>,
-    /// How much of the model's context the next request takes, and how much there is.
-    pub context: (u64, Option<u64>),
+    /// What the next request takes of the model's context.
+    pub room: Room,
+    /// How much of the last requests the provider had in its cache.
+    pub cached: Option<Cached>,
+    /// There is something a summary could take the place of.
+    pub can_fold: bool,
     /// What was set for this session alone.
     pub set: Arc<serde_json::Map<String, Value>>,
+}
+
+impl Session {
+    /// How many tokens the text at a place comes to, unless it says nothing.
+    pub fn weight(&self, place: &str) -> Option<usize> {
+        self.weighs.iter().find(|(at, _)| **at == *place).map(|(_, tokens)| *tokens)
+    }
 }
 
 /// A piece of the conversation.
@@ -394,6 +417,15 @@ pub(crate) fn changes(kind: Kind, base: &Draft, now: &Draft) -> usize {
         }
     }
     things.len()
+}
+
+/// How many tokens each of a card's texts comes to.
+pub(crate) fn weighs(draft: &Draft, count: impl Fn(&str) -> usize) -> Vec<(Arc<str>, usize)> {
+    let greetings = draft.list("greetings").into_iter().map(|id| format!("greeting/{id}"));
+    let entries = draft.list("entries").into_iter().map(|id| format!("entry/{id}/text"));
+    let fields = FIELDS.iter().map(|(field, _)| (*field).to_owned());
+    let texts = fields.chain(greetings).chain(entries).filter(|place| !draft.text(place).is_empty());
+    texts.map(|place| (place.as_str().into(), count(draft.text(&place)))).collect()
 }
 
 /// The text of a card that goes with every message of a chat.

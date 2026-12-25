@@ -66,6 +66,8 @@ impl Stocked {
             let connection = self.connection(&pick);
             Arc::clone(&self.named(&pick, connection.as_ref(), almanac).name)
         });
+        let creator = self.shelf.settings.pick(Job::Cocreator).or_else(|| self.shelf.settings.pick(Job::Chat));
+        let creator = creator.map(|pick| self.picked(pick, Thinks::Card, almanac));
         let settings = &self.shelf.settings;
         Desk {
             commands: Snippet::list(settings.get("quickCommands")),
@@ -85,6 +87,7 @@ impl Stocked {
             hidden_tags: settings.hidden_tags().map(str::to_owned).collect(),
             model,
             summarizer,
+            creator,
             habits: Arc::new(Habits::read(settings)),
         }
     }

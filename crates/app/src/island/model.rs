@@ -11,10 +11,12 @@ use rune::{
     Anim, Beat, Curve, Cx, El, GrowthSpec, Key, KeyEvent, LoopSpec, Sequence, TextEdit, TextStyle, Tx, col, el, oklcha,
     row, text,
 };
+use serde_json::Value;
+use wackchatter_engine::cocreator::Kind;
 use wackchatter_engine::model::{Level, Own};
 use wackchatter_engine::models::{Market, Price};
-use wackchatter_engine::{Cached, Choose, Command, Picked, Transcript};
-use wackchatter_library::{Job, Pick};
+use wackchatter_engine::{Cached, Choose, Command, Picked, Work};
+use wackchatter_library::{Job, Pick, Thinks};
 
 use self::lines::{Choice, Head, Line, dollars, lines, tokens};
 use super::options::{self, count, feet, foot, head, hovers, list, pill, seek};
@@ -134,7 +136,21 @@ impl App {
         true
     }
 
-    fn pick_model(&self, job: Job, pick: Option<Pick>) {
+    /// The model that does something here, as it was picked.
+    pub fn model_at(&self, job: Job) -> Option<&Picked> {
+        let desk = &self.view.desk;
+        match job {
+            Job::Cocreator => self.session().map_or(desk.creator.as_ref(), |session| session.model.as_ref()),
+            _ => desk.model.as_ref(),
+        }
+    }
+
+    fn pick_model(&mut self, job: Job, pick: Option<Pick>) {
+        if job == Job::Cocreator && self.session().is_some_and(|session| session.set.contains_key("model")) {
+            // One session may have been held with another model than the rest. Whoever picks one here
+            // means this one.
+            self.work(Work::Set { what: "model".into(), to: Value::Null });
+        }
         self.send(Command::Models(Choose::Pick { job, pick }));
     }
 }
@@ -176,7 +192,7 @@ pub fn view(app: &App, job: Job, cx: &Cx<App>) -> El {
     let hot = app.hot_model(&lines);
     let tallest = (cx.window_height() * SHARE).min(cx.window_height() - REST).clamp(120.0, TALLEST);
     let list = if lines.is_empty() { nothing(app, theme) } else { models(lines, version, hot, job, tallest) };
-    let chat = (job == Job::Chat).then(|| effort(app, theme));
+    let chat = matches!(job, Job::Chat | Job::Cocreator).then(|| effort(app, job, theme));
     let done = pill(&icons::CHECK, "Done", theme).on_press(|app: &mut App, tx: &mut Tx| app.fold_island(tx));
     let keys = feet([foot("↑ ↓ models, Return selects", theme), foot("Esc closes", theme), done]);
     pane(WIDE)
@@ -214,9 +230,17 @@ fn refresh(market: &Market, still: bool, theme: &Theme) -> El {
 }
 
 /// How hard the model thinks, and how much of what it reads is still in the provider's cache.
-fn effort(app: &App, theme: &Theme) -> El {
+fn effort(app: &App, job: Job, theme: &Theme) -> El {
     let small = |words: String| text(words).font(body(11.0, 400.0)).color(theme.faint).wrap();
-    let picked = app.view.desk.model.as_ref();
+    let picked = app.model_at(job);
+    let (at, cached) = match (job, app.session()) {
+        (Job::Cocreator, Some(session)) => {
+            let at = if session.kind == Kind::Card { Thinks::Card } else { Thinks::Preset };
+            (at, Some(session.cached))
+        }
+        (Job::Cocreator, None) => (Thinks::Card, None),
+        _ => (Thinks::Chat, app.view.chat.as_ref().map(|chat| chat.cached)),
+    };
     let set = picked.and_then(|picked| picked.own);
     let label = text("Reasoning effort").font(body(13.0, 400.0)).color(theme.muted).nowrap();
     let name = picked.map(|picked| {
@@ -228,7 +252,7 @@ fn effort(app: &App, theme: &Theme) -> El {
         Some(Picked { pick, .. }) => {
             let pick = pick.clone();
             reset.on_press(move |app: &mut App, _: &mut Tx| {
-                app.send(Command::Models(Choose::Think { pick: pick.clone(), own: None }));
+                app.send(Command::Models(Choose::Think { at, pick: pick.clone(), own: None }));
             })
         }
         None => off(reset).help("Already using the preset default"),
@@ -247,7 +271,7 @@ fn effort(app: &App, theme: &Theme) -> El {
         let shown = all.iter().map(|own| (level(*own), set == Some(*own), set.is_none() && *own == of));
         let (all, pick) = (all.clone(), picked.pick.clone());
         segments("Reasoning effort", shown, theme, move |app, n, _| {
-            app.send(Command::Models(Choose::Think { pick: pick.clone(), own: Some(all[n]) }));
+            app.send(Command::Models(Choose::Think { at, pick: pick.clone(), own: Some(all[n]) }));
         })
     });
     let about = match picked {
@@ -269,14 +293,14 @@ fn effort(app: &App, theme: &Theme) -> El {
         .child(top)
         .children(levels)
         .child(small(about))
-        .children(app.view.chat.as_ref().map(|chat| cache(chat, theme)))
+        .children(cached.map(|cached| cache(cached, if job == Job::Chat { "chat" } else { "session" }, theme)))
 }
 
 /// How much of the last prompts the provider read from its cache.
-fn cache(chat: &Transcript, theme: &Theme) -> El {
+pub fn cache(cached: Option<Cached>, whole: &str, theme: &Theme) -> El {
     let font = body(11.0, 400.0);
-    let (short, long) = share(chat.cached);
-    let color = if chat.cached.is_some() { theme.text } else { theme.faint };
+    let (short, long) = share(cached, whole);
+    let color = if cached.is_some() { theme.text } else { theme.faint };
     row()
         .w_full()
         .items_center()
@@ -288,7 +312,7 @@ fn cache(chat: &Transcript, theme: &Theme) -> El {
 }
 
 /// The same in words: a short line, and the counts behind it.
-fn share(cached: Option<Cached>) -> (String, String) {
+fn share(cached: Option<Cached>, whole: &str) -> (String, String) {
     let Some(Cached { last, lately, replies }) = cached else {
         let when = "Shown once a reply's provider reports how much of the prompt it read from its cache.";
         return ("Not reported yet".into(), when.into());
@@ -301,9 +325,9 @@ fn share(cached: Option<Cached>) -> (String, String) {
     if replies < 2 {
         return (format!("Last reply {}%", last.percent()), first);
     }
-    let what = if replies >= Cached::LATELY { "last 10" } else { "this chat" };
+    let what = if replies >= Cached::LATELY { "last 10".to_owned() } else { format!("this {whole}") };
     let short = format!("Last reply {}% · {what} {}%", last.percent(), lately.percent());
-    let what = if replies >= Cached::LATELY { "Last 10" } else { "This chat" };
+    let what = if replies >= Cached::LATELY { "Last 10".to_owned() } else { format!("This {whole}") };
     (short, format!("{first}\n{what}: {}over {replies} replies.", of(lately)))
 }
 

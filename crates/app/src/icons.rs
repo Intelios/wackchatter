@@ -21,6 +21,10 @@ macro_rules! icons {
 
 icons! { "1.7";
     HOME: r#"<path d="M4 11 12 4l8 7"/><path d="M6 9.5V20h12V9.5"/>"#;
+    UNDO: r#"<path d="M8 5 4 9l4 4"/><path d="M4 9h9.5a5.5 5.5 0 0 1 0 11H10"/>"#;
+    REDO: r#"<path d="m16 5 4 4-4 4"/><path d="M20 9h-9.5a5.5 5.5 0 0 0 0 11H14"/>"#;
+    LIST: r#"<path d="M9 7h11M9 12h11M9 17h11"/><path d="M4.5 7h.01M4.5 12h.01M4.5 17h.01"/>"#;
+    PLAY: r#"<path d="M8 5.5v13l10.5-6.5z"/>"#;
     RETURN: r#"<path d="M19 5.5v5a3 3 0 0 1-3 3H5"/><path d="m9 9.5-4 4 4 4"/>"#;
     STUDIO: r#"<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 10h16M10 10v10"/>"#;
     ARENA: r#"<path d="M6 4l6 6 6-6M6 20l6-6 6 6"/><path d="M4 12h16"/>"#;

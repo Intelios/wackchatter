@@ -19,12 +19,13 @@ use wackchatter_story::random::Random;
 use wackchatter_story::tokens::Counter;
 
 use super::{Picked, Service, State, Step, now, saving};
-use crate::cocreator::{self, CARD, Desk, Ending, Event, Kind, Reference, Writer};
+use crate::cocreator::{self, CARD, Desk, Ending, Event, Kind, Reference, Room, Writer};
 use crate::ledger::{Used, Whose};
 use crate::model::{Model, Outgoing};
 use crate::open::character;
+use crate::people::Person;
 use crate::reply::{Arrived, BEAT, Sent, next};
-use crate::session::{self, About, Drafting, Lit, Session, SessionLine, Talk, Writing};
+use crate::session::{self, About, Drafting, Face, Lit, Session, SessionLine, Talk, Writing};
 use crate::transcript::Again;
 
 /// How long somebody stops typing before what they typed is one edit, to be undone as one.
@@ -68,6 +69,8 @@ pub enum Work {
     Take(usize),
     /// Have it go on with a reply that was cut short.
     GoOn,
+    /// Have a summary take the place of what was said so far.
+    SumUp,
     Stop,
     /// Somebody types this into a place of the draft.
     Type {
@@ -130,6 +133,7 @@ struct Drawn {
     marks: Arc<[Lit]>,
     changes: usize,
     always: (usize, usize),
+    weighs: Arc<[(Arc<str>, usize)]>,
     /// How much the model can hold.
     window: Option<u64>,
 }
@@ -523,7 +527,7 @@ impl Service {
             };
             Some(told.into())
         };
-        let mut goes_on = false;
+        let (mut goes_on, mut sums_up) = (false, false);
         let done: Result<Option<Arc<str>>, String> = match work {
             Work::Say(text) => {
                 goes_on = !js::trim(&text).is_empty() && sitting.run.is_none();
@@ -547,6 +551,10 @@ impl Service {
             Work::GoOn => {
                 goes_on = true;
                 sitting.desk().go_on().map(|()| None)
+            }
+            Work::SumUp => {
+                (goes_on, sums_up) = (true, true);
+                Ok(None)
             }
             Work::Stop => {
                 if let Some(run) = &sitting.run {
@@ -599,7 +607,7 @@ impl Service {
             Ok(told) => self.sittings[at].trouble = told,
             Err(why) => (self.sittings[at].trouble, goes_on) = (Some(why.into()), false),
         }
-        if goes_on && let Err(why) = self.run_model(at) {
+        if goes_on && let Err(why) = self.run_model(at, sums_up) {
             self.sittings[at].trouble = Some(why.into());
         }
         self.show_session();
@@ -757,8 +765,8 @@ impl Service {
         desk.instruct(&words).ok();
     }
 
-    /// Has the model answer, however many steps that takes.
-    fn run_model(&mut self, at: usize) -> Result<(), String> {
+    /// Has the model answer, however many steps that takes, or only sum up what was said.
+    fn run_model(&mut self, at: usize, sums_up: bool) -> Result<(), String> {
         if self.sittings[at].run.is_some() {
             return Ok(());
         }
@@ -795,9 +803,16 @@ impl Service {
                     tokio::time::sleep(BEAT).await;
                 }
             };
+            let work = async {
+                if sums_up {
+                    cocreator::sum_up(&desk, &writer, &stop, &tell).await
+                } else {
+                    cocreator::run(&desk, &writer, &stop, &tell).await
+                }
+            };
             let end = tokio::select! {
                 biased;
-                end = cocreator::run(&desk, &writer, &stop, &tell) => end,
+                end = work => end,
                 never = beat => never,
             };
             let _ = steps.send(Step::Rested(number, end));
@@ -923,7 +938,7 @@ impl Service {
         kind: Kind,
         file: Option<&str>,
         title: &str,
-    ) -> (Arc<crate::transcript::Speaker>, Option<Arc<PathBuf>>) {
+    ) -> (Arc<crate::transcript::Speaker>, Option<Arc<Face>>) {
         let title = match (js::trim(title), kind) {
             ("", Kind::Card) => "New character",
             ("", Kind::Preset) => "Preset",
@@ -933,8 +948,10 @@ impl Service {
             return (Arc::new(crate::transcript::Speaker { name: title.to_owned(), ..Default::default() }), None);
         };
         let person = file.and_then(|file| stock.people.iter().find(|person| *person.card == *file));
-        let face = folder.face().or_else(|| person.map(|person| person.facts.path.clone()));
-        let portrait = face.as_ref().and_then(|face| self.portraits.get(std::slice::from_ref(face)).pop()?);
+        let own = folder.face().map(|path| Face { changed: changed(&path), path });
+        let theirs = |person: &Arc<Person>| Face { path: person.facts.path.clone(), changed: person.facts.modified };
+        let face = own.or_else(|| person.map(theirs));
+        let portrait = face.as_ref().and_then(|face| self.portraits.get(std::slice::from_ref(&face.path)).pop()?);
         let face = face.filter(|_| portrait.is_some()).map(Arc::new);
         (character(file.unwrap_or_default(), title, portrait, &stock.shelf.settings), face)
     }
@@ -978,12 +995,15 @@ impl Service {
             can_redo: desk.redoable().is_some() && sitting.typed.is_none(),
             changes: drawn.changes + usize::from(sitting.folder.face().is_some()),
             always: drawn.always,
+            weighs: drawn.weighs,
             live,
             trouble: sitting.trouble.clone(),
             clashes: sitting.clashes.clone().into(),
             saved: sitting.saved == Some(entries),
             model: picked,
-            context: (desk.context(), drawn.window),
+            room: Room { holds: drawn.window, ..desk.room() },
+            cached: desk.cached(),
+            can_fold: desk.can_fold(),
             set: Arc::new(desk.settings().clone()),
             draft,
         })
@@ -1018,6 +1038,7 @@ impl Service {
             talk: session::talk(&desk, name).into(),
             changes: session::changes(desk.kind(), desk.base(), &draft),
             always: (counter.text(&session::always(&draft)), counter.text(&session::always(&before))),
+            weighs: session::weighs(&draft, |text| counter.text(text)).into(),
             marks: marks.into(),
             base: Arc::new(desk.base().clone()),
             window,
@@ -1077,6 +1098,12 @@ fn note(folder: &SessionFolder, desk: &Desk) -> About {
     let text = serde_json::to_string(&about).unwrap_or_default();
     folder.write(&folder.about(), &text).ok();
     about
+}
+
+/// When a file was changed, in milliseconds since 1970.
+fn changed(path: &std::path::Path) -> Option<i64> {
+    let since = std::fs::metadata(path).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    i64::try_from(since.as_millis()).ok()
 }
 
 fn length(folder: &SessionFolder) -> u64 {

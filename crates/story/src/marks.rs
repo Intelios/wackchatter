@@ -70,6 +70,14 @@ impl Marks {
         let all = is.iter().filter(|word| letters(&now[new.clone()][(*word).clone()])).count();
         if counted * 3 < all {
             kept.clear();
+        } else {
+            // The full stop behind a change is the one that was there, however much went before it.
+            let mark = |a: usize| !letters(&before[old.clone()][was[a].clone()]);
+            let (mut a, mut b) = kept.last().map_or((0, 0), |last| (last.0 + 1, last.1 + 1));
+            (a, b) = (a.max(was.len().saturating_sub(is.len() - b)), b.max(is.len().saturating_sub(was.len() - a)));
+            let tail = (a..was.len()).zip(b..is.len()).rev().take_while(|&(a, b)| mark(a) && same(a, b));
+            let tail: Vec<_> = tail.collect();
+            kept.extend(tail.into_iter().rev());
         }
         let (mut a, mut b) = (0, 0);
         for (to_a, to_b) in kept.into_iter().chain([(was.len(), is.len())]) {
@@ -202,6 +210,13 @@ mod tests {
                 "She has a kind word for everybody she is about to deceive. She keeps copies."
             ),
             "She has a kind word for everybody [-who comes in, and feels bad about it for days-]{+she is about to deceive+}. She keeps copies."
+        );
+        assert_eq!(
+            shown(
+                "A shop at the end of the Row, a street of excuses. Her rival talks too much. She smiles.",
+                "A shop at the end of the Row. She smiles."
+            ),
+            "A shop at the end of the Row[-, a street of excuses. Her rival talks too much-]. She smiles."
         );
         assert_eq!(
             shown("Warm, patient, observant.", "Warm, patient, observant, never once sorry."),

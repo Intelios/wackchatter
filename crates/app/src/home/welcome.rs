@@ -7,7 +7,7 @@ use rune::{Color, Cursor, Cx, El, FileDialogOptions, Icon, TextStyle, Tx, col, e
 use wackchatter_engine::models::{Running, Server};
 use wackchatter_engine::{Choose, Command, Older};
 
-use super::foot::{lime, pill, version};
+use super::foot::{LIME, pill, version};
 use super::ground;
 use super::lineup::{ABOVE, GAP};
 use crate::app::App;
@@ -327,7 +327,7 @@ fn voice(app: &App, room: f32) -> Option<El> {
         .radius(ROUND)
         .fill(Color::srgb_u8(12, 9, 13).alpha(0.6))
         .border(1.0, oklcha(1.0, 0.0, 0.0, 0.1))
-        .child(icon(&icons::PLUG, 22.0, lime()))
+        .child(icon(&icons::PLUG, 22.0, crate::theme::solid(LIME)))
         .child(words)
         .children(use_near)
         .child(other);

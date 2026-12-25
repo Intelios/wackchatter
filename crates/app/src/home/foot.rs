@@ -3,18 +3,17 @@
 
 use rune::{Color, Cursor, El, Icon, Tx, col, el, oklcha, row, text};
 use wackchatter_engine::Command;
+use wackchatter_story::color::Rgb;
 
 use crate::app::App;
 use crate::controls::QUICK;
 use crate::icons::{self, icon};
 use crate::island::{Notice, count};
 use crate::settings::Chapter;
-use crate::theme::{Theme, body, display};
+use crate::theme::{Theme, body, display, solid};
 
 /// The app's own colour, whoever is on screen.
-pub fn lime() -> Color {
-    Color::srgb(0xc2_ee_4a)
-}
+pub const LIME: Rgb = [194.0, 238.0, 74.0];
 /// From how much room on the tools say what they are, and there is a way to somebody new beside them.
 const WORDS: f32 = 1010.0;
 const SOMEBODY: f32 = 470.0;
@@ -129,7 +128,7 @@ pub fn version(app: &App) -> El {
     let font = rune::TextStyle { tracking: -0.38, ..display(19.0, 800.0) };
     let name = row()
         .child(text("Wack").font(font).color(theme.text).nowrap())
-        .child(text("Chatter").font(font).color(lime()).nowrap());
+        .child(text("Chatter").font(font).color(solid(LIME)).nowrap());
     let which = env!("CARGO_PKG_VERSION");
     row()
         .key("version")

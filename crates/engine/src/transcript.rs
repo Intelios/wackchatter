@@ -169,7 +169,11 @@ impl Cached {
     pub const LATELY: usize = 10;
 
     pub(crate) fn of(messages: &[Message]) -> Option<Self> {
-        let mut lately = messages.iter().rev().filter_map(Prompt::of).take(Self::LATELY);
+        Self::over(messages.iter().rev().filter_map(Prompt::of).take(Self::LATELY))
+    }
+
+    /// The same for these, the latest first.
+    pub(crate) fn over(mut lately: impl Iterator<Item = Prompt>) -> Option<Self> {
         let last = lately.next()?;
         let mut cached = Self { last, lately: last, replies: 1 };
         for Prompt { prompt, cached: read } in lately {

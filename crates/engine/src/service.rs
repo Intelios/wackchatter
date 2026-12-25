@@ -375,6 +375,8 @@ pub struct Desk {
     pub model: Option<Picked>,
     /// The one summaries are written by, unless it is the same.
     pub summarizer: Option<Arc<str>>,
+    /// The one the Co-Creators work with.
+    pub creator: Option<Picked>,
     pub habits: Arc<Habits>,
 }
 

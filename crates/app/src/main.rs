@@ -8,6 +8,7 @@ mod brands;
 mod characters;
 mod chat;
 mod choice;
+mod cocreator;
 mod colors;
 mod controls;
 mod dates;
@@ -131,6 +132,7 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
             let messages = glides(chat::view(app, chat, cx), &app.margin.messages);
             page.child(messages).child(glides(line::view(app, chat, cx), &app.margin.line))
         }
+        None if app.is_creating() => page.child(cocreator::view(app, cx)),
         None => page.child(home::view(app, cx)),
     };
     // Whatever comes and goes before it, it stays the same page, and isn't laid out and faded in anew.
@@ -143,7 +145,11 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
     let menus = chat::more(app).into_iter().chain(line::over(app, cx)).chain(preset::over(app, cx));
     let size = [cx.window_width(), cx.window_height()];
     let menus = menus.chain(reader::over(app, size[1])).chain(chat::notes::over(app, size));
-    let menus = menus.chain(characters::over(app)).chain(personas::over(app)).chain(colors::over(app));
+    let menus = menus
+        .chain(cocreator::over(app))
+        .chain(characters::over(app))
+        .chain(personas::over(app))
+        .chain(colors::over(app));
     drops::takes(el().w_full().h_full())
         .on_spellcheck(app.view.desk.spells, |app: &mut App, on, _| app.set_to("spellcheck", on))
         .child(backdrop::view(app, cx).key("backdrop"))

@@ -23,6 +23,7 @@ use super::tools::{self, Bench, Done, Reference, Test};
 use super::words::{self, Past};
 use super::{Kind, Writer};
 use crate::model::Outgoing;
+use crate::transcript::{Cached, Prompt};
 
 /// Errors are sentences for the person at the desk.
 pub type Result<T, E = String> = std::result::Result<T, E>;
@@ -726,7 +727,7 @@ impl Desk {
 
     /// Tells the model everything others did to the draft since it last heard of it. To be done
     /// before every request.
-    pub(super) fn brief(&mut self) -> Result<()> {
+    pub(crate) fn brief(&mut self) -> Result<()> {
         let mut news = Vec::new();
         // Its own edits it can look back on, so it is only told which are gone, the latest first.
         let mut believed = self.now.told.draft.clone();
@@ -772,7 +773,7 @@ impl Desk {
         Ok(())
     }
 
-    pub(super) fn reply(
+    pub(crate) fn reply(
         &mut self,
         message: Message,
         model: &str,
@@ -783,7 +784,7 @@ impl Desk {
     }
 
     /// Runs one of the model's calls: the number of the edit it made, and whether it failed.
-    pub(super) fn run(&mut self, call: &str, tool: &str, input: &Value) -> Result<(Option<u32>, bool)> {
+    pub(crate) fn run(&mut self, call: &str, tool: &str, input: &Value) -> Result<(Option<u32>, bool)> {
         let id = self.now.next_edit();
         let (draft, seen) = (&self.now.draft, &self.now.told.draft);
         let bench = Bench { draft, seen, references: &self.references, edit: id };
@@ -839,11 +840,43 @@ impl Desk {
         self.around() + self.now.opening as u64 / 4
     }
 
+    /// What the next request is made of.
+    pub fn room(&self) -> Room {
+        let summary = self.now.summary.as_ref().map_or(0, |summary| summary.len() as u64 / 4);
+        let used = self.context();
+        let fixed = self.beginning().saturating_sub(summary).min(used);
+        Room { used, fixed, summary: summary.min(used - fixed), holds: None }
+    }
+
+    /// The provider's counts for the last replies that say how much came from its cache.
+    pub fn cached(&self) -> Option<Cached> {
+        let mut said = false;
+        let prompts = self.entries.iter().rev().filter_map(|entry| match entry {
+            Entry::Reply { usage: Some(usage), .. } => Some(usage),
+            _ => None,
+        });
+        let prompts = prompts.take(Cached::LATELY).inspect(|usage| said |= usage.cache_read + usage.cache_write > 0);
+        let prompts = prompts.map(|usage| Prompt { prompt: usage.context_tokens(), cached: usage.cache_read });
+        let cached = Cached::over(prompts);
+        // Where none was ever read or written, the provider most likely says nothing about it.
+        cached.filter(|_| said)
+    }
+
+    /// Whether the conversation is summed up by itself once the model is nearly full.
+    pub(super) fn sums_up(&self) -> bool {
+        self.setting("sumsUp").and_then(Value::as_bool).unwrap_or(true)
+    }
+
     /// The instructions and the tools, which stand around every conversation.
     fn around(&self) -> u64 {
         let tools = self.now.kind.tools();
         let tools: usize = tools.iter().map(|tool| tool.description.len() + tool.input_schema.to_string().len()).sum();
         ((words::instructions(self.now.kind, &self.now.own).len() + tools) / 4) as u64
+    }
+
+    /// Whether there is anything a summary could take the place of.
+    pub fn can_fold(&self) -> bool {
+        self.foldable().is_some()
     }
 
     /// Everything but the last step: what the model said last and what came of it, or what the
@@ -878,6 +911,30 @@ impl Desk {
         let said: Vec<String> = said.collect();
         let past = Past { summary: &summary, said: said.iter().map(String::as_str).collect() };
         self.show(Some(&past), kept, usage)
+    }
+}
+
+/// How much of a model's context the next request takes, in tokens.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Room {
+    pub used: u64,
+    /// The instructions, the tools, the draft and what there is to learn from.
+    pub fixed: u64,
+    /// What a summary says of the conversation before.
+    pub summary: u64,
+    /// How much the model can hold, where anybody knows.
+    pub holds: Option<u64>,
+}
+
+impl Room {
+    /// The conversation itself.
+    pub fn talk(self) -> u64 {
+        self.used - self.fixed - self.summary
+    }
+
+    /// How full the model is, in whole percent.
+    pub fn percent(self) -> Option<u64> {
+        self.holds.filter(|holds| *holds > 0).map(|holds| (self.used * 100).div_ceil(holds))
     }
 }
 

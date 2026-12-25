@@ -83,8 +83,9 @@ impl App {
 
     /// Has them be where they belong now, and says whether that is out.
     pub fn spread_wings(&self) -> bool {
-        // Home has room for them.
-        let pinned = self.margin.tool.is_some() || self.is_home() && self.stand().seats(self.island.size.wide.get());
+        // Home has room for them, and so have the Co-Creators.
+        let roomy = self.is_home() || self.is_creating();
+        let pinned = self.margin.tool.is_some() || roomy && self.stand().seats(self.island.size.wide.get());
         let wings = &self.island.wings;
         let out = wings.out || pinned;
         wings.seen.set(f32::from(u8::from(out)));
@@ -113,12 +114,13 @@ impl App {
 }
 
 fn tools(app: &App, side: Side) -> impl Iterator<Item = Tool> + '_ {
-    Tool::all().filter(move |tool| tool.side() == side && app.has(*tool))
+    // The Co-Creators have some of their own.
+    Tool::all().filter(move |tool| tool.side() == side && app.has(*tool) && !app.is_creating())
 }
 
 /// How far each of them reaches out, with what is between it and the island.
 pub fn reach(app: &App) -> [f32; 2] {
-    [Side::Left, Side::Right].map(|side| match tools(app, side).count() + home(app, side).iter().count() {
+    [Side::Left, Side::Right].map(|side| match tools(app, side).count() + own(app, side).len() {
         0 => 0.0,
         many => APART + 2.0 * ENDS + many as f32 * (BUTTON + GAP) - GAP,
     })
@@ -173,10 +175,16 @@ fn wing(app: &App, which: usize) -> El {
         .on_hover_change(|app: &mut App, on, tx| app.visit(Place::Wing, on, tx))
 }
 
-/// The way out of a chat, before everything else.
-fn home(app: &App, side: Side) -> Option<El> {
-    let there = side == Side::Left && app.view.chat.is_some();
-    there.then(|| button(app, "Home", &icons::HOME, false, App::go_home))
+/// What stands before the tools: the way out of wherever somebody is.
+fn own(app: &App, side: Side) -> Vec<El> {
+    let home = || button(app, "Home", &icons::HOME, false, App::go_home);
+    match side {
+        Side::Left if app.session().is_some() => {
+            vec![home(), button(app, "All sessions", &icons::LIST, false, App::show_sessions)]
+        }
+        Side::Left if app.view.chat.is_some() || app.is_creating() => vec![home()],
+        _ => Vec::new(),
+    }
 }
 
 fn buttons(app: &App, side: Side) -> impl Iterator<Item = El> + '_ {
@@ -184,7 +192,7 @@ fn buttons(app: &App, side: Side) -> impl Iterator<Item = El> + '_ {
         let open = app.margin.tool == Some(tool);
         button(app, tool.name(), tool.sign(), open, move |app, tx| app.turn_tool(tool, tx))
     });
-    home(app, side).into_iter().chain(tools)
+    own(app, side).into_iter().chain(tools)
 }
 
 fn button(

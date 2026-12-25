@@ -17,11 +17,12 @@ use crate::backdrop::Backdrop;
 use crate::characters::Characters;
 use crate::chat::{self, Edit, Part, Plan, Turn, Way};
 use crate::choice::Choosing;
+use crate::cocreator::Cocreator;
 use crate::colors::Colors;
 use crate::dates::Dates;
 use crate::dots::Dots;
 use crate::drops::Drops;
-use crate::home::Home;
+use crate::home::{Home, LIME};
 use crate::inspect::Inspect;
 use crate::island::{Island, Notice};
 use crate::line::Line;
@@ -90,6 +91,7 @@ pub struct App {
     fades: bool,
     /// What there is while no chat is.
     pub home: Home,
+    pub cocreator: Cocreator,
     pub line: Line,
     pub island: Island,
     /// What stands beside the chat, and what somebody looks at there.
@@ -159,6 +161,7 @@ impl App {
             lit: None,
             fades: false,
             home: Home::default(),
+            cocreator: Cocreator::default(),
             line: Line::default(),
             island: Island::default(),
             margin: Margin::default(),
@@ -335,8 +338,10 @@ impl App {
             (self.preset, self.characters, self.reader) = Default::default();
             (self.lorebooks, self.memory, self.personas) = Default::default();
             self.home = Home::default();
+            self.cocreator = Cocreator::default();
         }
         self.tend_home();
+        self.tend_session();
         self.tend_line();
         self.tend_sheet();
         self.tend_island(&before, now);
@@ -361,7 +366,9 @@ impl App {
     pub fn wear_colors(&mut self) {
         let light = |speaker: &Arc<Speaker>| -> Vec<Rgb> { speaker.colors.aura.clone() };
         let chat = self.view.chat.as_ref();
-        let character = chat.map(|chat| &chat.character).or_else(|| self.host()).map(light).unwrap_or_default();
+        let host = chat.map(|chat| &chat.character).or_else(|| self.host());
+        // The Co-Creators are the app's own, whoever is worked on there.
+        let character = if self.is_creating() { vec![LIME] } else { host.map(light).unwrap_or_default() };
         let you = match chat {
             Some(chat) => chat.persona.as_ref().map(light),
             // Without a chat you are whoever the next one begins with.
@@ -448,7 +455,7 @@ impl App {
             Key::Command('=' | '+') => self.zoom_by(1, tx),
             Key::Command('-' | '_') => self.zoom_by(-1, tx),
             Key::Command('0') => self.zoom_by(0, tx),
-            _ => return self.home_key(event, tx),
+            _ => return self.session_key(event, tx) || self.home_key(event, tx),
         }
         true
     }

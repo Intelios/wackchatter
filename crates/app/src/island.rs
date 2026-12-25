@@ -14,6 +14,7 @@ mod others;
 mod persona;
 mod recap;
 mod search;
+mod session;
 mod wings;
 mod writing;
 
@@ -81,7 +82,9 @@ impl Shape {
         let chat = app.view.chat.as_ref();
         match app.popup {
             // Without a chat there is nobody to say anything about.
-            Some(Popup::Island(pane)) if pane != Pane::Cast || chat.is_some() => Self::Open(pane),
+            Some(Popup::Island(Pane::Cast)) if chat.is_none() => Self::Rest,
+            Some(Popup::Island(Pane::Room)) if app.session().is_none() => Self::Rest,
+            Some(Popup::Island(pane)) => Self::Open(pane),
             _ if app.island.find.open && chat.is_some() => Self::Finding,
             _ if chat.is_some_and(|chat| Doing::of(chat, app.view.recap.as_deref()).is_some()) => Self::Writing,
             _ => Self::Rest,
@@ -98,6 +101,8 @@ impl Shape {
             Self::Open(Pane::Model(_)) => "island of models",
             Self::Open(Pane::Search) => "island of everything",
             Self::Open(Pane::Recap) => "island of what happened",
+            Self::Open(Pane::Sessions) => "island of sessions",
+            Self::Open(Pane::Room) => "island of room",
         }
     }
 
@@ -501,6 +506,8 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
         (Shape::Open(Pane::Search), _) => Some(search::view(app, cx)),
         (Shape::Finding, _) => Some(morphs(find::view(app))),
         (Shape::Open(Pane::Recap), _) => app.view.recap.as_ref().map(|recap| recap::view(app, recap, cx)),
+        (Shape::Open(Pane::Sessions), _) => Some(session::sessions(app)),
+        (Shape::Open(Pane::Room), _) => app.session().map(|open| session::room(app, open)),
         _ => None,
     };
     let open = open.map(|pane| pane.key(shape.key()));
@@ -604,14 +611,22 @@ fn rest(app: &App) -> El {
         .on_press(|app: &mut App, tx: &mut Tx| app.search(tx))
         .child(icon(&icons::SEARCH, icons::MEDIUM, theme.muted).group_color(theme.text));
     let search = if snug { search.help("Search everything") } else { search.child(key) };
-    let whole = row().h(HEIGHT).items_center().gap(4.0).px(6.0).children(who);
-    whole.child(writer(app, snug)).child(apart()).child(me).child(search).children(others::view(app))
+    let whole = row().h(HEIGHT).items_center().gap(4.0).px(6.0);
+    if app.is_creating() {
+        // Nobody plays anybody here, and it is about the card.
+        let who = app.session().map(|open| row().items_center().gap(4.0).child(session::who(app, open, snug)));
+        let ring = app.session().map(|open| session::ring(app, open));
+        let whole = whole.children(who.map(|who| who.child(apart()))).child(writer(app, Job::Cocreator, snug));
+        return whole.child(apart()).child(search).children(ring).children(others::view(app));
+    }
+    let whole = whole.children(who).child(writer(app, Job::Chat, snug)).child(apart());
+    whole.child(me).child(search).children(others::view(app))
 }
 
 /// The model that writes here.
-fn writer(app: &App, snug: bool) -> El {
+fn writer(app: &App, job: Job, snug: bool) -> El {
     let theme = &app.look.theme;
-    let name = app.view.desk.model.as_ref().filter(|model| model.connection.is_some()).map(|model| &*model.name);
+    let name = app.model_at(job).filter(|model| model.connection.is_some()).map(|model| &*model.name);
     let light = if name.is_some() { theme.accent } else { theme.danger };
     let glow = Shadow { blur: 8.0, color: light, ..Shadow::default() };
     let dot = el().w(7.0).h(7.0).radius(3.5).ml(4.0).fill(light).box_shadow(glow);
@@ -620,6 +635,14 @@ fn writer(app: &App, snug: bool) -> El {
     let said = said.font(TextStyle { line_height: 16.25, ..body(13.0, 600.0) }).color(ink).truncate();
     let what = TextStyle { line_height: 13.2, ..body(11.5, 400.0) };
     let label = name.map_or_else(|| "Choose a model".to_owned(), |name| format!("Model: {name}. Change it"));
+    let (what_, help) = match job {
+        Job::Chat => ("Model", "The model writing this chat"),
+        _ => ("Co-Creator", "The model the Co-Creators work with"),
+    };
+    let mut names = [text(what_).font(what).color(theme.muted).nowrap(), said];
+    if job != Job::Chat {
+        names.reverse();
+    }
     row()
         .key("model")
         .h(38.0)
@@ -632,11 +655,11 @@ fn writer(app: &App, snug: bool) -> El {
         .hover_motion(QUICK, QUICK)
         .cursor(Cursor::Pointer)
         .label(label)
-        .help("The model writing this chat")
+        .help(help)
         .on_focus_change(|app: &mut App, on, tx| app.visit(Place::Keyboard, on, tx))
-        .on_press(|app: &mut App, tx: &mut Tx| app.choose_model(Job::Chat, tx))
+        .on_press(move |app: &mut App, tx: &mut Tx| app.choose_model(job, tx))
         .child(dot)
-        .child(stack(text("Model").font(what).color(theme.muted).nowrap(), said).shrink())
+        .child(col().min_w(0.0).shrink().children(names))
 }
 
 /// Two lines of small text.

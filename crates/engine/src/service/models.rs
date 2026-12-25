@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
-use wackchatter_library::{self as library, Connection, Job, Key, Pick, Settings};
+use wackchatter_library::{self as library, Connection, Job, Key, Pick, Settings, Thinks};
 use wackcore::catalog::{Catalog, Listing};
 use wackcore::providers::Offer as Listed;
 
@@ -47,8 +47,9 @@ pub enum Choose {
         job: Job,
         pick: Option<Pick>,
     },
-    /// Set how hard a model thinks in chats. `None` leaves that to the preset.
+    /// Set how hard a model thinks at something. `None` leaves that to the preset.
     Think {
+        at: Thinks,
         pick: Pick,
         own: Option<Own>,
     },
@@ -177,7 +178,9 @@ impl Service {
                 });
                 self.unblock();
             }
-            Choose::Think { pick, own } => self.adjust(|settings| settings.set_chat_effort(&pick, own.map(Own::word))),
+            Choose::Think { at, pick, own } => {
+                self.adjust(|settings| settings.set_effort(at, &pick, own.map(Own::word)));
+            }
             Choose::Star { pick, starred } => self.adjust(|settings| settings.star_model(&pick, starred)),
             Choose::Fold { group, open } => self.adjust(|settings| settings.fold_models(&group, open)),
         }
@@ -191,6 +194,7 @@ impl Service {
             self.later();
             self.show_desk();
             self.show_market();
+            self.show_session();
         }
     }
 

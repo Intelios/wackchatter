@@ -62,7 +62,8 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
     let wanted = Wanted {
         window: cx.window_size(),
         scale: cx.env().scale,
-        picture: background.picture.clone(),
+        // The Co-Creators have lights only, or a face would be behind what is written about another.
+        picture: background.picture.clone().filter(|_| !app.is_creating()),
         blur: background.blur,
     };
     app.backdrop.softener.request_if_changed(&wanted, |wanted| wanted.soften());
@@ -70,10 +71,20 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
 }
 
 impl App {
+    /// How much is taken off the brightness of what is behind everything.
+    pub fn dim(&self) -> f32 {
+        // It is somebody's setting for the words over their picture, and there is none over this page.
+        let set = self.view.background.dim;
+        if self.is_creating() { set.min(0.1) } else { set }
+    }
+
     /// What moves over the picture now, and whether it is in front of the chat.
     fn weather(&self) -> Option<(Effect, bool)> {
         let background = &self.view.background;
-        background.effect.filter(|_| !self.still.get()).map(|effect| (effect, background.in_front))
+        background
+            .effect
+            .filter(|_| !self.still.get() && !self.is_creating())
+            .map(|effect| (effect, background.in_front))
     }
 
     /// Asks for the next picture of what moves behind a chat. Rain asks for its own: there is one for

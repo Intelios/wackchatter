@@ -1,5 +1,7 @@
 //! What `--snap` and the tests draw: made-up chats, read by the real engine.
 
+mod creating;
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,6 +16,7 @@ use wackchatter_engine::memory::{Recap, Remembering};
 use wackchatter_engine::model::{Level, Own};
 use wackchatter_engine::models::sample::market;
 use wackchatter_engine::models::{Market, Running, Server};
+use wackchatter_engine::session::sample as sessions;
 use wackchatter_engine::{
     Act, Amend, Arrange, Beginning, Cached, ChatLine, Command, Cut, Effect, Engine, Folders, Hang, Leaf, Live, Offer,
     Older, Picked, Pictures, Prompt, Reasoning, Recast, Row, Safe, Shelve, Sketching, Stage, State, Tome, Transcript,
@@ -275,6 +278,36 @@ pub const SCENES: &[Scene] = &[
     ("all chats", |app| {
         at_home(app, true);
         app.search_chats(&mut Tx::default());
+    }),
+    ("sessions", |app| creating::show(app, None)),
+    ("co-creator", |app| creating::show(app, Some(sessions::LETTERS))),
+    ("co-creator, before", |app| {
+        creating::show(app, Some(sessions::LETTERS));
+        app.cocreator.show_before("description");
+    }),
+    ("co-creator writing", creating::writing),
+    ("co-creator lore", |app| creating::show(app, Some(sessions::STREET))),
+    ("co-creator, new card", |app| creating::show(app, Some(sessions::FERRYMAN))),
+    ("co-creator, choosing", creating::clashing),
+    ("co-creator, which card", |app| {
+        creating::show(app, None);
+        app.popup = Some(Popup::WhichCard);
+    }),
+    ("co-creator, not written", |app| {
+        creating::show(app, Some(sessions::FERRYMAN));
+        app.popup = Some(Popup::Blank("first_mes"));
+    }),
+    ("co-creator, room", |app| {
+        creating::show(app, Some(sessions::LETTERS));
+        app.popup = Some(Popup::Island(Pane::Room));
+    }),
+    ("co-creator, others", |app| {
+        creating::show(app, Some(sessions::LETTERS));
+        app.popup = Some(Popup::Island(Pane::Sessions));
+    }),
+    ("co-creator, model", |app| {
+        creating::show(app, Some(sessions::LETTERS));
+        app.popup = Some(Popup::Island(Pane::Model(Job::Cocreator)));
     }),
     ("welcome", |app| app.show(nobody(Some(64), true))),
     ("welcome without anything", |app| app.show(nobody(None, false))),
@@ -753,18 +786,22 @@ fn tuned(chat: &str) -> View {
     read_after(chat, false, tunes.map(Command::Preset))
 }
 
-/// With a few connections, and models on them.
-fn trading(mut view: View) -> View {
-    let market = market();
-    let desk = Arc::make_mut(&mut view.desk);
-    desk.model = market.favorites.first().map(|offer| Picked {
+/// The first of the favourites, as somebody picked it.
+fn opus(market: &Market) -> Option<Picked> {
+    market.favorites.first().map(|offer| Picked {
         pick: offer.pick.clone(),
         name: Arc::clone(&offer.name),
         connection: Some("OpenRouter".into()),
         levels: [Level::Low, Level::Medium, Level::High, Level::Xhigh, Level::Max].into(),
         own: Some(Own::At(Level::High)),
         preset: (Effort::Medium, Own::At(Level::Medium)),
-    });
+    })
+}
+
+/// With a few connections, and models on them.
+fn trading(mut view: View) -> View {
+    let market = market();
+    Arc::make_mut(&mut view.desk).model = opus(&market);
     view.market = Arc::new(market);
     let chat = open(&mut view);
     chat.blocked = None;
@@ -906,6 +943,15 @@ fn read_with(
 }
 
 /// The same, from a made-up library that something was done to.
+fn fresh_folder() -> PathBuf {
+    // Tests draw several at once.
+    static SCENES: AtomicU32 = AtomicU32::new(0);
+    let name = format!("wackchatter-scene-{}-{}", std::process::id(), SCENES.fetch_add(1, Ordering::Relaxed));
+    let root = std::env::temp_dir().join(name);
+    let _ = std::fs::remove_dir_all(&root);
+    root
+}
+
 fn read_from(
     chat: &str,
     endless: bool,
@@ -913,11 +959,7 @@ fn read_from(
     before: impl IntoIterator<Item = Command>,
     portraits: Shown,
 ) -> (View, Arc<Pictures>) {
-    // Tests draw several at once.
-    static SCENES: AtomicU32 = AtomicU32::new(0);
-    let name = format!("wackchatter-scene-{}-{}", std::process::id(), SCENES.fetch_add(1, Ordering::Relaxed));
-    let root = std::env::temp_dir().join(name);
-    let _ = std::fs::remove_dir_all(&root);
+    let root = fresh_folder();
     sample::write(&root, endless).expect("a made-up library");
     change(&root);
     let (wake, woken) = channel();
