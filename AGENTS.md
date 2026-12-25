@@ -41,6 +41,7 @@ The designer's rule since 3.0: the app never holds a model back. It caps no repl
 | `RUNE_FRAME_LOG=frames.jsonl cargo run --profile quick -p wackchatter --features frame-log` | The real window, with what every frame of it took written to that file. |
 | `cargo run -p wackchatter -- --snap chat.png --scene chat --size 1680x1050 --settle` | A picture of a made-up chat, without a window. `--list-scenes` names the others. A release build doesn't have these flags. |
 | `cargo test --release -p wackchatter home_cost -- --ignored --nocapture` | The same for Home, with the pointer going along the line. |
+| `cargo test --release -p wackchatter session_cost -- --ignored --nocapture` | The same for a long session with either Co-Creator, while it is written in too. |
 | `cargo run -p wackchatter-library --example sample -- <folder>` | The made-up library, written to a folder. `--endless` adds the chat of 10,000 messages, `--village` enough people to fill Home. |
 | `rune bundle -p wackchatter --format app --sign-identity -` | The app to double-click, in `target/bundle`. |
 
@@ -153,7 +154,7 @@ A model works on a card or a preset with its tools, and every edit shows at once
 - **A session is a folder** below `cocreator/sessions`: `session.jsonl` is the truth. `about.json` is what the list says of it and is made again when it is out of date, `tests.json` is the bench, `side.json` the side chat, `portrait.png` a picture that isn't on the card yet.
 - **It goes on whether anybody looks or not,** as a chat does. The window sends `Sit` to open and leave one and `Work` to do something in it, and draws the `Session` that comes back.
 - **The draft belongs to the session.** What somebody types there becomes one edit once they pause. A field only follows the draft after the engine has heard what was sent (`App::follow_draft`).
-- **Undoing takes back where something was done,** also with later edits elsewhere. If a newer one changed the same words, that one has to go first, and the answer says so.
+- **Undoing takes back where something was done,** also with later edits elsewhere. If a newer one changed the same words, that one has to go first, and the answer says so. Lists are merged item by item, and one with nothing on it counts as none (`Draft::undoing`).
 - **Going back** to before a message leaves it and all after it out of what the model reads, with the edits it made. Edits by hand stay.
 - **Saving compares three versions:** the card as the session took it, the draft, and the library now. What only one side changed goes in. Where both did, nothing is written until somebody has chosen.
 - **Lore entries go into the card's own book only.** The designer's decision: never into one of the library's.
@@ -203,6 +204,7 @@ These rules were checked against SillyTavern where they apply. Breaking one corr
 
 - They run per prompt and per message, never over a joined string. `{{random}}` re-rolls each time; `{{pick}}` is the seeded one that stays put.
 - **One runtime per request, whose variables are kept.** Drawing a greeting or running a display script uses a fresh one that is thrown away, so scrolling can never change a variable.
+- **What a card or a persona says is filled in where another text names it,** as in SillyTavern: `{{scenario}}` in a preset, with `{{user}}` in the scenario. 3.3 sent the braces. It happens once, and a card's text isn't put into another one of its own.
 - **Your text resolves once, when it is sent**, never on edit, so `{{char}}` survives in edited text.
 - `{{roll}}` is droll's `NdM±K`, and the caps on dice and sides are mandatory.
 - Only `{{…}}` counts as an unresolved macro. It stays in the text and is reported.

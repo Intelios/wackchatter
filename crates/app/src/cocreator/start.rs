@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use rune::{Align, Cursor, El, Side, SurfaceFit, TextStyle, Tx, col, el, row, text};
+use rune::{Align, Cursor, El, Icon, Side, SurfaceFit, TextStyle, Tx, col, el, row, text};
 use wackchatter_engine::cocreator::Kind;
 use wackchatter_engine::session::{COUNTED, SessionLine};
 use wackchatter_engine::{Command, Cut, Person, Sit, State};
@@ -73,9 +73,10 @@ pub fn view(app: &App) -> El {
     let side = if room < 800.0 { 24.0 } else { SIDE };
     let width = (room - 2.0 * side).min(WIDEST);
     let all = &app.view.sessions;
-    let is_mixed = [Kind::Card, Kind::Preset].iter().all(|kind| all.iter().any(|line| line.kind == *kind));
-    // Without the other kind there is no switch either, and nothing to leave out.
-    let only = app.cocreator.only.filter(|_| is_mixed);
+    let only = app.cocreator.only;
+    // There is something to switch to when both kinds are there, or only the one nobody asked for.
+    let kinds = [Kind::Card, Kind::Preset].map(|kind| only == Some(kind) || all.iter().any(|line| line.kind == kind));
+    let is_mixed = kinds == [true; 2] && !all.is_empty();
     let sessions: Vec<&SessionLine> = all.iter().filter(|line| only.is_none_or(|only| line.kind == only)).collect();
     let first = sessions.first();
     let rest = &sessions[first.map_or(0, |_| 1)..];
@@ -83,21 +84,23 @@ pub fn view(app: &App) -> El {
         let label = TextStyle { tracking: 0.96, ..body(12.0, 600.0) };
         let label = text("EARLIER").font(label).color(theme.faint).px(12.0).mb(8.0);
         let rows = rest.iter().map(|line| one(app, line, width));
-        col().w_full().mt(34.0).child(label).child(col().w_full().gap(2.0).children(rows))
+        col().key("earlier").w_full().mt(34.0).child(label).child(col().w_full().gap(2.0).children(rows))
     });
     let page = col()
         .w(width)
         .pt(super::ABOVE + 10.0)
         .pb(BELOW)
-        .child(head(app, sessions.len(), is_mixed.then_some(only), width))
-        .child(first.map_or_else(|| nobody(theme), |line| left_off(app, line, width)))
+        .child(head(app, sessions.len(), only, is_mixed, width))
+        .child(
+            first.map_or_else(|| nobody(only, theme).key("nobody"), |line| left_off(app, line, width).key("left off")),
+        )
         .children(earlier);
     let page = col().key("sessions page").w_full().h_full().items_center().child(page);
     scrolls(page, theme).clip_fade_linear(0.0, super::ABOVE, 0.0, 28.0)
 }
 
-/// What this is, and how to begin. `only` is which kind is listed, where there are both.
-fn head(app: &App, many: usize, only: Option<Option<Kind>>, width: f32) -> El {
+/// What this is, and how to begin. `only` is which kind is listed, and `is_mixed` that there is more.
+fn head(app: &App, many: usize, only: Option<Kind>, is_mixed: bool, width: f32) -> El {
     let theme = &app.look.theme;
     let size = if width < 720.0 { 34.0 } else { 46.0 };
     let title = TextStyle { tracking: -0.025 * size, line_height: size * 1.05, ..display(size, 780.0) };
@@ -107,8 +110,40 @@ fn head(app: &App, many: usize, only: Option<Option<Kind>>, width: f32) -> El {
         many => count(many, "session"),
     };
     let about = text(about).font(body(13.0, 400.0)).color(theme.faint).nowrap();
-    let new = row()
-        .key("new card")
+    // Whoever came for a preset begins with one.
+    let has_presets = !app.view.bench.names.is_empty();
+    let for_presets = only == Some(Kind::Preset) && has_presets;
+    let new = if for_presets { way("New card", theme) } else { first_way(&icons::PLUS, "New card", theme) };
+    let new = new.key("new card").on_press(|app: &mut App, tx: &mut Tx| app.create_card(None, tx));
+    let open = app.popup == Some(Popup::WhichCard);
+    let existing = way("Edit an existing character", theme).key(EXISTING).expanded(open);
+    let existing = existing.on_press(|app: &mut App, tx: &mut Tx| app.choose_card(tx));
+    let existing = (!app.view.people.is_empty()).then_some(existing);
+    let open = app.popup == Some(Popup::WhichPreset);
+    let on = "Work on a preset";
+    let preset = if for_presets { first_way(&icons::SLIDERS, on, theme) } else { way(on, theme) };
+    let preset = preset.key(PRESET).expanded(open).on_press(|app: &mut App, tx: &mut Tx| app.choose_preset(tx));
+    let preset = has_presets.then_some(preset);
+    let ways = row().flex_wrap().items_center().gap(8.0);
+    let ways = if for_presets {
+        ways.children(preset).child(new).children(existing)
+    } else {
+        ways.child(new).children(existing).children(preset)
+    };
+    let kinds = is_mixed.then(|| {
+        let all = [("All", None), ("Characters", Some(Kind::Card)), ("Presets", Some(Kind::Preset))];
+        few("Which sessions", all.map(|(name, kind)| (name, kind == only)), theme, |app, at, _| {
+            app.cocreator.only = [None, Some(Kind::Card), Some(Kind::Preset)][at];
+        })
+    });
+    let about = row().items_center().gap(14.0).children(kinds).child(about.key("how many"));
+    let words = col().gap(8.0).child(title).child(about);
+    row().w_full().flex_wrap().items_end().justify_between().gap(18.0).mb(22.0).child(words).child(ways)
+}
+
+/// The pill that most people came to press.
+fn first_way(sign: &'static Icon, label: &'static str, theme: &Theme) -> El {
+    row()
         .h(38.0)
         .items_center()
         .gap(7.0)
@@ -119,28 +154,9 @@ fn head(app: &App, many: usize, only: Option<Option<Kind>>, width: f32) -> El {
         .hover_brightness(1.06)
         .hover_motion(QUICK, QUICK)
         .cursor(Cursor::Pointer)
-        .label_static("New card")
-        .on_press(|app: &mut App, tx: &mut Tx| app.create_card(None, tx))
-        .child(icon(&icons::PLUS, 16.0, theme.accent_ink))
-        .child(text("New card").font(body(13.5, 650.0)).color(theme.accent_ink).nowrap());
-    let open = app.popup == Some(Popup::WhichCard);
-    let existing = way("Edit an existing character", theme).key(EXISTING).expanded(open);
-    let existing = existing.on_press(|app: &mut App, tx: &mut Tx| app.choose_card(tx));
-    let existing = (!app.view.people.is_empty()).then_some(existing);
-    let ways = row().flex_wrap().items_center().gap(8.0).child(new).children(existing);
-    let open = app.popup == Some(Popup::WhichPreset);
-    let preset = way("Work on a preset", theme).key(PRESET).expanded(open);
-    let preset = preset.on_press(|app: &mut App, tx: &mut Tx| app.choose_preset(tx));
-    let ways = ways.children((!app.view.bench.names.is_empty()).then_some(preset));
-    let kinds = only.map(|only| {
-        let all = [("All", None), ("Characters", Some(Kind::Card)), ("Presets", Some(Kind::Preset))];
-        few("Which sessions", all.map(|(name, kind)| (name, kind == only)), theme, |app, at, _| {
-            app.cocreator.only = [None, Some(Kind::Card), Some(Kind::Preset)][at];
-        })
-    });
-    let about = row().items_center().gap(14.0).children(kinds).child(about);
-    let words = col().gap(8.0).child(title).child(about);
-    row().w_full().flex_wrap().items_end().justify_between().gap(18.0).mb(22.0).child(words).child(ways)
+        .label_static(label)
+        .child(icon(sign, 16.0, theme.accent_ink))
+        .child(text(label).font(body(13.5, 650.0)).color(theme.accent_ink).nowrap())
 }
 
 /// A pill beside it with only a line around it.
@@ -160,12 +176,19 @@ pub fn way(label: &'static str, theme: &Theme) -> El {
         .child(text(label).font(body(13.5, 500.0)).color(theme.soft).group_color(theme.text).nowrap())
 }
 
-/// Before there is any session.
-fn nobody(theme: &Theme) -> El {
+/// Before there is any session, or any of this kind.
+fn nobody(only: Option<Kind>, theme: &Theme) -> El {
     let title = TextStyle { tracking: -0.5, line_height: 34.0, ..display(28.0, 750.0) };
-    let title = text("Say who you have in mind").font(title).color(theme.text).wrap();
-    let about = "You talk, it writes, and every word it changes is lit on the card. Undo what you don’t like. \
-                 Your library only changes when you save.";
+    let (words, about) = if only == Some(Kind::Preset) {
+        let about = "You talk, it works on the blocks, and every word it changes is lit where it stands. Try what \
+                     came of it beside the old one. Your library only changes when you save.";
+        ("Say what replies get wrong", about)
+    } else {
+        let about = "You talk, it writes, and every word it changes is lit on the card. Undo what you don’t like. \
+                     Your library only changes when you save.";
+        ("Say who you have in mind", about)
+    };
+    let title = text(words).font(title).color(theme.text).wrap();
     let about = text(about).font(TextStyle { line_height: 25.6, ..body(16.0, 400.0) }).color(theme.muted).wrap();
     let sign = el().size(64.0, 64.0).center().radius(32.0).fill(theme.accent_soft);
     let sign = sign.child(icon(&icons::SPARKLES, 30.0, theme.accent));

@@ -12,7 +12,7 @@ use super::{Draft, in_both, reordered};
 use crate::passage;
 
 /// The lists of things that have parts of their own, and what the place of a part begins with.
-const LISTS: [(&str, &str); 3] = [("greetings", "greeting"), ("entries", "entry"), ("prompts", "prompt")];
+pub(super) const LISTS: [(&str, &str); 3] = [("greetings", "greeting"), ("entries", "entry"), ("prompts", "prompt")];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Side {
@@ -109,7 +109,7 @@ impl Draft {
     }
 
     /// All there is about one thing on a list: its one text, or its parts.
-    fn thing(&self, thing: &str) -> Vec<(&str, &Value)> {
+    pub(super) fn thing(&self, thing: &str) -> Vec<(&str, &Value)> {
         let parts = format!("{thing}/");
         self.0
             .iter()

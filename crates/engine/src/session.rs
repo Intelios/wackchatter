@@ -500,7 +500,33 @@ impl About {
                 _ => {}
             }
         }
-        about.last = last.split_whitespace().take(60).collect::<Vec<_>>().join(" ");
+        about.last = in_one_line(&last, 60);
         about
+    }
+}
+
+/// The first so many words of what somebody said, without what markdown puts around them.
+fn in_one_line(text: &str, most: usize) -> String {
+    let lines = text.lines().map(|line| line.trim_start_matches(['#', '>', '-', '+', ' ', '\t']));
+    let words = lines.flat_map(str::split_whitespace).map(|word| word.replace(['*', '`'], ""));
+    let mut words = words.filter(|word| !word.is_empty());
+    let line = words.by_ref().take(most).collect::<Vec<_>>().join(" ");
+    if words.next().is_none() {
+        return line;
+    }
+    format!("{}…", line.trim_end_matches([',', ';', ':', '.']))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::in_one_line;
+
+    #[test]
+    fn the_last_words_are_said_in_one_line() {
+        let said = "Done. Two choices:\n\n- **Varga** is the one who\u{2019}s dirty,\n- `{{user}}` isn\u{2019}t.\n\n# So\n> Fine?";
+        let whole = "Done. Two choices: Varga is the one who\u{2019}s dirty, {{user}} isn\u{2019}t. So Fine?";
+        assert_eq!(in_one_line(said, 60), whole);
+        assert_eq!(in_one_line(said, 9), "Done. Two choices: Varga is the one who\u{2019}s dirty…");
+        assert_eq!(in_one_line("One, two", 2), "One, two");
     }
 }

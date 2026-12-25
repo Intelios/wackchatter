@@ -592,7 +592,11 @@ fn wish(asked: &Asked, trials: &Trials, theme: &Theme) -> El {
         .gap(9.0)
         .child(icon(&icons::SPARKLES, 14.0, theme.accent))
         .child(text(title).font(body(13.0, 600.0)).color(theme.accent).truncate().shrink().min_w(0.0));
-    let says = text(format!("“{}”", test.message.trim())).font(TextStyle { line_height: 21.0, ..body(14.5, 600.0) });
+    // What has quotes of its own needs none around it.
+    let message = test.message.trim();
+    let is_spoken = !message.contains(['"', '“', '”', '*']);
+    let says = if is_spoken { format!("“{message}”") } else { message.to_owned() };
+    let says = text(says).font(TextStyle { line_height: 21.0, ..body(14.5, 600.0) });
     let says = says.color(theme.text).wrap().wrap_anywhere().w_full();
     let small_print = TextStyle { line_height: 19.0, ..body(13.0, 400.0) };
     let why = (!test.why.trim().is_empty())

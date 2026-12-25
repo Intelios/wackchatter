@@ -576,6 +576,26 @@ fn undo_goes_back_step_by_step_and_forth_again() {
 }
 
 #[test]
+fn either_of_two_new_things_can_be_undone() {
+    let (_folder, mut desk) = begun(Kind::Card, wren());
+    let before = desk.draft().clone();
+    done(&mut desk, "write_entry", json!({ "entry": "The lamp", "keys": ["lamp"], "text": "Older than the point." }));
+    done(&mut desk, "write_entry", json!({ "entry": "The dog", "keys": ["dog"], "text": "Afraid of gulls." }));
+    done(&mut desk, "write_field", json!({ "field": "alternate_greeting", "text": "Fog." }));
+    done(&mut desk, "write_field", json!({ "field": "alternate_greeting", "text": "Rain." }));
+    desk.undo(1).unwrap();
+    desk.undo(3).unwrap();
+    let entries: Vec<_> = desk.draft().entries().map(|entry| entry.label().to_owned()).collect();
+    assert_eq!(entries, ["The dog"]);
+    let says = |id: &str| desk.draft().text(&format!("greeting/{id}")).to_owned();
+    let greetings: Vec<_> = desk.draft().list("greetings").into_iter().map(says).collect();
+    assert_eq!(greetings, ["The harbour is empty.", "Rain on the glass.", "Rain."]);
+    desk.undo(2).unwrap();
+    desk.undo(4).unwrap();
+    assert!(before.differences(desk.draft()).is_empty());
+}
+
+#[test]
 fn a_replys_marks_say_what_would_stand_there_without_it() {
     let (_folder, mut desk) = begun(Kind::Card, wren());
     done(&mut desk, "edit_field", scenario("gone out", "died"));

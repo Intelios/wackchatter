@@ -21,6 +21,7 @@ pub use merge::{Clash, Side};
 pub use preset::{Kind, SETTINGS, Setting};
 
 use crate::passage;
+use merge::LISTS;
 
 /// The places, and what is in each. One with nothing in it isn't there.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -47,8 +48,8 @@ impl Change {
             (Value::String(now), Value::String(before), Value::String(after)) => {
                 passage::carry(now, before, after).map(Value::String)
             }
-            (Value::Array(now), Value::Array(before), Value::Array(after)) => {
-                Some(reordered(now, before, after).into())
+            (now, before, after) if before.is_array() || after.is_array() => {
+                Some(reordered(listed(now)?, listed(before)?, listed(after)?).into())
             }
             _ => None,
         }
@@ -87,16 +88,16 @@ impl Draft {
 
     /// What it would change to have `value` there, if anything.
     pub fn changing(&self, place: impl Into<String>, value: impl Into<Value>) -> Option<Change> {
-        let (place, after) = (place.into(), value.into());
+        let place = place.into();
+        let after = settled(&place, value.into());
         let before = self.get(&place).clone();
         (before != after).then_some(Change { place, before, after })
     }
 
     pub fn make(&mut self, change: &Change) {
-        if change.after.is_null() {
-            self.0.shift_remove(&change.place);
-        } else {
-            self.0.insert(change.place.clone(), change.after.clone());
+        match settled(&change.place, change.after.clone()) {
+            Value::Null => _ = self.0.shift_remove(&change.place),
+            value => _ = self.0.insert(change.place.clone(), value),
         }
     }
 
@@ -126,6 +127,14 @@ impl Draft {
                 undoing.push(change);
             }
         }
+        // Whoever went on with something since doesn't lose that by the way.
+        for (list, kind) in LISTS {
+            let left = then.list(list);
+            let mut gone = self.list(list).into_iter().filter(|id| !left.contains(id));
+            if gone.any(|id| !then.thing(&format!("{kind}/{id}")).is_empty()) {
+                return Err(list.to_owned());
+            }
+        }
         Ok(undoing)
     }
 
@@ -133,6 +142,22 @@ impl Draft {
     pub fn differences(&self, now: &Self) -> Vec<Change> {
         let gone = self.0.keys().filter(|place| !now.0.contains_key(*place));
         now.0.keys().chain(gone).filter_map(|place| self.changing(place, now.get(place).clone())).collect()
+    }
+}
+
+/// What stands in a place once this is put there. A list that nothing is left on isn't there, or a
+/// card that got its first greeting and lost it again would count as changed.
+fn settled(place: &str, value: Value) -> Value {
+    let is_list = place == "tags" || place.ends_with("/keys") || LISTS.iter().any(|(list, _)| *list == place);
+    if is_list && value.as_array().is_some_and(Vec::is_empty) { Value::Null } else { value }
+}
+
+/// What is on a list. None at all is an empty one.
+fn listed(value: &Value) -> Option<&[Value]> {
+    match value {
+        Value::Array(items) => Some(items),
+        Value::Null => Some(&[]),
+        _ => None,
     }
 }
 
@@ -221,6 +246,36 @@ mod tests {
         assert_eq!(after("abcd", "abc", "cab"), "cabd", "one that was moved");
         assert_eq!(after("abxc", "abxc", "abc"), "abc");
         assert_eq!(after("acd", "ab", "axb"), "axcd", "what it stood in front of is gone");
+    }
+
+    #[test]
+    fn the_first_of_a_list_is_taken_back_from_under_the_second() {
+        let mut card = draft(json!({ "name": "Wren" }));
+        let add = |card: &mut Draft, id: &str, entries: Value| {
+            let mut changes = change(card, &format!("entry/{id}/text"), json!(format!("About {id}.")));
+            changes.extend(change(card, "entries", entries));
+            changes
+        };
+        let first = add(&mut card, "a", json!(["a"]));
+        let second = add(&mut card, "b", json!(["a", "b"]));
+        let both = card.clone();
+        let undo = |card: &mut Draft, changes: &[Change]| {
+            let undoing = card.undoing(changes).unwrap();
+            undoing.iter().for_each(|change| card.make(change));
+            undoing
+        };
+        let undone = undo(&mut card, &first);
+        assert_eq!(card, draft(json!({ "name": "Wren", "entries": ["b"], "entry/b/text": "About b." })));
+        undo(&mut card, &undone);
+        assert!(card.differences(&both).is_empty(), "and it comes back in front of the other");
+        undo(&mut card, &first);
+        undo(&mut card, &second);
+        assert_eq!(card, draft(json!({ "name": "Wren" })), "nothing is left of either");
+
+        // Somebody went on with it. Without this, what they did would stay behind and belong to nobody.
+        let mut card = both;
+        change(&mut card, "entry/a/always", json!(true));
+        assert_eq!(card.undoing(&first), Err("entries".to_owned()));
     }
 
     #[test]

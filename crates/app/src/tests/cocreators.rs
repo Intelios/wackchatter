@@ -337,8 +337,14 @@ fn home_leads_to_the_co_creators_and_the_island_says_what_goes_on_there() {
     asked.end("stop");
     real.until(|app| app.view.sessions.iter().any(|line| line.state == State::Unread));
 
-    real.window.click_by_role("button", "Character Co-Creator");
+    // Whoever comes for a preset finds none of the characters there, and a way to them.
+    real.window.click_by_role("button", "Preset Co-Creator");
     real.until(|app| app.is_creating());
+    real.draw(20);
+    assert!(real.window.find_by_role("button", "Keep going with Mira Vale").is_err());
+    real.window.click_by_role("radio", "All");
+    real.draw(4);
+    assert!(real.window.find_by_role("button", "Keep going with Mira Vale").is_ok());
     // The search knows it too, by whom it is about.
     real.key(Key::Command('k'), true);
     real.draw(20);

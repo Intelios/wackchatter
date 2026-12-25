@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
 use rune::Tx;
+use wackchatter_engine::cocreator::Kind as Making;
 use wackchatter_engine::inspect::{Block, Change, Gone, Inspection, Line, Look, Mark, Outcome, Sheet, Sign, Source};
 use wackchatter_engine::memory::{Recap, Remembering};
 use wackchatter_engine::model::{Level, Own};
@@ -306,10 +307,12 @@ pub const SCENES: &[Scene] = &[
     }),
     ("co-creator, which preset", |app| {
         creating::show(app, None);
+        app.list_sessions(Some(Making::Preset), &mut Tx::default());
         app.popup = Some(Popup::WhichPreset);
     }),
     ("co-creator, which card", |app| {
         creating::show(app, None);
+        app.list_sessions(Some(Making::Card), &mut Tx::default());
         app.popup = Some(Popup::WhichCard);
     }),
     ("co-creator, not written", |app| {

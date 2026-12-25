@@ -171,11 +171,12 @@ fn one(app: &App, session: &Arc<Session>, entry: &Entry<'_>, width: f32) -> El {
         .items_center()
         .gap(10.0)
         .child(el().grow(1.0).min_w(60.0).child(name))
-        .children(touched.new.then(|| new_tag(theme)))
-        .children(written.then(|| writing(app.still.get(), theme)))
         .child(always)
         .child(off)
-        .child(removes);
+        .child(removes)
+        // At the edge, as the buttons before them are only seen under the pointer.
+        .children(touched.new.then(|| new_tag(theme)))
+        .children(written.then(|| writing(app.still.get(), theme)));
 
     let hinted = "What the model should know then.";
     let words = field::words(app, session, &place("text"), &format!("What {label} says"), TEXT, hinted);
