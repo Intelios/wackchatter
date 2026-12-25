@@ -8,6 +8,7 @@
 mod card;
 mod changes;
 pub mod lore;
+mod merge;
 mod preset;
 
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,7 @@ use serde_json::{Map, Value};
 pub use card::TEXTS;
 pub use changes::{Changes, DEPTH, Part, Prompt};
 pub use lore::Entry;
+pub use merge::{Clash, Side};
 pub use preset::{Kind, SETTINGS, Setting};
 
 use crate::passage;

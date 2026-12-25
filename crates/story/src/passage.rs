@@ -327,46 +327,8 @@ fn forward(text: &str, from: usize, letters: usize) -> usize {
 /// The sentences that changed between two texts, as they were and as they are. New ones come with
 /// the sentence beside them, which says where they are. Nothing is said of the space between them.
 pub fn changes(before: &str, after: &str) -> Vec<(String, String)> {
-    let split = |text: &str| pieces(text).into_iter().map(|piece| text[piece].to_owned()).collect::<Vec<_>>();
-    let (was, is) = (split(before), split(after));
-    let same = |(a, b): &(&String, &String)| a.trim() == b.trim();
-    let start = was.iter().zip(&is).take_while(same).count();
-    let end = was[start..].iter().rev().zip(is[start..].iter().rev()).take_while(same).count();
-    let (old, new) = (&was[start..was.len() - end], &is[start..is.len() - end]);
-    // Past this many it is another text, and a table of every pair would take a while.
-    const MOST: usize = 1_500;
-    if old.len() > MOST || new.len() > MOST {
-        return vec![(old.concat(), new.concat())];
-    }
-    // The longest run of sentences both have, in order: how long one is from each pair on.
-    let mut common = vec![vec![0_u16; new.len() + 1]; old.len() + 1];
-    for a in (0..old.len()).rev() {
-        for b in (0..new.len()).rev() {
-            common[a][b] = if same(&(&old[a], &new[b])) {
-                common[a + 1][b + 1] + 1
-            } else {
-                common[a + 1][b].max(common[a][b + 1])
-            };
-        }
-    }
-    // Each as where it begins and ends in the old text, and in the new.
-    let mut changed: Vec<(Range<usize>, Range<usize>)> = Vec::new();
-    let (mut a, mut b) = (0, 0);
-    while a < old.len() || b < new.len() {
-        if a < old.len() && b < new.len() && same(&(&old[a], &new[b])) {
-            (a, b) = (a + 1, b + 1);
-            continue;
-        }
-        let from = (a, b);
-        while (a < old.len() || b < new.len()) && !(a < old.len() && b < new.len() && same(&(&old[a], &new[b]))) {
-            if b == new.len() || a < old.len() && common[a + 1][b] >= common[a][b + 1] {
-                a += 1;
-            } else {
-                b += 1;
-            }
-        }
-        changed.push((start + from.0..start + a, start + from.1..start + b));
-    }
+    let (was, is) = (sentences(before), sentences(after));
+    let mut changed = differing(&was, &is);
     let blank = |pieces: &[String]| pieces.iter().all(|piece| piece.trim().is_empty());
     changed.retain(|(old, new)| !(blank(&was[old.clone()]) && blank(&is[new.clone()])));
     let told = changed.into_iter().map(|(mut old, mut new)| {
@@ -388,9 +350,121 @@ pub fn changes(before: &str, after: &str) -> Vec<(String, String)> {
     told.collect()
 }
 
+fn sentences(text: &str) -> Vec<String> {
+    pieces(text).into_iter().map(|piece| text[piece].to_owned()).collect()
+}
+
+/// The stretches that aren't the same in two texts, as where each begins and ends in the one and in
+/// the other. The space around a sentence doesn't count.
+fn differing(was: &[String], is: &[String]) -> Vec<(Range<usize>, Range<usize>)> {
+    let same = |(a, b): &(&String, &String)| a.trim() == b.trim();
+    let start = was.iter().zip(is).take_while(same).count();
+    let end = was[start..].iter().rev().zip(is[start..].iter().rev()).take_while(same).count();
+    let (old, new) = (&was[start..was.len() - end], &is[start..is.len() - end]);
+    // Past this many it is another text, and a table of every pair would take a while.
+    const MOST: usize = 1_500;
+    if old.len() > MOST || new.len() > MOST {
+        return vec![(start..was.len() - end, start..is.len() - end)];
+    }
+    // The longest run of sentences both have, in order: how long one is from each pair on.
+    let mut common = vec![vec![0_u16; new.len() + 1]; old.len() + 1];
+    for a in (0..old.len()).rev() {
+        for b in (0..new.len()).rev() {
+            common[a][b] = if same(&(&old[a], &new[b])) {
+                common[a + 1][b + 1] + 1
+            } else {
+                common[a + 1][b].max(common[a][b + 1])
+            };
+        }
+    }
+    let mut changed = Vec::new();
+    let (mut a, mut b) = (0, 0);
+    while a < old.len() || b < new.len() {
+        if a < old.len() && b < new.len() && same(&(&old[a], &new[b])) {
+            (a, b) = (a + 1, b + 1);
+            continue;
+        }
+        let from = (a, b);
+        while (a < old.len() || b < new.len()) && !(a < old.len() && b < new.len() && same(&(&old[a], &new[b]))) {
+            if b == new.len() || a < old.len() && common[a + 1][b] >= common[a][b + 1] {
+                a += 1;
+            } else {
+                b += 1;
+            }
+        }
+        changed.push((start + from.0..start + a, start + from.1..start + b));
+    }
+    changed
+}
+
+/// Two versions of a text in one, when each changed other sentences of it. `None` when both changed
+/// the same one, or put something in at the same place.
+pub fn both(before: &str, here: &str, there: &str) -> Option<String> {
+    let [was, mut ours, theirs] = [before, here, there].map(sentences);
+    let (mine, new) = (differing(&was, &ours), differing(&was, &theirs));
+    // Where a sentence neither of them touched is in one of the two.
+    let place = |changed: &[(Range<usize>, Range<usize>)], at: usize| {
+        let before = changed.iter().rfind(|(old, _)| old.start <= at);
+        before.map_or(Some(at), |(old, is)| (old.end <= at).then(|| is.end + (at - old.end)))
+    };
+    for (at, piece) in was.iter().enumerate() {
+        // The space behind it may still be another.
+        if let (Some(own), Some(new)) = (place(&mine, at), place(&new, at))
+            && ours[own] == *piece
+        {
+            ours[own].clone_from(&theirs[new]);
+        }
+    }
+    let mut merged = String::with_capacity(here.len() + there.len());
+    // How far of ours is in it.
+    let mut at = 0;
+    for (old, is) in new {
+        let apart = |changed: &Range<usize>| {
+            let touches = changed.start <= old.end && old.start <= changed.end;
+            let beside = changed.start == old.end || old.start == changed.end;
+            !touches || beside && !changed.is_empty() && !old.is_empty()
+        };
+        if let Some((_, own)) = mine.iter().find(|(changed, _)| !apart(changed)) {
+            if ours[own.clone()] == theirs[is] {
+                continue;
+            }
+            return None;
+        }
+        // Where that is in ours, going by what came before it.
+        let before = mine.iter().rfind(|(changed, _)| changed.end <= old.start);
+        let from = before.map_or(old.start, |(changed, own)| own.end + (old.start - changed.end));
+        merged.extend(ours[at..from].iter().map(String::as_str));
+        merged.extend(theirs[is].iter().map(String::as_str));
+        at = from + old.len();
+    }
+    merged.extend(ours[at..].iter().map(String::as_str));
+    Some(merged)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn two_versions_go_together_when_they_changed_other_sentences() {
+        let was = "One. Two. Three. Four.";
+        let both = |here, there| both(was, here, there);
+        assert_eq!(
+            both("One. Second. Three. Four.", "One. Two. Three. Fourth.").unwrap(),
+            "One. Second. Three. Fourth."
+        );
+        assert_eq!(both("Two. Three. Four.", "One. Two. Three. Four. Five.").unwrap(), "Two. Three. Four. Five.");
+        assert_eq!(both("One. Second. Three. Four.", "One. Two. Third. Four.").unwrap(), "One. Second. Third. Four.");
+        assert_eq!(
+            both("One. Half. Two. Three. Four.", "One. Two. Three. More. Four.").unwrap(),
+            "One. Half. Two. Three. More. Four."
+        );
+        assert_eq!(both("One. Second. Three. Four.", "One. Second. Three.").unwrap(), "One. Second. Three.");
+        assert_eq!(both("One. Second. Three. Four.", "One. Zwei. Three. Four."), None);
+        assert_eq!(both("One. Half. Two. Three. Four.", "One. Quarter. Two. Three. Four."), None);
+        assert_eq!(super::both("Old.", "New.", "Older."), None);
+        assert_eq!(super::both("Tall.", "Tall.", "Short.").unwrap(), "Short.");
+    }
 
     const LAMP: &str = "Wren keeps the lamp at Farrow Point. She’s thirty-four, and tired.\n\n“You’re late,” she says… She never asks why.  \r\nThe stairs—all ninety—creak.";
 
