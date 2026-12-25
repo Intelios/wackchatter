@@ -100,7 +100,8 @@ fn sheet(app: &App, open: &Crafted, work: &Work, wide: f32, window: f32) -> El {
         .child(title)
         .child(inside);
     let place = col().key(page(section)).w(wide).h_full().px(6.0).pb(14.0).child(sheet);
-    let place = scrolls(place, theme);
+    // The last one is gone at once, or both could be read for a moment.
+    let place = scrolls(place, theme).transition(Transition::none());
     match section {
         Section::Greetings => watch_scroll_viewport(place, greetings::LIST),
         Section::Metadata => watch_scroll_viewport(place, details::UPDATES),
@@ -160,11 +161,11 @@ fn rail(app: &App, open: &Crafted, work: &Work, wide: f32) -> El {
             .a11y_selected(here)
             .label_static(section.name())
             .on_press(move |app: &mut App, _: &mut Tx| app.show_section(section))
-            .children(bar)
-            .child(label)
-            .child(el().grow(1.0))
-            .children(tokens)
-            .children(dot);
+            .child(label.key("name"))
+            .child(el().key("between").grow(1.0))
+            .children(tokens.map(|tokens| tokens.key("tokens")))
+            .children(dot.map(|dot| dot.key("wrong")))
+            .children(bar);
         if here { one.fill(theme.accent_soft) } else { one.hover_fill(theme.hover) }
     });
     let sections = col().w_full().gap(2.0).role("tablist").label_static("Card sections").children(sections);

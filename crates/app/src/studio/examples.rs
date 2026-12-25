@@ -1,6 +1,6 @@
 //! Examples of how somebody talks, as the conversations they are.
 
-use rune::{Cursor, El, TextStyle, Tx, col, el, row, text};
+use rune::{Cursor, El, TextStyle, Transition, Tx, col, el, row, text};
 use wackchatter_engine::studio::Crafted;
 use wackchatter_story::card::talk::{self, Line};
 use wackchatter_story::card::work::Edit;
@@ -87,7 +87,16 @@ pub fn view(app: &App, open: &Crafted) -> Vec<El> {
         _ => writes(app, Spot::Text("mes_example"), "Example dialogue", Way::Notes, "<START>"),
     };
     let top = head("Example dialogue", Some(tokens), theme);
-    vec![col().key("examples").w_full().min_w(0.0).gap(8.0).child(top).child(row().child(ways)).child(text)]
+    vec![
+        col()
+            .key("examples")
+            .w_full()
+            .min_w(0.0)
+            .gap(8.0)
+            .child(top)
+            .child(row().child(ways))
+            .child(text.transition(Transition::none())),
+    ]
 }
 
 fn conversation(app: &App, talks: &[Vec<Line>], theme: &Theme) -> El {
@@ -126,7 +135,7 @@ fn conversation(app: &App, talks: &[Vec<Line>], theme: &Theme) -> El {
     });
     let add = adds("Add an example", 13.0, 36.0, theme).key("add an example");
     let add = row().child(add.on_press(|app: &mut App, tx: &mut Tx| app.add_example(tx)));
-    col().w_full().gap(14.0).children(boxes.collect::<Vec<_>>()).child(add)
+    col().key("conversation").w_full().gap(14.0).children(boxes.collect::<Vec<_>>()).child(add)
 }
 
 /// A line, with who says it.

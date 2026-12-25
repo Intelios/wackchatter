@@ -119,7 +119,7 @@ impl Shape {
 pub struct Stand {
     window: f32,
     /// How much of it the buttons at its start take.
-    pub clear: f32,
+    clear: f32,
     /// Where the chat's part of the window begins, and how wide that is.
     left: f32,
     room: f32,
@@ -128,6 +128,12 @@ pub struct Stand {
 }
 
 impl Stand {
+    /// How far from the window's edges something at either end of the page's top stands.
+    pub fn ends(&self) -> [f32; 2] {
+        const IN: f32 = 20.0;
+        [self.clear.max(self.left + IN), self.window - self.left - self.room + IN]
+    }
+
     /// Whether the wings have room beside something this wide.
     fn seats(&self, wide: f32) -> bool {
         self.clear + self.wings[0] + wide + self.wings[1] + EDGE <= self.window

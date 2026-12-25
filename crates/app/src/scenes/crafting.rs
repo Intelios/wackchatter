@@ -45,22 +45,23 @@ pub fn section(app: &mut App, section: Section) {
     app.show(app.view.clone());
 }
 
-/// Shows far more cards than anybody has, or a part of one with far more on it.
+/// Shows far more cards than anybody has, or a part of one with at least twice as much on it as the
+/// largest there are.
 #[cfg(test)]
 pub fn endless(app: &mut App, section: Option<Section>) {
     const PROSE: &str = "She keeps the *good* ink for people who lie well. “You’ll want the grey paper, {{user}},” says \
                          {{char}}, and has it out before anybody has said what for. It is **not** a kindness: grey \
                          hides a second thought, and there is always a second thought.\n\n";
     let change = |edit| Command::Studio(Craft::Edit(edit));
-    let says = "<START>\n{{user}}: Is it haunted?\n{{char}}: “It’s *damp*. People mix the two up.”\n".repeat(60);
+    let says = "<START>\n{{user}}: Is it haunted?\n{{char}}: “It’s *damp*. People mix the two up.”\n".repeat(20);
     let mut does = vec![
-        change(Edit::Text("description", PROSE.repeat(100))),
-        change(Edit::Text("first_mes", PROSE.repeat(30))),
+        change(Edit::Text("description", PROSE.repeat(200))),
+        change(Edit::Text("first_mes", PROSE.repeat(100))),
         change(Edit::Text("mes_example", says)),
-        change(Edit::List("tags", (0..60).map(|n| format!("tag {n}")).collect())),
+        change(Edit::List("tags", (0..24).map(|n| format!("tag {n}")).collect())),
     ];
-    does.extend((0..60).map(|_| change(Edit::AddGreeting(PROSE.repeat(8)))));
-    does.extend((0..40).map(|n| change(Edit::AddUpdate(Update { label: format!("1.{n}"), text: PROSE.repeat(2) }))));
+    does.extend((0..30).map(|_| change(Edit::AddGreeting(PROSE.repeat(8)))));
+    does.extend((0..10).map(|n| change(Edit::AddUpdate(Update { label: format!("1.{n}"), text: PROSE.repeat(2) }))));
     does.extend((0..150).map(|_| Command::Lore(Shelve::Add(Tome::Studio))));
     if section == Some(Section::Lorebook) {
         does.push(Command::Lore(Shelve::Look(Some(Leaf { book: Some(Tome::Studio), entry: Some(0) }))));
@@ -99,6 +100,12 @@ pub fn greeting(app: &mut App) {
 pub fn changes(app: &mut App) {
     section(app, Section::Definition);
     app.popup = Some(Popup::Island(Pane::Changes));
+}
+
+/// Shows a card beside the settings.
+pub fn settings(app: &mut App) {
+    section(app, Section::Metadata);
+    app.open_tool(Some(crate::margin::Tool::Settings), &mut Tx::default());
 }
 
 /// Shows the way to another card.

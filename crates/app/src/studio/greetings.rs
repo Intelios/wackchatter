@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use rune::{Cursor, El, TextStyle, Tx, col, el, row, text};
+use rune::{Cursor, El, TextStyle, Transition, Tx, col, el, row, text};
 use rune_kit::{SortableItem, SortableLiftStyle, SortableList, SortableMove};
 use wackchatter_engine::studio::{Crafted, Greeting};
 use wackchatter_engine::{Command, Craft};
@@ -211,7 +211,13 @@ fn at_work(app: &App, open: &Crafted, work: &Work, width: f32) -> El {
     } else {
         writes(app, spot, title, Way::Prose, "How the chat opens")
     };
-    col().key(format!("text of {which:?}")).min_w(0.0).gap(12.0).child(bar).child(text)
+    col()
+        .key(format!("text of {which:?}"))
+        .min_w(0.0)
+        .gap(12.0)
+        .transition(Transition::none())
+        .child(bar)
+        .child(text.transition(Transition::none()))
 }
 
 /// A greeting as the chat will show it.

@@ -517,7 +517,8 @@ impl Service {
         let Some(stock) = self.stock.as_ref().filter(|_| self.crafting.looks || self.crafting.held.is_some()) else {
             return self.shared.show(|view| view.studio = Studio::default());
         };
-        let last = stock.people.iter().max_by_key(|person| person.facts.modified);
+        // The first of several, as they are listed: a library that was copied has many from the same moment.
+        let last = stock.people.iter().rev().max_by_key(|person| person.facts.modified);
         let last = last.map(|person| {
             let card = stock.shelf.library.character(&person.card).ok().flatten();
             let tokens = card.map_or(0, |character| counter.text(character.card.text("description")));

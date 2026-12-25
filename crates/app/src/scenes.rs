@@ -323,6 +323,7 @@ pub const SCENES: &[Scene] = &[
     ("studio, metadata", |app| crafting::section(app, Section::Metadata)),
     ("studio, changes", crafting::changes),
     ("studio, finding", crafting::finding),
+    ("studio, settings", crafting::settings),
     ("co-creator, which preset", |app| {
         creating::show(app, None);
         app.list_sessions(Some(Making::Preset), &mut Tx::default());

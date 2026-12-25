@@ -450,7 +450,7 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
         _ => desk::view(app, cx).key("every card"),
     };
     let page = col().w_full().h_full().pt(ABOVE).child(page);
-    glides(el().w_full().h_full().children(ways(app)).child(page), &app.margin.home)
+    glides(page, &app.margin.home)
 }
 
 /// How wide the ways out are, on either side of the island.
@@ -474,8 +474,12 @@ fn labels(app: &App, on_card: bool) -> (&'static str, Option<&'static str>) {
     if on_card { ("Library", Some(back)) } else { (back, None) }
 }
 
-/// The ways out, at the top of the window.
-fn ways(app: &App) -> Vec<El> {
+/// The ways out, at the top of the window. They come before the island in the tree, whose strip is as
+/// wide as the window: macOS would find that under the pointer, and nothing in it.
+pub fn ways(app: &App) -> Vec<El> {
+    if !app.is_crafting() {
+        return Vec::new();
+    }
     let theme = &app.look.theme;
     let on_card = app.crafted().is_some();
     let one = |sign: &'static Icon, label: &'static str, goes: fn(&mut App, &mut Tx)| {
@@ -501,7 +505,7 @@ fn ways(app: &App) -> Vec<El> {
         }
     };
     let (left, right) = labels(app, on_card);
-    let at = app.stand().clear;
+    let [before, after] = app.stand().ends();
     let left = if on_card {
         one(&icons::CHEVRON_LEFT, left, |app, _| app.take_card(None))
     } else {
@@ -509,8 +513,8 @@ fn ways(app: &App) -> Vec<El> {
     };
     let right = right.map(|label| one(&icons::HOME, label, App::leave_for_chat));
     const TOP: f32 = (ABOVE - WAY) / 2.0;
-    let left = left.pin(Some(at), Some(TOP), None, None).paint_order(1);
-    let right = right.map(|right| right.pin(None, Some(TOP), Some(20.0), None).paint_order(1));
+    let left = left.pin(Some(before), Some(TOP), None, None).paint_order(1);
+    let right = right.map(|right| right.pin(None, Some(TOP), Some(after), None).paint_order(1));
     std::iter::once(left).chain(right).collect()
 }
 

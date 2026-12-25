@@ -156,6 +156,7 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
         .on_spellcheck(app.view.desk.spells, |app: &mut App, on, _| app.set_to("spellcheck", on))
         .child(backdrop::view(app, cx).key("backdrop"))
         .children(backdrop::weather(app, false))
+        .children(studio::ways(app))
         .child(island::view(app, cx).key("island").paint_order(3))
         .children(margin::view(app, cx).map(|margin| margin.paint_order(1)))
         .child(page)
