@@ -106,24 +106,32 @@ impl Portraits {
         let wanted: Vec<_> = paths.iter().map(|path| (path, Stamp::of(path))).collect();
         let missing: Vec<_> = {
             let known = known();
-            wanted.iter().filter(|(path, at)| known.get(*path).is_none_or(|(read, _)| read != at)).collect()
+            let before = |path: &PathBuf| known.get(path).map(|(read, _)| *read);
+            let wanted = wanted.iter().map(|(path, at)| (*path, *at, before(path)));
+            wanted.filter(|(_, at, before)| before.as_ref() != Some(at)).collect()
         };
         // A card can be several megabytes, so each gets a thread.
         let read: Vec<_> = std::thread::scope(|threads| {
             let kept = self.kept.as_ref();
             let reading: Vec<_> = missing
                 .iter()
-                .map(|(path, at)| {
+                .map(|(path, at, before)| {
                     threads.spawn(move || {
                         let portrait = at.and_then(|at| read(path, at, kept));
-                        ((*path).clone(), (*at, portrait.map(Arc::new)))
+                        (*path, (*at, portrait.map(Arc::new)), before)
                     })
                 })
                 .collect();
             reading.into_iter().filter_map(|thread| thread.join().ok()).collect()
         });
         let mut known = known();
-        known.extend(read);
+        for (path, read, before) in read {
+            // Another thread may have read it in the meantime, or a card was written that has the same picture. Those
+            // who have that one keep it.
+            if known.get(path).map(|(read, _)| *read) == *before {
+                known.insert(path.clone(), read);
+            }
+        }
         paths.iter().map(|path| known.get(path)?.1.clone()).collect()
     }
 }
