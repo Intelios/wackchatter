@@ -9,7 +9,7 @@ use wackchatter_story::random::Random;
 
 use super::{ARCHIVIST, MIRA, ORSOLYA};
 use crate::settings::{ArenaSettings, Contender, Cue};
-use crate::{Library, Pick, Result};
+use crate::{Connection, Library, Pick, Result};
 
 /// Their ids, what they are called, their connection, their model, and how good they are here.
 const POOL: [(&str, &str, &str, &str, f64); 6] = [
@@ -38,6 +38,18 @@ const REPLIES: [&str; 5] = [
 
 /// Puts it all into the library in `library`. `now` is the end of the last round.
 pub fn arena(library: &Library, now: i64) -> Result<()> {
+    // Four sittings: the last of them a moment ago, the others days before.
+    played(library, now, &[(41, 22), (24, 18), (9, 20), (0, 14)])
+}
+
+/// The same with 1,500 rounds, which is more than anybody has patience for.
+pub fn endless_arena(library: &Library, now: i64) -> Result<()> {
+    let sittings: Vec<_> = (0..30).rev().map(|days| (days, 50)).collect();
+    played(library, now, &sittings)
+}
+
+/// How many days ago each sitting was, and how many rounds it had.
+fn played(library: &Library, now: i64, sittings: &[(i64, i64)]) -> Result<()> {
     let mut random = Random::seeded(26);
     let cards: [Arc<str>; 3] = [MIRA, ORSOLYA, ARCHIVIST].map(Into::into);
     let ids: Vec<Arc<str>> = POOL.iter().map(|(id, ..)| (*id).into()).collect();
@@ -68,8 +80,7 @@ pub fn arena(library: &Library, now: i64) -> Result<()> {
     let mut chats = library.chats()?;
     let mut arena = chats.arena()?;
     let mut rounds: Vec<Arc<Round>> = Vec::new();
-    // Four sittings: the last of them a moment ago, the others days before.
-    for (days, count) in [(41, 22), (24, 18), (9, 20), (0, 14)] {
+    for &(days, count) in sittings {
         for left in (0..count).rev() {
             let seed = format!("round {}", rounds.len());
             let Some(draw) = pairing::draw(&ids, &cards, CUES.len(), &rounds, &seed) else { continue };
@@ -135,6 +146,16 @@ pub fn arena(library: &Library, now: i64) -> Result<()> {
     }
 
     let mut settings = library.settings()?;
+    // Nobody answers there. It only has to look as if somebody could.
+    let there = [
+        ("router", "Router", "https://router.example/v1"),
+        ("cloud", "Cloud", "https://cloud.example/v1"),
+        ("mac", "My Mac", "http://127.0.0.1:9/v1"),
+    ];
+    for (id, name, address) in there {
+        let (id, name, address) = (id.into(), name.into(), address.into());
+        settings.put_connection(&Connection { id, name, address, ..Connection::default() });
+    }
     settings.set_arena(&ArenaSettings {
         contenders: POOL
             .iter()

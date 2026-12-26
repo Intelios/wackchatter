@@ -15,7 +15,7 @@ use wackchatter_story::arena::ladder::Rung;
 use wackchatter_story::arena::ratings::{Move, Replay};
 use wackchatter_story::arena::{Mark, Record, Round, Verdict};
 
-use crate::pieces::Pieces;
+use crate::pieces::{Pieces, cut_arriving, marked};
 
 /// What there is to see of it, for as long as somebody is there.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -231,6 +231,15 @@ pub struct Reply {
     pub marks: Arc<[u64]>,
     /// Who wrote it, once that may be known.
     pub by: Option<By>,
+}
+
+impl Reply {
+    /// Has it say this much so far, as one does that is being written.
+    pub fn arrive(&mut self, so_far: &str) {
+        let pieces = cut_arriving(so_far);
+        self.marks = marked(Some((&self.pieces, &self.marks)), &pieces, true);
+        self.pieces = pieces;
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

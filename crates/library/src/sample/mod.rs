@@ -18,7 +18,7 @@ use wackchatter_story::chat::{Chat, Message, Sender, Swipe};
 use wackchatter_story::js::date;
 use wackchatter_story::preset::Preset;
 
-pub use self::arena::arena;
+pub use self::arena::{arena, endless_arena};
 pub use self::preset::{LONG_EVENINGS, preset};
 pub use self::village::village;
 use crate::{Error, Library, Result, backup, chats, png};
