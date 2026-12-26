@@ -20,8 +20,9 @@ use wackchatter_library::sample;
 use wackchatter_story::card::work::Section;
 
 use crate::app::App;
+use crate::arena::Screen;
 use crate::margin::Tool;
-use crate::scenes::{crafting, creating};
+use crate::scenes::{crafting, creating, playing};
 
 const WINDOW: (f32, f32) = (1680.0, 1050.0);
 const FPS: f32 = 60.0;
@@ -472,5 +473,56 @@ fn studio_cost() {
         });
         kept &= typing.report("writing there");
     }
+    println!("{}", if kept { "all kept" } else { "some missed" });
+}
+
+/// Goes through the Arena after 1,500 rounds, and has two replies written there.
+#[test]
+#[ignore = "a benchmark; needs a GPU"]
+fn arena_cost() {
+    let mut window = crate::window(crate::spec()).headless_stepper(config()).expect("a GPU");
+    window.step_frames(10).expect("frames");
+    println!("\nms a frame: the middle one, 99 in 100, and the worst; for the graphics chip, on average");
+    let mut kept = true;
+    window.update(|app, _| playing::endless(app, Screen::Board));
+    window.step_frames(120).expect("frames");
+    for screen in [Screen::Board, Screen::Cups, Screen::Setup] {
+        window.update(|app, _| app.show_arena(screen));
+        window.step_frames(60).expect("frames");
+        let flung = Stretch::of(&mut window, |window, step| {
+            for mut speed in [-9_000.0_f32, 24_000.0, -24_000.0, 9_000.0] {
+                while speed.abs() > 200.0 {
+                    step(window, Input::Wheel(speed / FPS));
+                    speed *= 0.965;
+                }
+            }
+        });
+        kept &= flung.report(screen.name());
+        let along = Stretch::of(&mut window, |window, step| {
+            for frame in 0..180 {
+                let part = frame as f32 / 180.0;
+                step(window, Input::Pointer(WINDOW.0 * (0.1 + 0.8 * part), 100.0 + 900.0 * part));
+            }
+        });
+        kept &= along.report("the pointer over it");
+    }
+    let turning = Stretch::of(&mut window, |window, step| {
+        for screen in [Screen::Board, Screen::Bench, Screen::Cups, Screen::Setup, Screen::Board] {
+            window.update(|app, _| app.show_arena(screen));
+            (0..20).for_each(|_| step(window, Input::None));
+        }
+    });
+    kept &= turning.report("from one to another");
+    window.update(|app, _| playing::blind(app, playing::Stands::Writing));
+    window.step_frames(60).expect("frames");
+    let words =
+        "“You’ll have to knock,” says Hester, not looking up. *The bell has been broken since spring.* ".repeat(30);
+    let writing = Stretch::of(&mut window, |window, step| {
+        for end in (0..words.len()).filter(|end| words.is_char_boundary(*end)).step_by(12) {
+            window.update(|app, _| playing::writes(app, &words[..end]));
+            step(window, Input::None);
+        }
+    });
+    kept &= writing.report("two are written");
     println!("{}", if kept { "all kept" } else { "some missed" });
 }

@@ -1,5 +1,6 @@
 //! The window as a whole, drawn without a screen.
 
+mod arena;
 mod characters;
 mod cocreators;
 #[path = "../../engine/tests/common/mod.rs"]

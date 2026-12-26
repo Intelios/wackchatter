@@ -2,7 +2,7 @@
 
 use rune::{Cursor, Curve, Easing, El, Icon, Live as Bound, Tx, col, el, row};
 
-use super::{HEIGHT, Stand, apart, over, surface};
+use super::{CLEAR, HEIGHT, IN, Stand, apart, over, surface};
 use crate::app::{App, timers};
 use crate::cocreator::learn;
 use crate::controls::QUICK;
@@ -118,7 +118,7 @@ impl App {
 
 fn tools(app: &App, side: Side) -> impl Iterator<Item = Tool> + '_ {
     // The Co-Creators have some of their own.
-    let has = !app.is_creating() && !app.is_crafting();
+    let has = !app.is_creating() && !app.is_crafting() && !app.is_in_arena();
     Tool::all().filter(move |tool| has && tool.side() == side && app.has(*tool))
 }
 
@@ -127,6 +127,13 @@ pub fn reach(app: &App) -> [f32; 2] {
     if app.is_crafting() {
         // There are none in the Studio, and the ways out of it stand in their place.
         return crate::studio::ways_out(app).map(|wide| if wide > 0.0 { wide + 2.0 * APART } else { 0.0 });
+    }
+    if app.is_in_arena() {
+        // Its tabs begin where the page does, and the island keeps clear of them and of an open tool.
+        let (window, clear) = (app.window.get(), CLEAR / app.zoomed.get());
+        let (left, room) = app.margin.room(window);
+        let before = (left + IN - clear).max(0.0) + crate::arena::ways_out(app) + 2.0 * APART;
+        return [before, window - left - room];
     }
     [Side::Left, Side::Right].map(|side| match tools(app, side).count() + own(app, side).len() {
         0 => 0.0,

@@ -15,7 +15,7 @@ use serde_json::Value;
 use wackchatter_engine::cocreator::Kind;
 use wackchatter_engine::model::{Level, Own};
 use wackchatter_engine::models::{Market, Price};
-use wackchatter_engine::{Cached, Choose, Command, Picked, Work};
+use wackchatter_engine::{Cached, Choose, Command, Picked, Play, Work};
 use wackchatter_library::{Job, Pick, Thinks};
 
 use self::lines::{Choice, Head, Line, dollars, lines, tokens};
@@ -44,6 +44,14 @@ const SHARE: f32 = 0.56;
 /// Everything over and under the list.
 const REST: f32 = 330.0;
 
+/// What a model is picked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wants {
+    Job(Job),
+    /// To have it play in the Arena.
+    Entrant,
+}
+
 #[derive(Default)]
 pub struct Models {
     edit: TextEdit,
@@ -64,7 +72,16 @@ struct Kept {
 impl App {
     /// Opens the models, to pick one for something.
     pub fn choose_model(&mut self, job: Job, tx: &mut Tx) {
-        self.open_island(Pane::Model(job), tx);
+        self.open_models(Pane::Model(job), tx);
+    }
+
+    /// The same, to add one to the Arena's pool.
+    pub fn choose_entrant(&mut self, tx: &mut Tx) {
+        self.open_models(Pane::Entrant, tx);
+    }
+
+    fn open_models(&mut self, pane: Pane, tx: &mut Tx) {
+        self.open_island(pane, tx);
         self.island.models.edit = TextEdit::default();
         self.island.models.hot = None;
         self.send(Command::Models(Choose::Look { again: false }));
@@ -114,7 +131,7 @@ impl App {
         models.hot.filter(|at| *at < lines.len()).or_else(|| first().filter(|_| !models.edit.text.trim().is_empty()))
     }
 
-    fn model_key(&mut self, job: Job, event: &KeyEvent, tx: &mut Tx) -> bool {
+    fn model_key(&mut self, wants: Wants, event: &KeyEvent, tx: &mut Tx) -> bool {
         let (lines, _) = self.models();
         let hot = self.hot_model(&lines);
         let is_one = |at: &usize| lines[*at].pick().is_some();
@@ -128,8 +145,8 @@ impl App {
                 self.island.models.hot = before.or(hot);
             }
             Key::Enter => match hot.and_then(|at| lines[at].pick()) {
-                Some(pick) => self.pick_model(job, Some(pick.clone())),
-                None => self.fold_island(tx),
+                Some(pick) => self.take_model(wants, pick.clone(), tx),
+                None => self.leave_models(wants, tx),
             },
             _ => return false,
         }
@@ -144,6 +161,24 @@ impl App {
             Job::SideChat => desk.workshop.side.as_ref(),
             Job::Bench => self.session().and_then(|session| session.trials.as_ref()?.model.as_ref()),
             _ => desk.model.as_ref(),
+        }
+    }
+
+    fn take_model(&mut self, wants: Wants, pick: Pick, tx: &mut Tx) {
+        match wants {
+            Wants::Job(job) => self.pick_model(job, Some(pick)),
+            Wants::Entrant => {
+                self.play(Play::Add(pick));
+                self.leave_models(wants, tx);
+            }
+        }
+    }
+
+    /// Goes back to wherever a model was asked for.
+    fn leave_models(&mut self, wants: Wants, tx: &mut Tx) {
+        match wants {
+            Wants::Job(_) => self.fold_island(tx),
+            Wants::Entrant => self.open_island(Pane::Pool, tx),
         }
     }
 
@@ -171,7 +206,8 @@ pub const fn level(own: Own) -> &'static str {
     }
 }
 
-const fn title(job: Job) -> &'static str {
+const fn title(wants: Wants) -> &'static str {
+    let Wants::Job(job) = wants else { return "Add a model to the pool" };
     match job {
         Job::Chat => "The model for your chats",
         Job::Summary => "The model for summaries",
@@ -181,24 +217,28 @@ const fn title(job: Job) -> &'static str {
     }
 }
 
-pub fn view(app: &App, job: Job, cx: &Cx<App>) -> El {
+pub fn view(app: &App, wants: Wants, cx: &Cx<App>) -> El {
     let theme = &app.look.theme;
     let market = &app.view.market;
     let search = &app.island.models;
     let field = options::field(&search.edit, FIELD, "Search models", "Search models, or type a model id", theme)
         .controls("list")
         .on_edit(|app: &mut App| &mut app.island.models.edit)
-        .on_input_key(move |app: &mut App, event: &KeyEvent, tx: &mut Tx| app.model_key(job, event, tx))
+        .on_input_key(move |app: &mut App, event: &KeyEvent, tx: &mut Tx| app.model_key(wants, event, tx))
         .on_input_change(|app: &mut App, _: &mut Tx| app.island.models.hot = None);
     let (lines, version) = app.models();
     let hot = app.hot_model(&lines);
     let tallest = (cx.window_height() * SHARE).min(cx.window_height() - REST).clamp(120.0, TALLEST);
-    let list = if lines.is_empty() { nothing(app, theme) } else { models(lines, version, hot, job, tallest) };
-    let chat = matches!(job, Job::Chat | Job::Cocreator).then(|| effort(app, job, theme));
-    let done = pill(&icons::CHECK, "Done", theme).on_press(|app: &mut App, tx: &mut Tx| app.fold_island(tx));
+    let list = if lines.is_empty() { nothing(app, theme) } else { models(lines, version, hot, wants, tallest) };
+    let chat = match wants {
+        Wants::Job(job @ (Job::Chat | Job::Cocreator)) => Some(effort(app, job, theme)),
+        _ => None,
+    };
+    let done = pill(&icons::CHECK, "Done", theme);
+    let done = done.on_press(move |app: &mut App, tx: &mut Tx| app.leave_models(wants, tx));
     let keys = feet([foot("↑ ↓ models, Return selects", theme), foot("Esc closes", theme), done]);
     pane(WIDE)
-        .child(head(title(job), None, theme))
+        .child(head(title(wants), None, theme))
         .children(chat)
         .child(seek(field, Some(refresh(market, app.still.get(), theme)), theme))
         // What is found is there at once: it changes with every letter.
@@ -344,7 +384,7 @@ fn nothing(app: &App, theme: &Theme) -> El {
     feet([foot(format!("Nothing matches “{typed}”."), theme)])
 }
 
-fn models(lines: Arc<[Line]>, version: u64, hot: Option<usize>, job: Job, tallest: f32) -> El {
+fn models(lines: Arc<[Line]>, version: u64, hot: Option<usize>, wants: Wants, tallest: f32) -> El {
     let heads: Vec<usize> = lines
         .iter()
         .enumerate()
@@ -360,7 +400,7 @@ fn models(lines: Arc<[Line]>, version: u64, hot: Option<usize>, job: Job, talles
             lines.len(),
             MODEL,
             move |_: &App, at| Cow::Owned(keys[at].key().to_owned()),
-            move |app: &App, at| line(app, &lines[at], hot == Some(at), at == 0, job),
+            move |app: &App, at| line(app, &lines[at], hot == Some(at), at == 0, wants),
         )
         .virtual_rows_version(version)
         .virtual_row_heights(move |_: &App, at| match &heights[at] {
@@ -376,7 +416,7 @@ fn models(lines: Arc<[Line]>, version: u64, hot: Option<usize>, job: Job, talles
     list(tallest).role("listbox").label_static("Models").child(rows)
 }
 
-fn line(app: &App, line: &Line, hot: bool, first: bool, job: Job) -> El {
+fn line(app: &App, line: &Line, hot: bool, first: bool, wants: Wants) -> El {
     let theme = &app.look.theme;
     match line {
         Line::Head(head) => heading(head, first, theme),
@@ -385,8 +425,11 @@ fn line(app: &App, line: &Line, hot: bool, first: bool, job: Job) -> El {
             col().w_full().pt(2.0).px(10.0).pb(6.0).child(words)
         }
         Line::Model(choice) => {
-            let picked = app.view.market.pick(job) == Some(&choice.offer.pick);
-            model(choice, hot, picked, job, theme)
+            let picked = match wants {
+                Wants::Job(job) => app.view.market.pick(job) == Some(&choice.offer.pick),
+                Wants::Entrant => false,
+            };
+            model(choice, hot, picked, wants, theme)
         }
     }
 }
@@ -429,7 +472,7 @@ fn heading(head: &Head, first: bool, theme: &Theme) -> El {
         .children(columns)
 }
 
-fn model(choice: &Choice, hot: bool, picked: bool, job: Job, theme: &Theme) -> El {
+fn model(choice: &Choice, hot: bool, picked: bool, wants: Wants, theme: &Theme) -> El {
     let Choice { offer, about, inner, .. } = choice;
     let number = |words: String, quiet: bool| {
         let words = text(words).font(body(12.5, 400.0)).font_features(EVEN);
@@ -467,7 +510,7 @@ fn model(choice: &Choice, hot: bool, picked: bool, job: Job, theme: &Theme) -> E
         // The keyboard stays in the field, and goes down the list with the arrows.
         .tab_index(-1)
         .preserve_focus_on_press(true)
-        .on_press(move |app: &mut App, _: &mut Tx| app.pick_model(job, Some(pick.clone())))
+        .on_press(move |app: &mut App, tx: &mut Tx| app.take_model(wants, pick.clone(), tx))
         .child(el().w(20.0).h(20.0).center().child(logo(offer.brand, 20.0, theme)))
         .child(col().grow(1.0).min_w(0.0).pr(26.0).child(name).child(about))
         .child(numbers);

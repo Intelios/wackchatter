@@ -9,7 +9,7 @@ use wackchatter_story::color::Rgb;
 use crate::app::App;
 use crate::controls::QUICK;
 use crate::icons::{self, icon};
-use crate::island::{Notice, count};
+use crate::island::count;
 use crate::settings::Chapter;
 use crate::theme::{Theme, body, display, solid};
 
@@ -24,8 +24,7 @@ struct Tool {
     sign: &'static Icon,
     name: &'static str,
     about: &'static str,
-    /// Where it leads, unless it isn't here yet.
-    goes: Option<fn(&mut App, &mut Tx)>,
+    goes: fn(&mut App, &mut Tx),
 }
 
 const MAKE: [Tool; 3] = [
@@ -33,28 +32,33 @@ const MAKE: [Tool; 3] = [
         sign: &icons::SPARKLES,
         name: "Character Co-Creator",
         about: "Builds a card by talking it through",
-        goes: Some(|app, tx| app.list_sessions(Some(Kind::Card), tx)),
+        goes: |app, tx| app.list_sessions(Some(Kind::Card), tx),
     },
     Tool {
         sign: &icons::SLIDERS,
         name: "Preset Co-Creator",
         about: "Edits and tests a preset with you",
-        goes: Some(|app, tx| app.list_sessions(Some(Kind::Preset), tx)),
+        goes: |app, tx| app.list_sessions(Some(Kind::Preset), tx),
     },
     Tool {
         sign: &icons::STUDIO,
         name: "Studio",
         about: "Writes a card by hand",
-        goes: Some(|app, tx| app.come_to_studio(None, tx)),
+        goes: |app, tx| app.come_to_studio(None, tx),
     },
 ];
 const TEST: [Tool; 2] = [
-    Tool { sign: &icons::ARENA, name: "Arena", about: "Finds the model that writes them best", goes: None },
+    Tool {
+        sign: &icons::ARENA,
+        name: "Arena",
+        about: "Finds the model that writes them best",
+        goes: App::come_to_arena,
+    },
     Tool {
         sign: &icons::STATS,
         name: "Stats",
         about: "What you spend, in TokenTrail",
-        goes: Some(|app, _| app.send(Command::Stats)),
+        goes: |app, _| app.send(Command::Stats),
     },
 ];
 
@@ -95,19 +99,8 @@ fn tool(of: &'static Tool, wordy: bool, theme: &Theme) -> El {
         ground(theme, TALL).w(TALL).justify_center().label_static(name).child(sign)
     };
     let pill = pill.key(*name);
-    match goes {
-        // Without its name, it has to say that too.
-        Some(goes) if wordy => pill.help(*about).on_press(*goes),
-        Some(goes) => pill.help(format!("{name}. {about}")).on_press(*goes),
-        // They are all built, one after the other, and are where they are going to be until then.
-        None => pill
-            .opacity(0.5)
-            .cursor(Cursor::Default)
-            .help(format!("{name}. {about}. Not in this version yet."))
-            .on_press(move |app: &mut App, tx: &mut Tx| {
-                app.tell(Notice::new(sign, *name, "isn’t in this version yet"), tx.clock());
-            }),
-    }
+    // Without its name, it has to say that too.
+    pill.help(if wordy { (*about).to_owned() } else { format!("{name}. {about}") }).on_press(*goes)
 }
 
 pub fn tools(app: &App, room: f32) -> El {

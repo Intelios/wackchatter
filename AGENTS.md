@@ -42,7 +42,8 @@ The designer's rule since 3.0: the app never holds a model back. It caps no repl
 | `cargo run -p wackchatter -- --snap chat.png --scene chat --size 1680x1050 --settle` | A picture of a made-up chat, without a window. `--list-scenes` names the others. A release build doesn't have these flags. |
 | `cargo test --release -p wackchatter home_cost -- --ignored --nocapture` | The same for Home, with the pointer going along the line. |
 | `cargo test --release -p wackchatter session_cost -- --ignored --nocapture` | The same for a long session with either Co-Creator, while it is written in too. |
-| `cargo run -p wackchatter-library --example sample -- <folder>` | The made-up library, written to a folder. `--endless` adds the chat of 10,000 messages, `--village` enough people to fill Home. |
+| `cargo test --release -p wackchatter arena_cost -- --ignored --nocapture` | The same for the Arena after 1,500 rounds. |
+| `cargo run -p wackchatter-library --example sample -- <folder>` | The made-up library, written to a folder. `--endless` adds the chat of 10,000 messages, `--village` enough people to fill Home, `--arena` rounds and tournaments. |
 | `rune bundle -p wackchatter --format app --sign-identity -` | The app to double-click, in `target/bundle`. |
 
 `WACKCHATTER_LIBRARY` points the app and the benchmarks at another library.
@@ -149,6 +150,18 @@ Where somebody writes a card by hand: `desk` is every card, `bench` the one that
 - Its lorebook is the Lorebooks tool's own editor on another book (`Tome::Studio`). In the tool, a card's book can only be read.
 - What was only written again keeps its portrait (`Pictures::also`), or every pause would make it blink.
 - Examples are shown as conversations where all of them are `<START>` and lines of `{{user}}:` and `{{char}}:` (`card::talk`). Anything else is only shown as it is written, because something would be lost.
+
+## The Arena (`app::arena`, `engine::arena`, `story::arena`)
+
+Models answer the same line without their names, somebody picks, and the leaderboard follows from that. It is a place of its own in the app's lime, with 3.3's four parts: `board` and its `numbers`, the `room` where rounds are played, the `cups`, and `setup`. The pool stands in the island.
+
+- **The rules are in `story::arena`** and held to 3.3's answers: how ratings move, who is drawn, how sure a rating is, how a bracket goes. Everything on the board is worked out from the rounds again (`Board`), never stored.
+- **The window doesn't know who wrote what until the vote.** `Reply::by` is `None` until then, a failed reply only says that it failed, and with "Hold the writing" on nothing of either is handed over before both are done. A new thing about a reply belongs in `By`.
+- **A `Bout` is played in a `Ring`:** the blind round, the ones side by side with names, and a match of a tournament. One can be written in each at once, and goes on when somebody leaves.
+- An undecided round waits for whoever comes back. A match that lost a reply begins again.
+- **A sitting** is every round up to now with no long break in between. It ends by itself.
+- "The numbers" are one `memo` for as long as the board is the same, because they are hundreds of shapes. How sure a rating is takes longer than a frame, so it comes a moment after the rest (`Board::sure`).
+- Whatever comes in some way of its own, like the names once a round is decided, has to be in `App::arena_brings`. News from the engine moves nothing by itself.
 
 ## The Co-Creators (`engine::cocreator`)
 

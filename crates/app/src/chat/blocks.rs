@@ -115,6 +115,14 @@ impl<'a> Setting<'a> {
         Self { rooms, prose, name: 'c', ..message }
     }
 
+    /// What a model wrote in the Arena, in letters this large. Speech is as plain as the rest there: whose
+    /// character it is has nothing to do with how good it is.
+    pub fn reply(theme: &'a Theme, size: f32, texts: &'a Cell<usize>) -> Self {
+        let message = Self::message(theme, &Voice::Plain, texts);
+        let prose = TextStyle { line_height: size * 1.7, ..TextStyle::new(size, 400.0) };
+        Self { rooms: Rooms { paragraph: 0.8 * size, ..message.rooms }, prose, ..message }
+    }
+
     /// The same with this much between any two blocks, whatever they are.
     pub fn even(self, room: f32) -> Self {
         Self { rooms: Rooms { even: Some(room), ..self.rooms }, ..self }

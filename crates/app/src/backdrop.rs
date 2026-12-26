@@ -71,9 +71,9 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
 }
 
 impl App {
-    /// The Co-Creators and the Studio have no picture behind them.
+    /// The Co-Creators, the Studio and the Arena have no picture behind them.
     fn has_lights_only(&self) -> bool {
-        self.is_creating() || self.is_crafting()
+        self.is_creating() || self.is_crafting() || self.is_in_arena()
     }
 
     /// How much is taken off the brightness of what is behind everything.

@@ -2,6 +2,7 @@
 
 pub mod crafting;
 pub mod creating;
+pub mod playing;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -36,7 +37,9 @@ use wackchatter_story::prompt::{Kind, PersonaPlace, Role};
 use wackchatter_story::sketch::Sketch;
 use wackchatter_story::snippets::Snippet;
 
+use self::playing::Stands;
 use crate::app::App;
+use crate::arena::Screen;
 use crate::characters::cuts;
 use crate::chat::Part;
 use crate::home;
@@ -324,6 +327,24 @@ pub const SCENES: &[Scene] = &[
     ("studio, changes", crafting::changes),
     ("studio, finding", crafting::finding),
     ("studio, settings", crafting::settings),
+    ("arena", |app| playing::screen(app, Screen::Board)),
+    ("arena, a round", playing::round),
+    ("arena, one character", playing::only),
+    ("arena, pool", playing::pool),
+    ("arena, benchmark", |app| playing::screen(app, Screen::Bench)),
+    ("arena, writing", |app| playing::blind(app, Stands::Writing)),
+    ("arena, written", |app| playing::blind(app, Stands::Written)),
+    ("arena, failed", |app| playing::blind(app, Stands::Failed)),
+    ("arena, decided", |app| playing::blind(app, Stands::Decided)),
+    ("arena, labelled", |app| playing::labelled(app, 0)),
+    ("arena, side by side", |app| playing::labelled(app, 3)),
+    ("arena, tournaments", |app| playing::screen(app, Screen::Cups)),
+    ("arena, match", playing::fight),
+    ("arena, new tournament", playing::plan),
+    ("arena, setup", |app| playing::screen(app, Screen::Setup)),
+    ("arena, empty", |app| playing::empty(app, Screen::Board)),
+    ("arena, nothing to draw", |app| playing::empty(app, Screen::Bench)),
+    ("arena, no tournaments", |app| playing::empty(app, Screen::Cups)),
     ("co-creator, which preset", |app| {
         creating::show(app, None);
         app.list_sessions(Some(Making::Preset), &mut Tx::default());

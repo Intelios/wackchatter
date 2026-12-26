@@ -311,7 +311,7 @@ pub fn stripes(shape: Shape, share: f64, now: Option<f64>, theme: &Theme) -> Sha
 }
 
 /// What is left of a shape between 0 and `right`.
-fn within(points: &[[f32; 2]], right: f32) -> Vec<[f32; 2]> {
+pub fn within(points: &[[f32; 2]], right: f32) -> Vec<[f32; 2]> {
     let cut = |points: &[[f32; 2]], edge: f32, inside: fn(f32, f32) -> bool| {
         let mut kept = Vec::with_capacity(points.len() + 2);
         for (n, to) in points.iter().enumerate() {

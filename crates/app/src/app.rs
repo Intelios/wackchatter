@@ -13,6 +13,7 @@ use wackchatter_engine::{Act, Command, Engine, Folders, Pictures, Row, Speaker, 
 use wackchatter_story::color::Rgb;
 use wackchatter_story::prompt::Kind;
 
+use crate::arena::Arena;
 use crate::backdrop::Backdrop;
 use crate::characters::Characters;
 use crate::chat::{self, Edit, Part, Plan, Turn, Way};
@@ -96,6 +97,7 @@ pub struct App {
     pub home: Home,
     pub cocreator: Cocreator,
     pub studio: Studio,
+    pub arena: Arena,
     pub line: Line,
     pub island: Island,
     /// What stands beside the chat, and what somebody looks at there.
@@ -133,6 +135,7 @@ pub mod timers {
     pub const COPIED: WakeKey = WakeKey::new(8);
     pub const MARGIN: WakeKey = WakeKey::new(9);
     pub const WEATHER: WakeKey = WakeKey::new(10);
+    pub const ARENA: WakeKey = WakeKey::new(11);
 }
 
 impl App {
@@ -168,6 +171,7 @@ impl App {
             home: Home::default(),
             cocreator: Cocreator::default(),
             studio: Studio::default(),
+            arena: Arena::default(),
             line: Line::default(),
             island: Island::default(),
             margin: Margin::default(),
@@ -240,14 +244,16 @@ impl App {
         if let Some((number, view)) = self.engine.as_ref().and_then(|engine| engine.newer(self.seen)) {
             self.seen = number;
             let (turns, bench, persona) = (self.turns, Arc::clone(&self.view.bench), self.persona_shown());
+            let brings = self.arena_brings();
             self.show_at(view, tx.clock());
             self.hand_on_keyboard(tx);
             self.name_new_entry(tx);
             let changes = self.margin.tool == Some(Tool::Preset) && self.view.bench.changes != bench.changes;
-            if self.turns != turns || changes || self.persona_shown() != persona {
+            let brings = self.arena_brings() != brings;
+            if self.turns != turns || changes || brings || self.persona_shown() != persona {
                 // Rune moves nothing on its own for news from another thread. Asked for motion and
                 // then for none, it moves what enters even so: the new words, the sign that
-                // something in the preset was changed, or who you are now.
+                // something in the preset was changed, who you are now, or who wrote what.
                 tx.animated();
                 tx.instant();
             }
@@ -265,6 +271,8 @@ impl App {
         self.follow_entry(tx);
         self.move_margin(tx);
         self.move_weather(tx);
+        self.move_arena(tx);
+        self.follow_round(tx);
         self.backdrop.poll() || changed
     }
 
@@ -349,10 +357,13 @@ impl App {
             self.home = Home::default();
             self.cocreator = Cocreator::default();
             self.studio = Studio::default();
+            self.leave_arena();
+            self.arena = Arena::default();
         }
         self.tend_home();
         self.tend_session();
         self.tend_studio(now);
+        self.tend_arena(now);
         self.tend_line();
         self.tend_sheet();
         self.tend_island(&before, now);
@@ -379,8 +390,9 @@ impl App {
         let chat = self.view.chat.as_ref();
         let crafted = self.crafted_person().filter(|_| self.is_crafting()).map(|person| &person.who);
         let host = chat.map(|chat| &chat.character).or(crafted).or_else(|| self.host());
-        // The Co-Creators are the app's own, whoever is worked on there.
-        let character = if self.is_creating() { vec![LIME] } else { host.map(light).unwrap_or_default() };
+        // The Co-Creators and the Arena are the app's own, whoever is worked on or written there.
+        let character =
+            if self.is_creating() || self.is_in_arena() { vec![LIME] } else { host.map(light).unwrap_or_default() };
         let you = match chat {
             Some(chat) => chat.persona.as_ref().map(light),
             // Without a chat you are whoever the next one begins with.
@@ -467,7 +479,7 @@ impl App {
             Key::Command('=' | '+') => self.zoom_by(1, tx),
             Key::Command('-' | '_') => self.zoom_by(-1, tx),
             Key::Command('0') => self.zoom_by(0, tx),
-            _ => return self.session_key(event, tx) || self.home_key(event, tx),
+            _ => return self.arena_key(event, tx) || self.session_key(event, tx) || self.home_key(event, tx),
         }
         true
     }

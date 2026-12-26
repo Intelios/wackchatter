@@ -6,6 +6,7 @@
 //! them, and stay with a dot once there is something new to read. What just happened is told in a
 //! pill under it, for a moment. The tools fold out beside it while the pointer is there.
 
+mod arena;
 mod cast;
 mod find;
 mod model;
@@ -38,7 +39,7 @@ pub use self::others::ring;
 use self::cast::Cast;
 use self::find::Find;
 pub use self::find::Marks;
-use self::model::Models;
+use self::model::{Models, Wants};
 use self::options::face_of;
 use self::search::Search;
 use self::wings::{Place, Wings};
@@ -61,6 +62,8 @@ const MORPH: Anim = Anim::new(Curve::tween(0.6, GLIDE));
 const CLEAR: f32 = 92.0;
 /// From the other side of the window.
 const EDGE: f32 = 12.0;
+/// How far in from the page's edges something beside it stands.
+const IN: f32 = 20.0;
 /// In a window narrower than this it shows faces and signs, and leaves out what they are called.
 const SNUG: f32 = 1120.0;
 /// How long a notice is there to be read, in seconds.
@@ -86,6 +89,7 @@ impl Shape {
             Some(Popup::Island(Pane::Cast)) if chat.is_none() => Self::Rest,
             Some(Popup::Island(Pane::Room)) if app.session().is_none() => Self::Rest,
             Some(Popup::Island(Pane::Changes)) if app.crafted().is_none() => Self::Rest,
+            Some(Popup::Island(Pane::Pool | Pane::Entrant)) if !app.is_in_arena() => Self::Rest,
             Some(Popup::Island(pane)) => Self::Open(pane),
             _ if app.island.find.open && chat.is_some() => Self::Finding,
             _ if chat.is_some_and(|chat| Doing::of(chat, app.view.recap.as_deref()).is_some()) => Self::Writing,
@@ -106,6 +110,8 @@ impl Shape {
             Self::Open(Pane::Sessions) => "island of sessions",
             Self::Open(Pane::Room) => "island of room",
             Self::Open(Pane::Changes) => "island of changes",
+            Self::Open(Pane::Pool) => "island of the pool",
+            Self::Open(Pane::Entrant) => "island of models for the pool",
         }
     }
 
@@ -130,7 +136,6 @@ pub struct Stand {
 impl Stand {
     /// How far from the window's edges something at either end of the page's top stands.
     pub fn ends(&self) -> [f32; 2] {
-        const IN: f32 = 20.0;
         [self.clear.max(self.left + IN), self.window - self.left - self.room + IN]
     }
 
@@ -505,7 +510,9 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
     let open = match (shape, &app.view.chat) {
         (Shape::Open(Pane::Cast), Some(chat)) => Some(cast::view(app, chat)),
         (Shape::Open(Pane::Persona), _) => Some(persona::view(app)),
-        (Shape::Open(Pane::Model(job)), _) => Some(model::view(app, job, cx)),
+        (Shape::Open(Pane::Model(job)), _) => Some(model::view(app, Wants::Job(job), cx)),
+        (Shape::Open(Pane::Entrant), _) => Some(model::view(app, Wants::Entrant, cx)),
+        (Shape::Open(Pane::Pool), _) => app.view.arena.as_ref().map(|shown| arena::pool(app, shown, cx)),
         (Shape::Open(Pane::Search), _) => Some(search::view(app, cx)),
         (Shape::Finding, _) => Some(morphs(find::view(app))),
         (Shape::Open(Pane::Recap), _) => app.view.recap.as_ref().map(|recap| recap::view(app, recap, cx)),
@@ -561,6 +568,9 @@ fn rest(app: &App) -> El {
     let snug = app.window.get() < SNUG;
     if app.is_crafting() {
         return studio::rest(app, snug);
+    }
+    if app.is_in_arena() {
+        return arena::rest(app);
     }
     let second = TextStyle { line_height: 13.2, ..body(11.5, 400.0) };
     let who = app.view.chat.as_ref().map(|chat| {

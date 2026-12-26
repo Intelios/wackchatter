@@ -32,7 +32,7 @@ impl Real {
         real
     }
 
-    fn does(&mut self, what: impl FnOnce(&mut App, &mut Tx)) {
+    pub fn does(&mut self, what: impl FnOnce(&mut App, &mut Tx)) {
         self.window.update_if(|app, tx| {
             what(app, tx);
             true
@@ -61,11 +61,11 @@ impl Real {
         Some(Library::open(self.home.root()).unwrap().character(card).unwrap()?.card)
     }
 
-    fn there(&mut self, role: &str, name: &str) -> bool {
+    pub fn there(&mut self, role: &str, name: &str) -> bool {
         self.window.find_by_role(role, name).is_ok()
     }
 
-    fn button(&mut self, name: &str) {
+    pub fn button(&mut self, name: &str) {
         self.window.click_by_role("button", name);
         self.draw(3);
     }

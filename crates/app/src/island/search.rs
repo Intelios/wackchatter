@@ -62,6 +62,7 @@ enum To {
     Session(Arc<str>),
     /// The Studio, with every card or with this one.
     Studio(Option<String>),
+    Arena,
     /// A part of the card that is open there.
     Section(Section),
 }
@@ -187,6 +188,14 @@ impl App {
             sign: Sign::Icon(&icons::STUDIO),
             to: To::Studio(None),
         });
+        let arena = std::iter::once(Found {
+            kind: "Tool".into(),
+            label: "Arena".into(),
+            about: String::new(),
+            words: "compare models benchmark blind tournament leaderboard rating",
+            sign: Sign::Icon(&icons::ARENA),
+            to: To::Arena,
+        });
         let sessions = view.sessions.iter().map(|line| Found {
             kind: "Session".into(),
             label: line.who.name.clone(),
@@ -216,7 +225,15 @@ impl App {
         });
         // With the Co-Creators, their sessions are what somebody looks for.
         let (first, later) = if self.is_creating() { (Some(sessions), None) } else { (None, Some(sessions)) };
-        let first = first.into_iter().flatten().chain(people).chain(chats).chain(tools).chain(creators).chain(studio);
+        let first = first
+            .into_iter()
+            .flatten()
+            .chain(people)
+            .chain(chats)
+            .chain(tools)
+            .chain(creators)
+            .chain(studio)
+            .chain(arena);
         first.chain(later.into_iter().flatten()).chain(settings).chain(personas)
     }
 
@@ -243,7 +260,7 @@ impl App {
                     let line = self.view.chats.iter().find(|line| line.chat.id == *id);
                     line.is_some_and(|line| Some(&*line.chat.character) == here)
                 }
-                To::Character(_) | To::Tool(_) | To::Creators(_) | To::Studio(_) => true,
+                To::Character(_) | To::Tool(_) | To::Creators(_) | To::Studio(_) | To::Arena => true,
                 To::Section(_) => false,
             };
             return self.places().filter(near).take(SHOWN).collect();
@@ -301,6 +318,7 @@ impl App {
             To::Studio(card) if self.is_crafting() => self.take_card(card),
             To::Studio(card) => self.come_to_studio(card, tx),
             To::Section(section) => self.show_section(section),
+            To::Arena => self.come_to_arena(tx),
         }
     }
 

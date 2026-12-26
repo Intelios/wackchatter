@@ -3,6 +3,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod arena;
 mod backdrop;
 mod brands;
 mod characters;
@@ -133,6 +134,7 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
             let messages = glides(chat::view(app, chat, cx), &app.margin.messages);
             page.child(messages).child(glides(line::view(app, chat, cx), &app.margin.line))
         }
+        None if app.is_in_arena() => page.child(arena::view(app, cx)),
         None if app.is_creating() => page.child(cocreator::view(app, cx)),
         None if app.is_crafting() => page.child(studio::view(app, cx)),
         None => page.child(home::view(app, cx)),
@@ -151,12 +153,14 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
         .chain(cocreator::over(app, size[1]))
         .chain(characters::over(app))
         .chain(personas::over(app))
-        .chain(colors::over(app));
+        .chain(colors::over(app))
+        .chain(arena::over(app));
     drops::takes(el().w_full().h_full())
         .on_spellcheck(app.view.desk.spells, |app: &mut App, on, _| app.set_to("spellcheck", on))
         .child(backdrop::view(app, cx).key("backdrop"))
         .children(backdrop::weather(app, false))
         .children(studio::ways(app))
+        .children(arena::ways(app))
         .child(island::view(app, cx).key("island").paint_order(3))
         .children(margin::view(app, cx).map(|margin| margin.paint_order(1)))
         .child(page)

@@ -79,6 +79,7 @@ impl App {
             && matches!(self.view.library, Library::Open(_))
             && !self.is_creating()
             && !self.is_crafting()
+            && !self.is_in_arena()
     }
 
     /// Takes in who there is now.
@@ -113,6 +114,7 @@ impl App {
     pub fn go_home(&mut self, tx: &mut Tx) {
         self.leave_cocreator();
         self.leave_studio();
+        self.leave_arena();
         self.fold_island(tx);
         self.popup = None;
         (self.home.met, self.home.writes) = (None, false);

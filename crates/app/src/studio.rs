@@ -138,7 +138,7 @@ impl App {
     pub fn is_crafting(&self) -> bool {
         let open = matches!(self.view.library, Library::Open(_));
         let there = self.studio.here || self.view.studio.open.is_some() && !self.cocreator.here;
-        open && self.view.chat.is_none() && there
+        open && self.view.chat.is_none() && there && !self.is_for_arena()
     }
 
     /// Whether the lorebook in the card is what somebody has before them.
@@ -160,6 +160,7 @@ impl App {
         }
         let chat = self.view.chat.as_ref().map(|chat| chat.chat.to_string());
         self.leave_cocreator();
+        self.leave_arena();
         self.fold_island(tx);
         self.popup = None;
         if self.margin.tool.is_some() {

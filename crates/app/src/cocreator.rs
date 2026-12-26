@@ -178,14 +178,15 @@ impl Cocreator {
 impl App {
     /// The session on screen.
     pub fn session(&self) -> Option<&Arc<Session>> {
-        self.view.session.as_ref().filter(|_| self.view.chat.is_none() && !self.studio.here)
+        let elsewhere = self.view.chat.is_some() || self.studio.here || self.is_for_arena();
+        self.view.session.as_ref().filter(|_| !elsewhere)
     }
 
     /// Whether the Co-Creators are what is on screen.
     pub fn is_creating(&self) -> bool {
         let open = matches!(self.view.library, Library::Open(_));
         let there = self.cocreator.here || self.view.session.is_some() && !self.studio.here;
-        open && self.view.chat.is_none() && there
+        open && self.view.chat.is_none() && there && !self.is_for_arena()
     }
 
     /// Goes to the list of sessions, wherever somebody is.
@@ -204,6 +205,7 @@ impl App {
 
     fn come_to_cocreator(&mut self, tx: &mut Tx) {
         self.leave_studio();
+        self.leave_arena();
         self.fold_island(tx);
         self.popup = None;
         if !self.cocreator.here {

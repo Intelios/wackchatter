@@ -51,6 +51,8 @@ pub enum Popup {
     Setup,
     /// How something should get onto a card that has none of it.
     Blank(&'static str),
+    /// Which character the Arena compares models on: beside each other, or in a stage of a new tournament.
+    ArenaCard(Option<usize>),
 }
 
 /// What the island opens on.
@@ -72,6 +74,10 @@ pub enum Pane {
     Room,
     /// What was changed about the card in the Studio.
     Changes,
+    /// The models the Arena draws from.
+    Pool,
+    /// Any model, to put it there.
+    Entrant,
 }
 
 /// How it comes in. It is simply gone when it closes.
