@@ -74,9 +74,6 @@ pub fn view(app: &App) -> El {
     let width = (room - 2.0 * side).min(WIDEST);
     let all = &app.view.sessions;
     let only = app.cocreator.only;
-    // There is something to switch to when both kinds are there, or only the one nobody asked for.
-    let kinds = [Kind::Card, Kind::Preset].map(|kind| only == Some(kind) || all.iter().any(|line| line.kind == kind));
-    let is_mixed = kinds == [true; 2] && !all.is_empty();
     let sessions: Vec<&SessionLine> = all.iter().filter(|line| only.is_none_or(|only| line.kind == only)).collect();
     let first = sessions.first();
     let rest = &sessions[first.map_or(0, |_| 1)..];
@@ -90,7 +87,7 @@ pub fn view(app: &App) -> El {
         .w(width)
         .pt(super::ABOVE + 10.0)
         .pb(BELOW)
-        .child(head(app, sessions.len(), only, is_mixed, width))
+        .child(head(app, sessions.len(), only, width))
         .child(
             first.map_or_else(|| nobody(only, theme).key("nobody"), |line| left_off(app, line, width).key("left off")),
         )
@@ -99,38 +96,38 @@ pub fn view(app: &App) -> El {
     scrolls(page, theme).clip_fade_linear(0.0, super::ABOVE, 0.0, 28.0)
 }
 
-/// What this is, and how to begin. `only` is which kind is listed, and `is_mixed` that there is more.
-fn head(app: &App, many: usize, only: Option<Kind>, is_mixed: bool, width: f32) -> El {
+/// What this is, and how to begin. `only` is which kind is listed.
+fn head(app: &App, many: usize, only: Option<Kind>, width: f32) -> El {
     let theme = &app.look.theme;
     let size = if width < 720.0 { 34.0 } else { 46.0 };
     let title = TextStyle { tracking: -0.025 * size, line_height: size * 1.05, ..display(size, 780.0) };
-    let title = text("Co-Creator").font(title).color(theme.text).nowrap();
+    let (name, about) = match only {
+        None => ("Co-Creator", "Build a card or a preset by talking it through."),
+        Some(Kind::Card) => ("Character Co-Creator", "Build a card by talking it through."),
+        Some(Kind::Preset) => ("Preset Co-Creator", "Work on a preset by talking it through."),
+    };
+    let title = text(name).font(title).color(theme.text).nowrap();
     let about = match many {
-        0 => "Build a card or a preset by talking it through.".into(),
+        0 => about.into(),
         many => count(many, "session"),
     };
     let about = text(about).font(body(13.0, 400.0)).color(theme.faint).nowrap();
-    // Whoever came for a preset begins with one.
-    let has_presets = !app.view.bench.names.is_empty();
-    let for_presets = only == Some(Kind::Preset) && has_presets;
-    let new = if for_presets { way("New card", theme) } else { first_way(&icons::PLUS, "New card", theme) };
+    // Whoever came for a preset finds nothing about cards here, and the other way round.
+    let [for_cards, for_presets] = [Kind::Card, Kind::Preset].map(|kind| only.is_none_or(|only| only == kind));
+    let new = first_way(&icons::PLUS, "New card", theme);
     let new = new.key("new card").on_press(|app: &mut App, tx: &mut Tx| app.create_card(None, tx));
     let open = app.popup == Some(Popup::WhichCard);
     let existing = way("Edit an existing character", theme).key(EXISTING).expanded(open);
     let existing = existing.on_press(|app: &mut App, tx: &mut Tx| app.choose_card(tx));
-    let existing = (!app.view.people.is_empty()).then_some(existing);
+    let existing = (for_cards && !app.view.people.is_empty()).then_some(existing);
     let open = app.popup == Some(Popup::WhichPreset);
     let on = "Work on a preset";
-    let preset = if for_presets { first_way(&icons::SLIDERS, on, theme) } else { way(on, theme) };
+    let preset = if for_cards { way(on, theme) } else { first_way(&icons::SLIDERS, on, theme) };
     let preset = preset.key(PRESET).expanded(open).on_press(|app: &mut App, tx: &mut Tx| app.choose_preset(tx));
-    let preset = has_presets.then_some(preset);
+    let preset = (for_presets && !app.view.bench.names.is_empty()).then_some(preset);
     let ways = row().flex_wrap().items_center().gap(8.0);
-    let ways = if for_presets {
-        ways.children(preset).child(new).children(existing)
-    } else {
-        ways.child(new).children(existing).children(preset)
-    };
-    let kinds = is_mixed.then(|| {
+    let ways = ways.children(for_cards.then_some(new)).children(existing).children(preset);
+    let kinds = (!app.view.sessions.is_empty()).then(|| {
         let all = [("All", None), ("Characters", Some(Kind::Card)), ("Presets", Some(Kind::Preset))];
         few("Which sessions", all.map(|(name, kind)| (name, kind == only)), theme, |app, at, _| {
             app.cocreator.only = [None, Some(Kind::Card), Some(Kind::Preset)][at];
@@ -225,7 +222,7 @@ pub fn stands(line: &SessionLine, theme: &Theme) -> (String, rune::Color) {
     match (line.kind, &about.saved) {
         (_, Some(_)) if about.changes == 0 => ("Saved".into(), theme.accent),
         (Kind::Card, _) if about.file.is_none() => (format!("New card, {} of {COUNTED}", about.written), theme.faint),
-        (_, _) if about.changes == 0 => ("Nothing changed yet".into(), theme.faint),
+        (_, _) if about.changes == 0 => ("No changes yet".into(), theme.faint),
         (_, _) => (changes(about.changes), theme.faint),
     }
 }

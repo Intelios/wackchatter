@@ -52,6 +52,8 @@ pub enum Sit {
     /// Take a file along as a preset that is only there to learn from, or throw such a one away.
     Keep(PathBuf),
     Drop(String),
+    /// Have every session about a preset learn from this one of the person's own, or not any more.
+    Learn(String, bool),
     Open(String),
     /// Nobody looks at it any more. Whatever is written there goes on.
     Leave,
@@ -289,15 +291,15 @@ impl Sitting {
         self.examples = None;
     }
 
-    /// Has it learn from one more.
-    pub fn learn_from(&mut self, list: &str, name: &str) {
+    /// Takes a preset out of those that only this session learnt from.
+    pub fn put_away(&mut self, name: &str) {
         let mut desk = lock(&self.desk);
-        let mut examples = desk.setting("examples").and_then(Value::as_object).cloned().unwrap_or_default();
-        let names = examples.entry(list).or_insert_with(|| Value::Array(Vec::new()));
-        if let Some(names) = names.as_array_mut().filter(|names| !names.iter().any(|one| one == name)) {
-            names.push(name.into());
+        let Some(mut examples) = desk.setting("examples").cloned() else { return };
+        let Some(names) = examples.get_mut("presets").and_then(Value::as_array_mut) else { return };
+        if names.iter().any(|one| one == name) {
+            names.retain(|one| one != name);
+            desk.set("examples", examples).ok();
         }
-        desk.set("examples", examples.into()).ok();
     }
 
     /// Says something is to be told about it to whoever lists them.
@@ -420,6 +422,7 @@ impl Service {
             }
             Sit::Keep(file) => self.keep_reference(&file)?,
             Sit::Drop(name) => self.drop_reference(&name)?,
+            Sit::Learn(name, on) => self.learn_from(&name, on),
             Sit::Leave => self.leave()?,
             Sit::Delete(id) => {
                 if let Some(at) = self.sitting(&id) {

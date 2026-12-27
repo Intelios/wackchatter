@@ -412,7 +412,7 @@ fn a_test_waits_for_the_person() {
 fn references_are_read_and_never_changed() {
     let (_folder, mut desk) = desk(Kind::Preset, Draft::of_preset(&Preset::default()));
     let none = refused(&mut desk, "read_reference", json!({ "preset": "Nova" }));
-    assert!(none.contains("hasn't picked any"), "{none}");
+    assert!(none.contains("There are no reference presets"), "{none}");
     desk.refer(vec![Reference { name: "Nova 2".into(), draft: preset() }]);
     desk.say("Look at Nova.").unwrap();
     assert!(desk.messages_sent().contains("read_reference reads: “Nova 2”."));

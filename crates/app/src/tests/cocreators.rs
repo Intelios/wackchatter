@@ -172,6 +172,9 @@ fn a_preset_is_worked_on_tried_and_saved_in_the_window() {
 
     // What the model changed is what is open, with what was there before.
     real.writes("It never knows where to end.");
+    real.until_session(|session| !session.talk.is_empty());
+    let first = real.window.elements().iter().find(|one| one.key.as_deref() == Some("said")).unwrap().rect[1];
+    assert!((80.0..90.0).contains(&first), "a conversation begins at the top, and not at {first}");
     let edit = json!({
         "block": "Pacing",
         "old_text": "Keep the Pacing rules in mind above all else.",
@@ -338,13 +341,28 @@ fn home_leads_to_the_co_creators_and_the_island_says_what_goes_on_there() {
     real.until(|app| app.view.sessions.iter().any(|line| line.state == State::Unread));
 
     // Whoever comes for a preset finds none of the characters there, and a way to them.
+    let finds = |real: &Real, names: [&str; 4]| names.map(|name| real.window.find_by_role("button", name).is_ok());
+    let all = ["New card", "Edit an existing character", "Work on a preset", "Keep going with Mira Vale"];
     real.window.click_by_role("button", "Preset Co-Creator");
     real.until(|app| app.is_creating());
     real.draw(20);
-    assert!(real.window.find_by_role("button", "Keep going with Mira Vale").is_err());
+    assert_eq!(finds(&real, all), [false, false, true, false]);
+    real.window.click_by_role("radio", "Characters");
+    real.draw(4);
+    assert_eq!(finds(&real, all), [true, true, false, true]);
     real.window.click_by_role("radio", "All");
     real.draw(4);
-    assert!(real.window.find_by_role("button", "Keep going with Mira Vale").is_ok());
+    assert_eq!(finds(&real, all), [true; 4]);
+
+    // From a session, there is one way back to the list as it was.
+    real.window.click_by_role("radio", "Characters");
+    real.draw(4);
+    real.window.click_by_role("button", "Keep going with Mira Vale");
+    real.until_session(|session| session.id == id);
+    real.window.click_by_role("button", "Back to sessions");
+    real.until(|app| app.view.session.is_none());
+    real.draw(20);
+    assert_eq!(finds(&real, all), [true, true, false, true]);
     // The search knows it too, by whom it is about.
     real.key(Key::Command('k'), true);
     real.draw(20);

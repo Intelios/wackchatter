@@ -108,6 +108,7 @@ fn tone(room: Room, theme: &Theme) -> rune::Color {
 pub fn sessions(app: &App) -> El {
     let theme = &app.look.theme;
     let here = app.session().map(|session| &session.id);
+    let is_card = app.session().is_some_and(|session| session.kind == Kind::Card);
     let rows = app.view.sessions.iter().map(|line| one(app, line, here == Some(&line.id)));
     let all = pill(&icons::LIST, "All sessions", theme).key("all sessions");
     let all = all.on_press(|app: &mut App, tx: &mut Tx| app.show_sessions(tx));
@@ -116,7 +117,7 @@ pub fn sessions(app: &App) -> El {
     pane(440.0)
         .child(head("Sessions", None, theme))
         .child(list(360.0).children(rows))
-        .child(row().w_full().items_center().gap(8.0).pt(2.0).px(4.0).child(new).child(all))
+        .child(row().w_full().items_center().gap(8.0).pt(2.0).px(4.0).children(is_card.then_some(new)).child(all))
 }
 
 fn one(app: &App, line: &SessionLine, here: bool) -> El {

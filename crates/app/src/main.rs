@@ -39,6 +39,7 @@ mod studio;
 #[cfg(test)]
 mod tests;
 mod theme;
+mod ways;
 mod zoom;
 
 use std::time::Duration;
@@ -103,9 +104,15 @@ const BAR: f32 = 48.0;
 const LIGHTS: (f32, f32) = ((BAR - Chrome::TRAFFIC_LIGHT) / 2.0, (BAR - Chrome::TRAFFIC_LIGHT) / 2.0);
 
 /// The top of the window, or of something that lies over it. It moves the window, and a double click there
-/// fills the screen with it, as in every app on a Mac. Buttons in front of it are still buttons.
+/// fills the screen with it, as in every app on a Mac. Buttons in front of it are still buttons, also for VoiceOver,
+/// which would find this first if it knew of it.
 pub fn bar() -> El {
-    el().key("title bar").pin(Some(0.0), Some(0.0), Some(0.0), None).h(BAR).window_drag().cursor(Cursor::Default)
+    el().key("title bar")
+        .pin(Some(0.0), Some(0.0), Some(0.0), None)
+        .h(BAR)
+        .window_drag()
+        .cursor(Cursor::Default)
+        .a11y_hidden()
 }
 
 /// Whether this is the app to double-click, which has its icon from its folder. A Mac shapes that one itself.
@@ -198,7 +205,7 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
         .child(backdrop::view(app, cx).key("backdrop"))
         .children(backdrop::weather(app, false))
         .child(bar().paint_order(1))
-        .children(studio::ways(app))
+        .children(ways::view(app))
         .children(arena::ways(app))
         .child(app.margin.lands(island::view(app, cx)).key("island").paint_order(3))
         .children(margin::view(app, cx).map(|margin| margin.paint_order(1)))

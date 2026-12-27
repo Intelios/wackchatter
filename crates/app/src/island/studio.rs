@@ -133,7 +133,7 @@ pub fn changes(app: &App, open: &Crafted, window: f32) -> El {
     let title = format!("Since you opened {}", if name.is_empty() { "the card" } else { &name });
     let pane = pane(460.0).gap(6.0).child(head(&title, Some(note(open.since.len().to_string(), theme)), theme));
     if open.since.is_empty() {
-        let nothing = text("Nothing changed yet.").font(body(13.0, 400.0)).color(theme.muted);
+        let nothing = text("No changes yet.").font(body(13.0, 400.0)).color(theme.muted);
         return pane.child(nothing.px(8.0).pt(6.0).pb(8.0));
     }
     let rows = open.since.iter().map(|since| one(app, since, theme));

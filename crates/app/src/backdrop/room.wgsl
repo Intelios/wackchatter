@@ -14,11 +14,14 @@ struct Room {
     scrim: vec4<f32>,
     lights: array<vec4<f32>, 3>,
     wash: array<vec4<f32>, 2>,
+    // While one background becomes another: whether the one before has a picture, and how far it is.
+    before: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> room: Room;
 @group(0) @binding(1) var picture: texture_2d<f32>;
 @group(0) @binding(2) var smooth_edges: sampler;
+@group(0) @binding(3) var picture_before: texture_2d<f32>;
 
 struct Out {
     @builtin(position) pixel: vec4<f32>,
@@ -51,7 +54,13 @@ fn backdrop(in: Out) -> @location(0) vec4<f32> {
     let at = in.uv * room.size;
     var ink = room.ground.rgb;
     let over = textureSampleLevel(picture, smooth_edges, in.uv, 0.0);
-    ink = mix(ink, over.rgb + ink * (1.0 - over.a), room.picture);
+    let now = mix(ink, over.rgb + ink * (1.0 - over.a), room.picture);
+    if room.before.y < 1.0 {
+        let gone = textureSampleLevel(picture_before, smooth_edges, in.uv, 0.0);
+        ink = mix(mix(ink, gone.rgb + ink * (1.0 - gone.a), room.before.x), now, room.before.y);
+    } else {
+        ink = now;
+    }
     // The first is in front.
     ink = lit(ink, room.lights[2], at, vec2(room.size.x * 0.5, room.size.y), vec2(430.0, 270.0));
     ink = lit(ink, room.lights[1], at, vec2(room.size.x - 80.0, 390.0), vec2(320.0, 310.0));

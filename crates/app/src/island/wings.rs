@@ -122,12 +122,8 @@ fn tools(app: &App, side: Side) -> impl Iterator<Item = Tool> + '_ {
     Tool::all().filter(move |tool| has && tool.side() == side && app.has(*tool))
 }
 
-/// How far each of them reaches out, with what is between it and the island.
-pub fn reach(app: &App) -> [f32; 2] {
-    if app.is_crafting() {
-        // There are none in the Studio, and the ways out of it stand in their place.
-        return crate::studio::ways_out(app).map(|wide| if wide > 0.0 { wide + 2.0 * APART } else { 0.0 });
-    }
+/// How much of the window's top is taken on either side, by the ways out of a page or by an open tool.
+pub fn taken(app: &App) -> [f32; 2] {
     if app.is_in_arena() {
         // Its tabs begin where the page does, and the island keeps clear of them and of an open tool.
         let (window, clear) = (app.window.get(), CLEAR / app.zoomed.get());
@@ -135,6 +131,11 @@ pub fn reach(app: &App) -> [f32; 2] {
         let before = (left + IN - clear).max(0.0) + crate::arena::ways_out(app) + 2.0 * APART;
         return [before, window - left - room];
     }
+    crate::ways::wide(app).map(|wide| if wide > 0.0 { wide + 2.0 * APART } else { 0.0 })
+}
+
+/// How far each of them reaches out, with what is between it and the island.
+pub fn reach(app: &App) -> [f32; 2] {
     [Side::Left, Side::Right].map(|side| match tools(app, side).count() + own(app, side).len() {
         0 => 0.0,
         many => APART + 2.0 * ENDS + many as f32 * (BUTTON + GAP) - GAP,
@@ -194,10 +195,8 @@ fn wing(app: &App, which: usize) -> El {
 fn own(app: &App, side: Side) -> Vec<El> {
     let home = || button(app, "Home", &icons::HOME, false, App::go_home);
     match side {
-        Side::Left if app.session().is_some() => {
-            vec![home(), button(app, "All sessions", &icons::LIST, false, App::show_sessions)]
-        }
-        Side::Left if app.view.chat.is_some() || app.is_creating() => vec![home()],
+        // Every other page has it at the top, in words.
+        Side::Left if app.view.chat.is_some() => vec![home()],
         Side::Right => {
             let Some(session) = app.session() else { return Vec::new() };
             let is_open = |popup: Popup| app.popup.as_ref() == Some(&popup);

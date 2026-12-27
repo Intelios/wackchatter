@@ -193,6 +193,12 @@ impl App {
         self.list_sessions(None, tx);
     }
 
+    /// Leaves the session on screen for the list it was opened from.
+    pub fn back_to_sessions(&mut self, tx: &mut Tx) {
+        let kind = self.session().map(|session| session.kind);
+        self.list_sessions(self.cocreator.only.filter(|only| kind.is_none_or(|kind| kind == *only)), tx);
+    }
+
     /// The same for one kind of them.
     pub fn list_sessions(&mut self, only: Option<Kind>, tx: &mut Tx) {
         self.cocreator.only = only;
@@ -396,7 +402,7 @@ fn at_work(app: &App, session: &Arc<Session>, cx: &Cx<App>) -> El {
             return side.child(side::view(app, session, ground, tall));
         }
         let talk = col().key("conversation").w(ground.talk).h_full().pb(BELOW);
-        talk.child(talk::view(app, session, ground, tall)).child(ask::view(app, session, tall))
+        talk.child(talk::view(app, session, ground)).child(ask::view(app, session, tall))
     });
     let card = (ground.card > 0.0).then(|| {
         let card = col().key("card").w(ground.card).h_full().pt(ground.above).pb(BELOW);

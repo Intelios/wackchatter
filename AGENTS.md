@@ -72,6 +72,7 @@ The whole chat is one list, and it has to stay as fast as it is. Run `scroll_cos
 - `a_message_takes_the_room_it_did_in_3_x` holds every message to the height Chromium gave it.
 - **Nothing may come after the rows in the scrolling column.** A reply that is being written is the last row itself. With anything behind them, the end of the chat is not where the list thinks it is.
 - **A layer as large as the window costs an M1 two to three milliseconds a frame**, whatever is in it, because Rune draws everything on a Mac with one shader. The backdrop has a small one of its own (`backdrop/room.wgsl`). Think twice before adding another layer.
+- **One background becomes another by and by** (`Scenes` in `backdrop/room.rs`), with its dim and what moves over it. The picture is made and kept where it isn't seen too, or somebody who goes home would wait for it.
 - **Rain, snow and the rest have a shader of their own too** (`backdrop/weather.*`), behind the chat or in front of it. It asks for a picture only as often as what moves needs one, and for none while the window is out of sight or motion is reduced.
 
 ## The window
@@ -82,6 +83,7 @@ The whole chat is one list, and it has to stay as fast as it is. Run `scroll_cos
 - **What changes because of a click or a key slides and fades by itself.** Where 3.3 changed at once, say `instant_changes()`. Whatever has neighbours that come and go needs a key, or it is taken for another one and laid out and faded in anew.
 - **Either Rune slides something or we do, never both,** or it begins as far on the wrong side as it has to go. What `margin.rs` sets apart itself goes through `Margin::lands`.
 - **The top of the window is its title bar** (`bar()` in `main.rs`), because nothing else moves it or fills the screen on a double click. Whatever is laid over the top needs one of its own, as the margin has.
+- **Every page that isn't a chat has its ways out in words** at the ends of its top (`ways.rs`, and the Arena's own beside its tabs). An icon in a wing wasn't found.
 - It opens where and as large as it was left (`frame.rs`, `window.json` beside the library).
 - Of two values given to a `Live` for the same frame, only the last counts. To set something apart and then let it slide back, it has to be drawn apart first (`margin.rs`).
 - **What lies over the chat comes before it in the tree,** with a `paint_order` that puts it on top: macOS takes the first thing it finds under the pointer. It looks only inside of what holds a thing, so whatever holds buttons has to be as large as the room they take. Menus are laid out with what they hang from, so they stay last.
@@ -107,7 +109,7 @@ What there is while no chat is, and what the app opens on. The designer picked "
 - **One shade over a picture, never two.** Every layer costs the graphics chip as much as the strip is large: a second shade and a ground under each picture took a third of the frame. Run `home_cost` after changing a strip.
 - The gap before a strip belongs to it. Whoever goes along the line would point at nobody between any two otherwise, and all of them would close and open again.
 - The page has the colours of whoever is in front (`App::host`). Pointing at somebody else changes only their own strip.
-- The wings stay out wherever there is room beside the island. In a chat the first button is the way home, and ⇧⌘H is.
+- The wings stay out wherever there is room beside the island. In a chat the first button is the way home, and ⇧⌘H is everywhere.
 - What isn't built yet is there, dimmed, and says so. Take its `later` away in `home/foot.rs` once it is.
 - The Co-Creators' buttons lead to their sessions. A session that is written in elsewhere stands in the island beside the chats (`island/others.rs`).
 - **It never says that it is up to date** until something looks (step 11). The version stands at the bottom left, and what is said about updates goes beside it.
@@ -195,6 +197,7 @@ A model works on a card or a preset with its tools, and every edit shows at once
 
 - **The side chat** (`cocreator/side.rs`) is a request of its own without tools. What it sees is written down when it begins and never changes, or none of it would come from the cache. Its model has to be picked: it never takes the chat's.
 - **Examples:** a card goes into the conversation whole, once, and again only if somebody shows more of it or it was changed (`Known`). A preset is only named, and the model looks blocks up in it.
+- **Cards are picked for a session, presets for all of them.** Whatever is in `reference-presets`, and whichever of their own somebody added (`coCreator/referencePresets`), is there in every session about a preset. Nobody has to remember to attach it.
 - **What holds for all sessions** (`engine::workshop`, the settings under `coCreator`) holds for one that is open too, from its next request on, unless it has its own. Other instructions make a model read the whole conversation anew once, and the interface says so.
 - **The bench** tries a preset with its changes and without them. It is a chat like any other that is in no library, and no reply on it changes the draft.
 
@@ -204,6 +207,7 @@ A model works on a card or a preset with its tools, and every edit shows at once
 - **A text that is being written is drawn line by line** (`field::arriving`), so only its last line is laid out again for every word. In one piece it missed its frames. Measure with `session_cost`.
 - What changed is lit where it stands, and `Undo` stands beside it. Marks are only painted, so nothing moves when they go.
 - It has the app's lime and not a character's colours, as it is a place of its own like Home.
+- The list of sessions is about characters, presets or both, and offers to begin only what it is about. A session leads back to it as it was.
 
 ## Code
 

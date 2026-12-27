@@ -163,7 +163,7 @@ fn tally(changes: &Changes) -> String {
     ];
     let parts: Vec<String> = parts.into_iter().flatten().collect();
     match &parts[..] {
-        [] => "Nothing is changed".into(),
+        [] => "No changes".into(),
         [one] => format!("{} changed", capital(one)),
         [first @ .., last] => format!("{} and {last} changed", capital(&first.join(", "))),
     }
@@ -382,7 +382,7 @@ mod tests {
             settings: vec!["temperature"; settings],
             moved,
         };
-        assert_eq!(tally(&changes(0, 0, false)), "Nothing is changed");
+        assert_eq!(tally(&changes(0, 0, false)), "No changes");
         assert_eq!(tally(&changes(0, 1, false)), "A setting changed");
         assert_eq!(tally(&changes(2, 1, false)), "2 blocks and a setting changed");
         assert_eq!(tally(&changes(1, 3, true)), "1 block, 3 settings and the order changed");

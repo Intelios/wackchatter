@@ -28,6 +28,8 @@ impl PartialEq for Wanted {
 /// A picture to be stretched over the window, with nothing in it when there is none.
 #[derive(Debug, Default)]
 pub struct Softened {
+    /// Which picture it was made from. The same one is only made anew for another window or another blur.
+    pub of: Option<(u64, u64)>,
     pub size: (u32, u32),
     /// Red, green, blue and how solid it is, the first three already less by the last.
     pub pixels: Vec<u8>,
@@ -92,7 +94,8 @@ impl Wanted {
                 out.extend([r, g, b, cover_x[x] * cover_y[y]].map(|channel| (channel * 255.0 + 0.5) as u8));
             }
         }
-        Softened { size: (across as u32, down as u32), pixels: out }
+        let of = self.picture.as_ref().map(Pixels::signature);
+        Softened { of, size: (across as u32, down as u32), pixels: out }
     }
 }
 

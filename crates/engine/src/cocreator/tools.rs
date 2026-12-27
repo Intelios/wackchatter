@@ -320,7 +320,7 @@ pub(super) fn reference<'a>(bench: &Bench<'a>, asked: &str, kind: &str) -> Resul
     }
     let names: Vec<String> = bench.references.iter().map(|reference| format!("“{}”", reference.name)).collect();
     Err(match &names[..] {
-        [] => format!("The user hasn't picked any {kind}s for this session."),
+        [] => format!("There are no {kind}s."),
         names => format!("There is no {kind} called “{asked}”. There are {}.", names.join(", ")),
     })
 }

@@ -107,7 +107,7 @@ fn note(app: &App, session: &Session, wide: bool) -> String {
     let is_card = session.kind == Kind::Card;
     match (&session.file, many) {
         (Some(_), 0) if session.saved => "Everything is in your library.".into(),
-        (Some(_), 0) => "Nothing is changed yet.".into(),
+        (Some(_), 0) => "No changes yet.".into(),
         _ if session.live.is_some() && many > 0 && wide => {
             format!("{count} so far. You can undo one while it writes.")
         }

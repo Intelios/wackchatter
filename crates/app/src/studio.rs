@@ -193,7 +193,7 @@ impl App {
     }
 
     /// The chat somebody left for this, while there is one.
-    fn studio_came_from(&self) -> Option<String> {
+    pub fn studio_came_from(&self) -> Option<String> {
         let from = self.studio.from.as_ref()?;
         self.view.chats.iter().any(|line| line.chat.id == *from).then(|| from.clone())
     }
@@ -450,71 +450,6 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
         _ => desk::view(app, cx).key("every card"),
     };
     col().w_full().h_full().pt(ABOVE).child(page)
-}
-
-/// How wide the ways out are, on either side of the island.
-pub fn ways_out(app: &App) -> [f32; 2] {
-    let on_card = app.crafted().is_some();
-    let words = has_words(app);
-    let wide = |label: &str| if words { 31.0 + 7.4 * label.len() as f32 } else { WAY };
-    let (left, right) = labels(app, on_card);
-    [wide(left), right.map_or(0.0, wide)]
-}
-
-/// How tall a way out is, and how wide without its words.
-const WAY: f32 = 36.0;
-
-fn has_words(app: &App) -> bool {
-    app.window.get() >= 1_000.0
-}
-
-fn labels(app: &App, on_card: bool) -> (&'static str, Option<&'static str>) {
-    let back = if app.studio_came_from().is_some() { "Back to chat" } else { "Home" };
-    if on_card { ("Library", Some(back)) } else { (back, None) }
-}
-
-/// The ways out, at the top of the window. They come before the island in the tree, whose strip is as
-/// wide as the window: macOS would find that under the pointer, and nothing in it.
-pub fn ways(app: &App) -> Vec<El> {
-    if !app.is_crafting() {
-        return Vec::new();
-    }
-    let theme = &app.look.theme;
-    let on_card = app.crafted().is_some();
-    let one = |sign: &'static Icon, label: &'static str, goes: fn(&mut App, &mut Tx)| {
-        let words = has_words(app);
-        let way = row()
-            .key(format!("way {label}"))
-            .h(WAY)
-            .items_center()
-            .gap(7.0)
-            .radius(WAY / 2.0)
-            .hover_group()
-            .hover_fill(theme.hover)
-            .hover_motion(QUICK, QUICK)
-            .cursor(Cursor::Pointer)
-            .label_static(label)
-            .on_press(goes)
-            .child(icon(sign, icons::SMALL, theme.muted).group_color(theme.text));
-        if words {
-            let label = text(label).font(body(13.5, 400.0)).color(theme.muted).group_color(theme.text).nowrap();
-            way.pl(10.0).pr(14.0).child(label)
-        } else {
-            way.w(WAY).justify_center().help(label)
-        }
-    };
-    let (left, right) = labels(app, on_card);
-    let [before, after] = app.stand().ends();
-    let left = if on_card {
-        one(&icons::CHEVRON_LEFT, left, |app, _| app.take_card(None))
-    } else {
-        one(&icons::CHEVRON_LEFT, left, App::leave_for_chat)
-    };
-    let right = right.map(|label| one(&icons::HOME, label, App::leave_for_chat));
-    const TOP: f32 = (ABOVE - WAY) / 2.0;
-    let left = left.pin(Some(before), Some(TOP), None, None).paint_order(1);
-    let right = right.map(|right| right.pin(None, Some(TOP), Some(after), None).paint_order(1));
-    std::iter::once(left).chain(right).collect()
 }
 
 /// The pill that does what the page is about.

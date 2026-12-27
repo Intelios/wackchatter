@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use rune::{Align, Anim, Cursor, El, FileDialogOptions, TextEdit, Tx, col, el, row, text};
-use serde_json::{Value, json};
+use serde_json::json;
 use wackchatter_engine::cocreator::Kind;
 use wackchatter_engine::session::{Session, Talk};
 use wackchatter_engine::workshop::{Example, ExampleSet, PARTS, switched};
@@ -35,9 +35,9 @@ pub struct State {
     sets: bool,
 }
 
-/// What was picked, to be changed.
+/// The cards that were picked, to be changed.
 struct Picked {
-    ids: Vec<(String, bool)>,
+    ids: Vec<String>,
     parts: Vec<&'static str>,
 }
 
@@ -62,25 +62,22 @@ impl App {
 
     fn learn(&mut self, change: impl FnOnce(&mut Picked)) {
         let Some(session) = self.session().cloned() else { return };
-        let ids = session.examples.picked.iter().map(|one| (one.id.to_string(), one.kept)).collect();
+        let ids = session.examples.picked.iter().map(|one| one.id.to_string()).collect();
         let mut picked = Picked { ids, parts: session.examples.parts.clone() };
         change(&mut picked);
-        let named = |kept: bool| -> Vec<&String> {
-            picked.ids.iter().filter(|(_, is_kept)| *is_kept == kept).map(|(id, _)| id).collect()
-        };
-        let to = match session.kind {
-            Kind::Card => json!({ "cards": named(false), "fields": switched(&picked.parts) }),
-            Kind::Preset if picked.ids.is_empty() => Value::Null,
-            Kind::Preset => json!({ "presets": named(false), "kept": named(true) }),
-        };
+        let to = json!({ "cards": picked.ids, "fields": switched(&picked.parts) });
         self.work(Work::Set { what: "examples".into(), to });
     }
 
-    fn learn_from(&mut self, id: String, kept: bool) {
+    /// Has it learn from one more. A card is for this session, and a preset for every one about a preset.
+    fn learn_from(&mut self, id: String) {
         controls::refill(&mut self.cocreator.learn.seek, "");
+        if self.session().is_some_and(|session| session.kind == Kind::Preset) {
+            return self.send(Command::Sessions(Sit::Learn(id, true)));
+        }
         self.learn(|picked| {
-            if !picked.ids.contains(&(id.clone(), kept)) {
-                picked.ids.push((id, kept));
+            if !picked.ids.contains(&id) {
+                picked.ids.push(id);
             }
         });
     }
@@ -167,7 +164,7 @@ fn sign(theme: &Theme) -> El {
 }
 
 /// Something that was picked.
-fn chosen(session: &Session, one: &Example, theme: &Theme) -> El {
+fn chosen(app: &App, session: &Session, one: &Example, theme: &Theme) -> El {
     let picture = match session.kind {
         Kind::Card => tile(theme, &one.who, 30.0, 9.0, 13.0),
         Kind::Preset => sign(theme),
@@ -175,13 +172,16 @@ fn chosen(session: &Session, one: &Example, theme: &Theme) -> El {
     let about = match (one.tokens, session.kind) {
         (None, _) => Some("Not there any more".to_owned()),
         (Some(count), Kind::Card) => Some(tokens(count)),
-        _ => None,
+        _ => (!one.kept).then(|| "One of yours".to_owned()),
     };
-    let (id, kept) = (one.id.to_string(), one.kept);
+    let (id, kind) = (one.id.to_string(), session.kind);
     let off = act(&icons::CLOSE, "Don’t learn from this", None, theme);
-    let off = off.on_press(move |app: &mut App, _: &mut Tx| {
-        app.learn(|picked| picked.ids.retain(|(other, is_kept)| *other != id || *is_kept != kept));
+    let off = off.on_press(move |app: &mut App, _: &mut Tx| match kind {
+        Kind::Card => app.learn(|picked| picked.ids.retain(|other| *other != id)),
+        Kind::Preset => app.send(Command::Sessions(Sit::Learn(id.clone(), false))),
     });
+    // One that is only there to learn from is nowhere else, so taking it out deletes it.
+    let off = if one.kept { throws(app, &one.id, theme) } else { off };
     let whole = line(format!("learns from {}", one.id), &one.who.name, picture, about, theme).pr(3.0);
     whole.fill(theme.raised).child(off)
 }
@@ -209,15 +209,16 @@ pub fn sheet(app: &App, session: &Session, tall: f32) -> El {
     let about = if is_card {
         "The Co-Creator reads them whole, for how they are written and not for what is in them."
     } else {
-        "The Co-Creator can look things up in them, a block at a time. It never changes them."
+        "Whatever you add here is there in every session about a preset. The Co-Creator looks things up in it when it \
+         needs to, and never changes it."
     };
-    let about = (examples.picked.is_empty()).then(|| hint(about, theme).key("about").px(4.0));
+    let about = (examples.picked.is_empty() || !is_card).then(|| hint(about, theme).key("about").px(4.0));
     let picked = (!examples.picked.is_empty()).then(|| {
-        let picked = examples.picked.iter().map(|one| chosen(session, one, theme));
-        col()
-            .key("what was picked")
-            .w_full()
-            .child(scrolls(col().key("picked").w_full().max_h(180.0).gap(4.0).children(picked), theme))
+        let picked = examples.picked.iter().map(|one| chosen(app, session, one, theme));
+        col().key("what was picked").w_full().child(scrolls(
+            col().key("picked").w_full().max_h(if is_card { 180.0 } else { 226.0 }).gap(4.0).children(picked),
+            theme,
+        ))
     });
     // The lists scroll by themselves, and in a very low window all of it does.
     let all =
@@ -234,13 +235,13 @@ pub fn sheet(app: &App, session: &Session, tall: f32) -> El {
 }
 
 /// A list to pick from, with a field over it.
-fn picks(app: &App, hint: &'static str, found: Vec<El>, first: Option<(String, bool)>, more: Option<String>) -> El {
+fn picks(app: &App, hint: &'static str, found: Vec<El>, first: Option<String>, more: Option<String>) -> El {
     let theme = &app.look.theme;
     let field = seek(&app.cocreator.learn.seek, SEEK, hint, format!("{hint} …"), theme)
         .on_edit(|app: &mut App| &mut app.cocreator.learn.seek)
         .on_submit(move |app: &mut App, _: &mut Tx| {
-            if let Some((id, kept)) = first.clone() {
-                app.learn_from(id, kept);
+            if let Some(id) = first.clone() {
+                app.learn_from(id);
             }
         });
     let nothing = app.cocreator.learn.seek.text.trim().is_empty();
@@ -252,12 +253,12 @@ fn picks(app: &App, hint: &'static str, found: Vec<El>, first: Option<(String, b
     whole.child(row().w_full().child(sought(field, theme))).child(scrolls(list, theme))
 }
 
-fn takes(line: El, id: String, kept: bool, theme: &Theme) -> El {
+fn takes(line: El, id: String, theme: &Theme) -> El {
     line.cursor(Cursor::Pointer)
         .hover_fill(theme.hover)
         .hover_motion(Anim::INSTANT, Anim::INSTANT)
         .hover_group()
-        .on_press(move |app: &mut App, _: &mut Tx| app.learn_from(id.clone(), kept))
+        .on_press(move |app: &mut App, _: &mut Tx| app.learn_from(id.clone()))
 }
 
 fn cards(app: &App, session: &Session) -> El {
@@ -272,11 +273,11 @@ fn cards(app: &App, session: &Session) -> El {
     let mut found: Vec<&Arc<Person>> = app.view.people.iter().filter(free).collect();
     let more = found.len().saturating_sub(MOST);
     found.truncate(MOST);
-    let first = found.first().map(|person| (person.card.to_string(), false));
+    let first = found.first().map(|person| person.card.to_string());
     let rows = found.iter().map(|person| {
         let picture = tile(theme, &person.who, 30.0, 9.0, 13.0);
         let line = line(format!("could learn from {}", person.card), &person.who.name, picture, None, theme);
-        takes(line.label(person.who.name.clone()), person.card.to_string(), false, theme)
+        takes(line.label(person.who.name.clone()), person.card.to_string(), theme)
     });
     let rows = rows.collect();
     let more = (more > 0).then(|| format!("{} more. Type a name to find them.", grouped(more as u64)));
@@ -286,24 +287,19 @@ fn cards(app: &App, session: &Session) -> El {
 fn presets(app: &App, session: &Session) -> El {
     let theme = &app.look.theme;
     let looks_for = app.cocreator.learn.seek.text.trim().to_lowercase();
-    let own =
-        app.view.bench.names.iter().filter(|name| session.file.as_deref() != Some(name)).map(|name| (name, false));
-    let kept = app.view.desk.workshop.kept.iter().map(|name| (name, true));
-    let free = |(name, kept): &(&String, bool)| {
-        !session.examples.picked.iter().any(|one| *one.id == ***name && one.kept == *kept)
+    let free = |name: &&String| {
+        session.file.as_deref() != Some(name)
+            && !session.examples.picked.iter().any(|one| *one.id == ***name && !one.kept)
             && name.to_lowercase().contains(&looks_for)
     };
-    let found: Vec<(&String, bool)> = own.chain(kept).filter(free).collect();
-    let first = found.first().map(|(name, kept)| ((*name).clone(), *kept));
-    let rows = found.iter().map(|(name, kept)| {
-        let about = kept.then(|| "Only to learn from".to_owned());
-        let key = format!("could learn from {name}{}", if *kept { ", kept" } else { "" });
-        let line = line(key, name, sign(theme), about, theme).label((*name).clone());
-        let line = takes(line, (*name).clone(), *kept, theme);
-        if *kept { line.pr(3.0).child(throws(app, name, theme)) } else { line }
+    let found: Vec<&String> = app.view.bench.names.iter().filter(free).collect();
+    let first = found.first().map(|name| (*name).clone());
+    let rows = found.iter().map(|name| {
+        let line = line(format!("could learn from {name}"), name, sign(theme), None, theme).label((*name).clone());
+        takes(line, (*name).clone(), theme)
     });
     let rows = rows.collect();
-    picks(app, "Add a preset", rows, first, None)
+    picks(app, "Add one of your presets", rows, first, None)
 }
 
 /// Deletes a preset that was only there to learn from.
@@ -422,7 +418,7 @@ fn sets_page(app: &App, session: &Session) -> Vec<El> {
             .on_press(move |app: &mut App, _: &mut Tx| {
                 app.cocreator.learn.sets = false;
                 app.learn(|picked| {
-                    picked.ids = uses.cards.iter().map(|card| (card.clone(), false)).collect();
+                    picked.ids.clone_from(&uses.cards);
                     picked.parts.clone_from(&uses.parts);
                 });
             });

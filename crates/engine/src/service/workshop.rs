@@ -69,6 +69,28 @@ impl super::chats::Stocked {
         Some(Reference { draft: Draft::of_preset(&preset.ok()??), name: name.to_owned() })
     }
 
+    /// The person's own presets that every session about one has to learn from.
+    fn own_references(&self) -> Vec<&str> {
+        let names = self.co_creators().and_then(|all| all.get("referencePresets")).and_then(Value::as_array);
+        names.into_iter().flatten().filter_map(Value::as_str).collect()
+    }
+
+    /// The presets a session has to learn from, and whether each is only there for that. Nobody has to remember
+    /// to give it any: whatever was added once is there in all of them.
+    fn preset_names(&self, desk: &Desk) -> Vec<(String, bool)> {
+        let kept = self.shelf.library.reference_presets().unwrap_or_default().into_iter().map(|name| (name, true));
+        // A session could have some of its own for a while.
+        let own = self.own_references().into_iter().chain(named(desk, "presets"));
+        let mut all: Vec<(String, bool)> = Vec::new();
+        for one in kept.chain(own.map(|name| (name.to_owned(), false))) {
+            // A preset has nothing to learn from itself.
+            if !all.contains(&one) && (one.1 || desk.file() != Some(&*one.0)) {
+                all.push(one);
+            }
+        }
+        all
+    }
+
     /// What a session has to learn from. What isn't there any more is left out.
     pub(super) fn references(&self, desk: &Desk) -> Vec<Reference> {
         let mut all: Vec<Reference> = match desk.kind() {
@@ -77,8 +99,8 @@ impl super::chats::Stocked {
                 named(desk, "cards").filter_map(|card| self.example_card(card, &parts)).collect()
             }
             Kind::Preset => {
-                let of = |list, kept| named(desk, list).filter_map(move |name| self.example_preset(name, kept));
-                of("presets", false).chain(of("kept", true)).collect()
+                let names = self.preset_names(desk);
+                names.iter().filter_map(|(name, kept)| self.example_preset(name, *kept)).collect()
             }
         };
         // The model asks for them by name.
@@ -119,8 +141,7 @@ impl super::chats::Stocked {
                     who: nobody(name),
                     tokens: self.example_preset(name, kept).map(|_| 0),
                 };
-                let own = named(desk, "presets").map(|name| one(name, false));
-                own.chain(named(desk, "kept").map(|name| one(name, true))).collect()
+                self.preset_names(desk).iter().map(|(name, kept)| one(name, *kept)).collect()
             }
         };
         Examples { tokens: picked.iter().filter_map(|one| one.tokens).sum(), picked: picked.into(), parts }
@@ -147,17 +168,29 @@ impl Service {
         self.put("coCreator/quickCommands", snippets::edit(all.as_ref(), Of::Commands, edit));
     }
 
+    /// Has every session about a preset learn from this one of the person's own, or not any more.
+    pub(super) fn learn_from(&mut self, name: &str, on: bool) {
+        let Some(stock) = &self.stock else { return };
+        let mut names = stock.own_references();
+        names.retain(|other| *other != name);
+        names.extend(on.then_some(name));
+        let names = Value::from(names);
+        for sitting in &mut self.sittings {
+            sitting.forget_examples();
+            if !on {
+                sitting.put_away(name);
+            }
+        }
+        self.put("coCreator/referencePresets", names);
+    }
+
     /// Takes a file along as a preset that is only there to learn from.
     pub(super) fn keep_reference(&mut self, file: &Path) -> library::Result<()> {
         let Some(stock) = &self.stock else { return Ok(()) };
         let name = file.file_stem().unwrap_or_default().to_string_lossy().into_owned();
         match std::fs::read_to_string(file) {
             Ok(text) => match stock.shelf.library.add_reference_preset(&name, &text)? {
-                Some(name) => {
-                    if let Some(at) = self.seated.clone().and_then(|id| self.sitting(&id)) {
-                        self.sittings[at].learn_from("kept", &name);
-                    }
-                }
+                Some(_) => self.sittings.iter_mut().for_each(|sitting| sitting.forget_examples()),
                 None => self.refuse("This file doesn't hold a preset."),
             },
             Err(why) => self.refuse(&format!("This file can't be read: {why}")),

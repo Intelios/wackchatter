@@ -664,10 +664,26 @@ fn a_preset_can_be_kept_only_to_learn_from() {
     asked.say("Yes.");
     asked.end("stop");
     room.until(|session| session.live.is_none());
-
     room.sit(Sit::Keep(write("Not one.json", "[1]")));
     assert!(room.view().desk.workshop.kept.len() == 1);
+
+    // Nobody has to give it to the next session, and one of the library's own is there in all of them as well.
+    let ids = |session: &Session| session.examples.picked.iter().map(|one| one.id.to_string()).collect::<Vec<_>>();
+    std::fs::write(room.desk.root().join("presets/Short.json"), preset).unwrap();
+    room.sit(Sit::Preset("Short".into()));
+    assert_eq!(ids(&room.until(|session| session.file.as_deref() == Some("Short"))), ["Night Owl"]);
+    room.sit(Sit::Learn(sample::LONG_EVENINGS.into(), true));
+    room.until(|session| ids(session) == ["Night Owl", sample::LONG_EVENINGS]);
+    room.work(Work::Say("Look around.".into()));
+    let asked = room.desk.provider.asked();
+    let reads = format!("read_reference reads: “Night Owl”, “{}”.", sample::LONG_EVENINGS);
+    assert!(asked.body.to_string().contains(&reads));
+    asked.end("stop");
+    room.until(|session| session.live.is_none());
+    room.sit(Sit::Preset(sample::LONG_EVENINGS.into()));
+    room.until(|session| session.file.as_deref() == Some(sample::LONG_EVENINGS) && ids(session) == ["Night Owl"]);
+
     room.sit(Sit::Drop("Night Owl".into()));
     assert!(room.view().desk.workshop.kept.is_empty());
-    assert_eq!(room.session().examples.picked[0].tokens, None, "it was picked, and is gone");
+    room.until(|session| session.examples.picked.is_empty());
 }

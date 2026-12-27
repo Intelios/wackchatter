@@ -131,6 +131,8 @@ pub struct Stand {
     room: f32,
     /// How far the wings reach out on either side.
     wings: [f32; 2],
+    /// What else stands there.
+    taken: [f32; 2],
 }
 
 impl Stand {
@@ -141,13 +143,18 @@ impl Stand {
 
     /// Whether the wings have room beside something this wide.
     fn seats(&self, wide: f32) -> bool {
-        self.clear + self.wings[0] + wide + self.wings[1] + EDGE <= self.window
+        let [before, after] = self.beside();
+        self.clear + before + wide + after + EDGE <= self.window
+    }
+
+    fn beside(&self) -> [f32; 2] {
+        [0, 1].map(|side| self.wings[side] + self.taken[side])
     }
 
     /// How far beside the middle of the chat something this wide stands. The wings have their room
     /// whether they are out or not: whatever is under the pointer never moves because of them.
     fn aside(&self, wide: f32) -> f32 {
-        let [before, after] = if self.seats(wide) { self.wings } else { [0.0; 2] };
+        let [before, after] = if self.seats(wide) { self.beside() } else { self.taken };
         let middle = self.left + (self.room - wide) / 2.0;
         middle.min(self.window - EDGE - after - wide).max(self.clear + before) - middle
     }
@@ -370,7 +377,14 @@ impl App {
     pub fn stand(&self) -> Stand {
         let window = self.window.get();
         let (left, room) = self.margin.room(window);
-        Stand { window, clear: CLEAR / self.zoomed.get(), left, room, wings: wings::reach(self) }
+        Stand {
+            window,
+            clear: CLEAR / self.zoomed.get(),
+            left,
+            room,
+            wings: wings::reach(self),
+            taken: wings::taken(self),
+        }
     }
 
     /// Opens it on something, whatever it was open on before.

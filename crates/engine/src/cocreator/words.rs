@@ -55,7 +55,7 @@ pub(super) fn note(text: &str) -> String {
     format!("<app-note>\n{text}\n</app-note>")
 }
 
-/// What the person picked to learn from. Example cards are shown right away and whole: they are there
+/// What there is to learn from: the cards the person picked, or the presets they keep for it. Example cards are shown right away and whole: they are there
 /// to be read, and fetching each would take a request. Of a preset a model needs a block here and
 /// there, so it is named, and read a block at a time.
 pub(super) fn picked(kind: Kind, references: &[&Reference]) -> Option<String> {
@@ -74,7 +74,7 @@ pub(super) fn picked(kind: Kind, references: &[&Reference]) -> Option<String> {
         }
         Kind::Preset => {
             let name = |preset: &Reference| format!("“{}”", preset.name);
-            format!("The user picked these reference presets, which read_reference reads: {}.", each(&name, ", "))
+            format!("The user keeps these presets to learn from, which read_reference reads: {}.", each(&name, ", "))
         }
     })
 }

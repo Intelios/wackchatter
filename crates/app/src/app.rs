@@ -140,6 +140,7 @@ pub mod timers {
     pub const MARGIN: WakeKey = WakeKey::new(9);
     pub const WEATHER: WakeKey = WakeKey::new(10);
     pub const ARENA: WakeKey = WakeKey::new(11);
+    pub const LEAVES: WakeKey = WakeKey::new(12);
 }
 
 impl App {
@@ -283,7 +284,7 @@ impl App {
         self.show_new_folder(tx);
         self.follow_entry(tx);
         self.move_margin(tx);
-        self.move_weather(tx);
+        changed |= self.move_weather(tx);
         self.move_arena(tx);
         self.follow_round(tx);
         self.backdrop.poll() || changed

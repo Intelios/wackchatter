@@ -84,7 +84,7 @@ fn goes_apart(session: &Session) -> bool {
     session.live.is_some() && !matches!(session.talk.last(), Some(Talk::Them(_)))
 }
 
-pub fn view(app: &App, session: &Arc<Session>, ground: Ground, tall: f32) -> El {
+pub fn view(app: &App, session: &Arc<Session>, ground: Ground) -> El {
     let theme = &app.look.theme;
     let (width, above) = (ground.talk, ground.above);
     if session.talk.is_empty() && session.live.is_none() {
@@ -101,8 +101,6 @@ pub fn view(app: &App, session: &Arc<Session>, ground: Ground, tall: f32) -> El 
         .virtual_fill(VirtualFill::Lazy)
         .virtual_overscan(0.5, 0.25);
     let bar = ScrollBarStyle::neutral(true).thumb(theme.line_strong).thumb_hover(theme.faint);
-    // A short one stands over the composer, as in a chat that has only begun.
-    let room = tall * 0.25;
     col()
         .key(page(session))
         .w_full()
@@ -112,7 +110,6 @@ pub fn view(app: &App, session: &Arc<Session>, ground: Ground, tall: f32) -> El 
         .pt(VEIL)
         .pb(APART)
         .scroll(ScrollSpec { stick_bottom: true })
-        .child(el().grow(1.0).max_h(room))
         .child(list)
         .scroll_bar_styled(bar)
         .clip_fade_linear(0.0, VEIL, 0.0, FADE)

@@ -12,6 +12,7 @@ use rune::wgpu::*;
 use wackchatter_engine::Effect;
 use wackchatter_story::random::Random;
 
+use super::{FADE, SAMPLES};
 use crate::app::App;
 
 /// How far beyond its place something goes before it comes back in on the other side.
@@ -131,6 +132,9 @@ struct Field {
     /// How long it has been going, and how much of that nothing has moved for yet.
     time: f32,
     since: f32,
+    /// How much of it is seen, on its way to all or nothing.
+    seen: f32,
+    leaves: bool,
 }
 
 fn between(random: &mut Random, [from, to]: [f32; 2]) -> f32 {
@@ -189,7 +193,17 @@ impl Field {
             speck
         };
         let specks = (0..kind.count).map(speck).collect();
-        Self { place, effect, size, round, specks, time: 0.0, since: 0.0 }
+        // A small one in the settings is there at once.
+        let seen = if place < SAMPLES { 0.0 } else { 1.0 };
+        Self { place, effect, size, round, specks, time: 0.0, since: 0.0, seen, leaves: false }
+    }
+
+    /// Has more of it be seen, or less.
+    fn fade(&mut self, seconds: f32) -> bool {
+        let before = self.seen;
+        let step = if self.leaves { -seconds } else { seconds } / FADE;
+        self.seen = (self.seen + step).clamp(0.0, 1.0);
+        self.seen != before
     }
 
     /// Lets some time pass, and says whether anything moved.
@@ -250,7 +264,7 @@ impl Field {
         let mut speck = |middle: [f32; 2], reach: [f32; 2], along: f32, what: f32, color: u32, alpha: f32| {
             let part = |shift: u32| (color >> shift & 0xff) as f32 / 255.0;
             numbers.extend([middle[0], middle[1], reach[0], reach[1], along.cos(), along.sin()]);
-            numbers.extend([wide, tall, self.round, what, part(16), part(8), part(0), alpha]);
+            numbers.extend([wide, tall, self.round, what, part(16), part(8), part(0), alpha * self.seen]);
         };
         const ROUND: f32 = 0.0;
         const GLOW: f32 = 1.0;
@@ -296,10 +310,11 @@ struct Gpu {
     numbers: Buffer,
 }
 
-/// What an effect says of itself to be drawn: which one it is, and how round its place is.
-pub fn told(effect: Effect, round: f32) -> [f32; 4] {
+/// What an effect says of itself to be drawn: which one it is, how round its place is, and whether it is on its way
+/// out.
+pub fn told(effect: Effect, round: f32, leaves: bool) -> [f32; 4] {
     let which = Effect::ALL.iter().position(|one| *one == effect).unwrap_or(0);
-    [which as f32, round, 0.0, 0.0]
+    [which as f32, round, f32::from(u8::from(leaves)), 0.0]
 }
 
 impl Weather {
@@ -318,7 +333,8 @@ impl Weather {
                 Some(field) if field.effect == effect => {
                     // Another size is no gust of wind: whatever is in it stays where it is.
                     changed |= field.size != size;
-                    (field.size, field.round) = (size, round);
+                    (field.size, field.round, field.leaves) = (size, round, slot.data[2] > 0.0);
+                    changed |= field.fade(seconds);
                     changed |= field.go_on(seconds, &mut self.random);
                 }
                 other => {
@@ -449,6 +465,16 @@ mod tests {
                 assert!(kind(effect).size[0] <= speck.size && speck.size <= kind(effect).size[1]);
             }
         }
+    }
+
+    #[test]
+    fn it_comes_and_goes_by_and_by() {
+        let mut field = Field::new(3, Effect::Snow, [300.0, 200.0], 0.0, &mut Random::seeded(4));
+        assert_eq!(field.seen, 0.0);
+        assert!(field.fade(FADE / 2.0) && field.seen == 0.5);
+        field.leaves = true;
+        assert!(field.fade(FADE) && field.seen == 0.0 && !field.fade(FADE));
+        assert_eq!(Field::new(SAMPLES, Effect::Snow, [9.0, 9.0], 0.0, &mut Random::seeded(4)).seen, 1.0);
     }
 
     #[test]

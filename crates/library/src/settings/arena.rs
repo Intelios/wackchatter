@@ -173,10 +173,21 @@ impl Settings {
         let mut changed = false;
         for key in ["coCreator", KEY] {
             let Some(Value::Object(mut all)) = self.get(key).cloned() else { continue };
-            if all.get("presetId").and_then(Value::as_str) == Some(from) {
+            let mut moved = all.get("presetId").and_then(Value::as_str) == Some(from);
+            if moved {
                 all.insert("presetId".into(), json!(to));
-                changed |= self.set(key, all);
             }
+            // The ones to learn from.
+            if let Some(names) = all.get_mut("referencePresets").and_then(Value::as_array_mut)
+                && let Some(at) = names.iter().position(|name| name == from)
+            {
+                match to {
+                    Some(to) => names[at] = to.into(),
+                    None => _ = names.remove(at),
+                }
+                moved = true;
+            }
+            changed |= moved && self.set(key, all);
         }
         changed
     }
@@ -229,6 +240,11 @@ mod tests {
         assert!(settings.set_arena(&arena) && settings.follow_preset("Old", Some("New")));
         assert_eq!(settings.arena().preset.as_deref(), Some("New"));
         assert!(!settings.follow_preset("Old", None) && settings.follow_preset("New", None));
+        settings.set("coCreator", json!({ "referencePresets": ["Old", "Other"] }));
+        assert!(settings.follow_preset("Old", Some("New")));
+        assert_eq!(settings.get("coCreator").unwrap()["referencePresets"], json!(["New", "Other"]));
+        assert!(settings.follow_preset("Other", None));
+        assert_eq!(settings.get("coCreator").unwrap()["referencePresets"], json!(["New"]));
         assert_eq!(settings.arena().preset, None);
     }
 }

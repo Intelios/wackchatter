@@ -207,6 +207,7 @@ impl Service {
 
     /// Whatever goes by a preset of its own is told what that is called now, or that it is gone.
     fn preset_gone(&mut self, from: &str, to: Option<&str>) {
+        self.sittings.iter_mut().for_each(|sitting| sitting.forget_examples());
         if let Some(stock) = &mut self.stock
             && stock.shelf.settings.follow_preset(from, to)
         {

@@ -376,7 +376,6 @@ pub fn write(root: &Path) -> Result<()> {
             folder.write(&folder.side(), &side).map_err(|why| why.to_string())?;
         }
         if kind == Kind::Preset {
-            desk.set("examples", json!({ "kept": ["Night Owl"] }))?;
             let bench = bench(&library, &desk)?;
             folder.write(&folder.tests(), &bench).map_err(|why| why.to_string())?;
         }
