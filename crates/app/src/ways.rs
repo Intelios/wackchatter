@@ -10,8 +10,12 @@ use crate::theme::body;
 
 /// How tall one is, and how wide without its words.
 pub const WAY: f32 = 36.0;
-/// How far down they stand, in the middle of the island beside them.
-const TOP: f32 = 19.0;
+
+/// How far down they stand: on one line with the Mac's own buttons, which stay where they are however large
+/// everything else is.
+pub fn top(app: &App) -> f32 {
+    (crate::BAR / 2.0 / app.zoomed.get() - WAY / 2.0).max(0.0)
+}
 
 struct Way {
     sign: &'static Icon,
@@ -72,9 +76,9 @@ pub fn view(app: &App) -> impl Iterator<Item = El> {
             way.w(WAY).justify_center().help(label)
         }
     };
-    let [before, after] = app.stand().ends();
+    let ([before, after], top) = (app.stand().ends(), Some(top(app)));
     let [left, right] = of(app).map(|way| way.map(one));
-    let left = left.map(|left| left.pin(Some(before), Some(TOP), None, None).paint_order(1));
-    let right = right.map(|right| right.pin(None, Some(TOP), Some(after), None).paint_order(1));
+    let left = left.map(|left| left.pin(Some(before), top, None, None).paint_order(1));
+    let right = right.map(|right| right.pin(None, top, Some(after), None).paint_order(1));
     left.into_iter().chain(right)
 }

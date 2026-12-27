@@ -29,6 +29,7 @@ use crate::choice::{Choices, opens};
 use crate::controls::QUICK;
 use crate::icons::{self, icon};
 use crate::theme::{Theme, body, mono};
+use crate::ways::WAY;
 
 pub use self::people::over;
 #[cfg(any(debug_assertions, test))]
@@ -36,8 +37,6 @@ pub use self::setup::cuts;
 
 /// Everything over the page: the island, and the tabs beside it.
 const ABOVE: f32 = 74.0;
-/// How tall the way back and a tab are.
-const WAY: f32 = 36.0;
 /// From how much room on the way back says where it leads, and from how much on the tabs stand side by side.
 const WORDS: f32 = 1_228.0;
 const TABS: f32 = 940.0;
@@ -397,7 +396,7 @@ pub fn ways(app: &App) -> Option<El> {
     let whole = row()
         .items_center()
         .gap(2.0)
-        .pin(Some(app.stand().ends()[0]), Some((ABOVE - WAY) / 2.0), None, None)
+        .pin(Some(app.stand().ends()[0]), Some(crate::ways::top(app)), None, None)
         .paint_order(1)
         .child(back);
     Some(if ways == Ways::One {

@@ -25,7 +25,7 @@ fn at_home() -> Real {
 }
 
 impl Real {
-    fn rect(&self, key: &str) -> [f32; 4] {
+    pub fn rect(&self, key: &str) -> [f32; 4] {
         let elements = self.window.elements();
         let found = elements.iter().find(|one| one.path.rsplit('/').next() == Some(key));
         found.unwrap_or_else(|| panic!("no {key}")).rect

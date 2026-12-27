@@ -83,7 +83,7 @@ The whole chat is one list, and it has to stay as fast as it is. Run `scroll_cos
 - **What changes because of a click or a key slides and fades by itself.** Where 3.3 changed at once, say `instant_changes()`. Whatever has neighbours that come and go needs a key, or it is taken for another one and laid out and faded in anew.
 - **Either Rune slides something or we do, never both,** or it begins as far on the wrong side as it has to go. What `margin.rs` sets apart itself goes through `Margin::lands`.
 - **The top of the window is its title bar** (`bar()` in `main.rs`), because nothing else moves it or fills the screen on a double click. Whatever is laid over the top needs one of its own, as the margin has.
-- **Every page that isn't a chat has its ways out in words** at the ends of its top (`ways.rs`, and the Arena's own beside its tabs). An icon in a wing wasn't found.
+- **Every page that isn't a chat has its ways out in words** at the ends of its top (`ways.rs`, and the Arena's own beside its tabs), on one line with the Mac's buttons. An icon in a wing wasn't found.
 - It opens where and as large as it was left (`frame.rs`, `window.json` beside the library).
 - Of two values given to a `Live` for the same frame, only the last counts. To set something apart and then let it slide back, it has to be drawn apart first (`margin.rs`).
 - **What lies over the chat comes before it in the tree,** with a `paint_order` that puts it on top: macOS takes the first thing it finds under the pointer. It looks only inside of what holds a thing, so whatever holds buttons has to be as large as the room they take. Menus are laid out with what they hang from, so they stay last.

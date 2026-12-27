@@ -164,6 +164,22 @@ fn a_picture_let_go_on_a_personas_portrait_is_the_portrait() {
 
 /// Nothing is drawn there, so nobody can see that it is missing.
 #[test]
+fn the_ways_out_stand_on_one_line_with_the_macs_buttons() {
+    let mut real = Real::new(LAMP_ROOM);
+    real.window.update(|app, tx| app.list_sessions(None, tx));
+    for zooms_in in [false, true, true] {
+        if zooms_in {
+            real.window.update(|app, tx| app.zoom_by(1, tx));
+        }
+        real.draw(60);
+        let [_, y, _, tall] = real.rect("way Home");
+        let zoom = real.window.state.zoomed.get();
+        assert!(((y + tall / 2.0) * zoom - crate::BAR / 2.0).abs() < 0.6, "at {zoom}: {y}");
+    }
+    assert!(real.window.state.zoomed.get() > 1.0);
+}
+
+#[test]
 fn the_top_of_the_window_is_its_title_bar() {
     let mut real = Real::new(LAMP_ROOM);
     let twice = |real: &mut Real, x: f32| {
