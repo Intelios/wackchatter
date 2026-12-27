@@ -2,7 +2,7 @@
 
 Roleplay and character chat as a native app: Rust, drawn with [Rune](https://github.com/anomalyco/rune), talking to models through [WackCore](https://github.com/Intelios/WackCore). It replaces 3.3, a Bun and React app, and has to look and behave the same unless the designer decides otherwise.
 
-3.3 lives on `3.0-Legacy` (and `main`, for now). It is checked out beside this folder as `../WackChatter-3`, to read from and to produce answers that tests compare against. Change it only when asked for a 3.3 fix.
+3.3 lives on `3.0-Legacy` (and `main`, for now). The tests don't need it: its answers are saved beside them. To read it, or to make those answers again, check it out for as long as that takes (`git worktree add ../WackChatter-3 3.0-Legacy`, then `bun install` in it). Change it only when asked for a 3.3 fix.
 
 ## Roles
 
