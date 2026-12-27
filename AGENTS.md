@@ -45,6 +45,7 @@ The designer's rule since 3.0: the app never holds a model back. It caps no repl
 | `cargo test --release -p wackchatter arena_cost -- --ignored --nocapture` | The same for the Arena after 1,500 rounds. |
 | `cargo run -p wackchatter-library --example sample -- <folder>` | The made-up library, written to a folder. `--endless` adds the chat of 10,000 messages, `--village` enough people to fill Home, `--arena` rounds and tournaments. |
 | `rune bundle -p wackchatter --format app --sign-identity -` | The app to double-click, in `target/bundle`. |
+| `uv run --with fonttools,brotli,uharfbuzz,resvg-py,pillow design/logo/source/build.py` | Draws the logo again and packs the app's icon out of it. `design/logo/README.md` says what is what. |
 
 `WACKCHATTER_LIBRARY` points the app and the benchmarks at another library.
 

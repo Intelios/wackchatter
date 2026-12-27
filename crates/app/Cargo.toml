@@ -13,6 +13,7 @@ publish.workspace = true
 [package.metadata.rune.bundle]
 name = "WackChatter"
 id = "com.intelios.wackchatter"
+icon = "assets/icon.icns"
 category = "public.app-category.entertainment"
 copyright = "© Intelios. AGPL-3.0."
 

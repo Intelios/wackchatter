@@ -62,6 +62,10 @@ fn main() {
         return;
     }
     rune::prewarm_gpu();
+    if !headless && !bundled() {
+        // An icon is nothing to fail over.
+        let _ = rune::set_app_icon(include_bytes!("../assets/icon.icns"));
+    }
 
     let mut spec = spec();
     if !headless {
@@ -79,6 +83,11 @@ fn main() {
         .settle_ready(Duration::from_secs(5), |app| !app.is_busy())
         .chrome(Chrome { drag_regions: true, traffic_lights: Some((20.0, 30.0)), ..Chrome::DEFAULT })
         .run();
+}
+
+/// Whether this is the app to double-click, which has its icon from its folder. A Mac shapes that one itself.
+fn bundled() -> bool {
+    std::env::current_exe().is_ok_and(|exe| exe.parent().is_some_and(|folder| folder.ends_with("Contents/MacOS")))
 }
 
 /// How the window is drawn, on a screen or for a picture.
