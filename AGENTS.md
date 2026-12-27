@@ -321,6 +321,6 @@ These rules were checked against SillyTavern where they apply. Breaking one corr
 
 ## TokenTrail
 
-Usage goes to `~/.wackchatter/usage/v2/` as described in [the contract](docs/tokentrail-integration.md). Stats on Home opens it by its link (`engine::stats`). TokenTrail reads these files and the library, and never writes to them. `library.json` and `runtime.json` beside it are 3.3's: leave them alone until 4.0 takes its place. With `WACKCHATTER_LIBRARY` set, nothing is written there, so set it for whatever is only a try.
+Usage goes to `~/.wackchatter/usage/v2/` as described in [the contract](docs/tokentrail-integration.md). Stats on Home opens it by its link (`engine::stats`). TokenTrail reads these files and the library, and never writes to them. It finds our library by itself, so where that is, `wackchatter.json` in it, the tables of `chats.db` and `cocreator/sessions/*/session.jsonl` can't change without it. `library.json` and `runtime.json` beside the usage are 3.3's: leave them alone. With `WACKCHATTER_LIBRARY` set, nothing is written there, so set it for whatever is only a try.
 
 It opens a card or a chat here by a link of ours (`engine::links`, `app::links`). Anybody can write one, so a link only ever leads somewhere, and what it names is looked up first. macOS hands them to the bundled app only, not to one from `cargo run`.
