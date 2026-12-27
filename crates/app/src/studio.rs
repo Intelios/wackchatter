@@ -32,7 +32,6 @@ use crate::controls::{QUICK, refill};
 use crate::icons::{self, icon};
 use crate::island::Notice;
 use crate::lorebooks::Bookmark;
-use crate::margin::glides;
 use crate::theme::{Theme, body};
 
 #[cfg(any(debug_assertions, test))]
@@ -450,8 +449,7 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
         _ if app.studio.waits => el(),
         _ => desk::view(app, cx).key("every card"),
     };
-    let page = col().w_full().h_full().pt(ABOVE).child(page);
-    glides(page, &app.margin.home)
+    col().w_full().h_full().pt(ABOVE).child(page)
 }
 
 /// How wide the ways out are, on either side of the island.

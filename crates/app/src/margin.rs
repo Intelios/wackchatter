@@ -15,7 +15,7 @@ use crate::preset;
 use crate::reader;
 use crate::settings;
 use crate::theme::{COLUMN, GLIDE, SETTLE, body, display};
-use rune::{Anim, Cursor, Curve, Cx, Effect, El, Icon, Live, TextStyle, Transition, Tx, Vec2, col, el, row, text};
+use rune::{Cursor, Curve, Cx, Effect, El, Icon, Live, TextStyle, Transition, Tx, Vec2, col, el, row, text};
 use wackchatter_engine::Library;
 
 /// What can stand there.
@@ -97,8 +97,6 @@ pub struct Margin {
     pub messages: Live<[f32; 2]>,
     pub line: Live<[f32; 2]>,
     pub island: Live<[f32; 2]>,
-    /// The same of Home, which fills all the room there is.
-    pub home: Live<[f32; 2]>,
     /// How much there is of the line between the chat and the tool.
     line_down: Live<f32>,
     apart: Apart,
@@ -117,16 +115,7 @@ impl Default for Margin {
     fn default() -> Self {
         let there = || Live::new([0.0, 0.0]);
         let line_down = Live::new(1.0);
-        Self {
-            tool: None,
-            wide: false,
-            messages: there(),
-            line: there(),
-            island: there(),
-            home: there(),
-            line_down,
-            apart: Apart::No,
-        }
+        Self { tool: None, wide: false, messages: there(), line: there(), island: there(), line_down, apart: Apart::No }
     }
 }
 
@@ -138,6 +127,12 @@ impl Margin {
             Some(_) => (if self.wide { WIDE } else { NARROW }).min(window - LEAST),
             None => 0.0,
         }
+    }
+
+    /// Has something be in its new place at once, for as long as it is set apart from there. Rune would let it
+    /// slide by itself as well, and it would begin as far on the wrong side.
+    pub fn lands(&self, what: El) -> El {
+        if matches!(self.apart, Apart::No) { what } else { what.instant_changes() }
     }
 
     /// Where the rest begins, which is the chat's, and how wide that is.
@@ -221,7 +216,6 @@ impl App {
         self.margin.messages.snap(from(COLUMN));
         self.margin.line.snap(from(crate::line::WIDEST));
         self.margin.island.snap([stood - stands, 0.0]);
-        self.margin.home.snap([before.0 - after.0, 0.0]);
         self.margin.apart = Apart::Set;
         self.wake();
     }
@@ -232,7 +226,7 @@ impl App {
         match margin.apart {
             Apart::No => {}
             Apart::Drawn(at) if tx.clock() > at => {
-                for from in [&margin.messages, &margin.line, &margin.island, &margin.home] {
+                for from in [&margin.messages, &margin.line, &margin.island] {
                     from.set([0.0, 0.0]);
                 }
                 margin.line_down.set(1.0);
@@ -335,12 +329,13 @@ pub fn view(app: &App, cx: &Cx<App>) -> Option<El> {
         .role("complementary")
         .label_static(tool.name())
         .on_escape(|app: &mut App, tx: &mut Tx| app.open_tool(None, tx))
-        .transition(Transition { insertion, ..Transition::none() })
-        .transition_motion(Curve::tween(0.55, GLIDE), Anim::INSTANT)
+        .transition(Transition { insertion, removal: insertion, ..Transition::none() })
+        .transition_motion(Curve::tween(0.55, GLIDE), Curve::tween(0.25, GLIDE))
         .child(app.steps_aside(shades))
         .child(app.steps_aside(hairline(app, right)))
         .child(app.steps_aside(head.child(title).child(close)))
-        .child(content.w_full().grow(1.0).min_h(0.0));
+        .child(content.w_full().grow(1.0).min_h(0.0))
+        .child(crate::bar());
     Some(whole)
 }
 

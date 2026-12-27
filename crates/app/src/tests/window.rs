@@ -161,3 +161,37 @@ fn a_picture_let_go_on_a_personas_portrait_is_the_portrait() {
     real.until(|app| portrait(app) != was);
     assert_eq!(real.window.state.view.background.name, hung);
 }
+
+/// Nothing is drawn there, so nobody can see that it is missing.
+#[test]
+fn the_top_of_the_window_is_its_title_bar() {
+    let mut real = Real::new(LAMP_ROOM);
+    let twice = |real: &mut Real, x: f32| {
+        // Not the second click of the one before.
+        real.draw(60);
+        for _ in 0..2 {
+            real.window.pointer_down(x, 14.0);
+            real.window.pointer_up(x, 14.0);
+        }
+        real.window.take_titlebar_action()
+    };
+    let zooms = Some(rune::TitlebarAction::DoubleClick);
+    for x in [120.0, 400.0, 1500.0] {
+        assert_eq!(twice(&mut real, x), zooms, "in a chat, at {x}");
+    }
+    // Whatever stands beside the chat has the window's top too.
+    for (tool, x) in [(Tool::Characters, 200.0), (Tool::Settings, 1500.0)] {
+        real.open(tool);
+        real.draw(60);
+        assert_eq!(twice(&mut real, x), zooms, "above {tool:?}");
+    }
+    real.open(None);
+    real.window.update(|app, tx| app.go_home(tx));
+    real.draw(60);
+    assert_eq!(twice(&mut real, 300.0), zooms, "at home");
+    // A press that goes somewhere takes the window along.
+    real.draw(60);
+    real.window.pointer_down(300.0, 14.0);
+    real.window.pointer_move(330.0, 40.0);
+    assert_eq!(real.window.take_titlebar_action(), Some(rune::TitlebarAction::Drag));
+}

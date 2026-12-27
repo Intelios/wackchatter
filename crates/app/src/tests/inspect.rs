@@ -389,3 +389,46 @@ fn another_chat_has_its_own_replies() {
     real.draw(2);
     assert_eq!(real.shown(), NEWEST);
 }
+
+/// Rune slides what a click changes, and so do we. With both, everything began as far on the wrong side as it had
+/// to go.
+#[test]
+fn what_makes_room_for_a_tool_goes_there_by_the_shortest_way() {
+    for home in [false, true] {
+        for tool in [Tool::Characters, Tool::Settings] {
+            let mut real = Real::sized(LAMP_ROOM, &json!({}), (1280.0, 860.0));
+            if home {
+                real.window.update(|app, tx| app.go_home(tx));
+            }
+            let island = real.place("island at rest").unwrap();
+            real.window.pointer_move(island[0] + island[2] / 2.0, island[1] + 20.0);
+            real.draw(90);
+            let moves = ["island at rest", if home { "in front" } else { "messages" }];
+            for opens in [true, false] {
+                let before = moves.map(|key| real.place(key).unwrap()[0]);
+                let [x, y, ..] = real.place(tool.name()).unwrap();
+                real.window.pointer_move(x + 19.0, y + 19.0);
+                real.window.pointer_down(x + 19.0, y + 19.0);
+                real.window.pointer_up(x + 19.0, y + 19.0);
+                let went: Vec<_> = (0..90)
+                    .map(|_| {
+                        real.draw(1);
+                        moves.map(|key| real.place(key).unwrap()[0])
+                    })
+                    .collect();
+                assert_eq!(real.tool(), opens.then_some(tool));
+                for (at, key) in moves.iter().enumerate() {
+                    let (from, to) = (before[at], went[89][at]);
+                    let mut last = from;
+                    for step in &went {
+                        // Never back, and never past the end.
+                        let on = (step[at] - last) * (to - from).signum();
+                        let past = (step[at] - to) * (to - from).signum();
+                        assert!(on > -1.0 && past < 1.0, "{key} from {from} to {to} was at {last}, then {}", step[at]);
+                        last = step[at];
+                    }
+                }
+            }
+        }
+    }
+}

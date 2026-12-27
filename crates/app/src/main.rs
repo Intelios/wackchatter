@@ -17,6 +17,7 @@ mod dots;
 mod drops;
 mod faces;
 mod fonts;
+mod frame;
 mod home;
 mod icons;
 mod inspect;
@@ -80,11 +81,33 @@ fn main() {
             app.start(root, folders, wake);
         });
     }
-    window(spec)
+    let mut window = window(spec);
+    if !headless && let Some(left) = frame::left() {
+        window = window.window_placement(left);
+    }
+    window
+        .on_placement(|app, placement, _| {
+            // Out of sight it has no place worth going back to.
+            if !placement.minimized {
+                app.frame = Some(placement);
+            }
+            false
+        })
         // A picture taken without a window waits for all of it.
         .settle_ready(Duration::from_secs(5), |app| !app.is_busy())
-        .chrome(Chrome { drag_regions: true, traffic_lights: Some((20.0, 30.0)), ..Chrome::DEFAULT })
+        .chrome(Chrome { drag_regions: true, traffic_lights: Some(LIGHTS), ..Chrome::DEFAULT })
         .run();
+}
+
+/// How much of the window's top is its title bar, though nothing is drawn there.
+const BAR: f32 = 48.0;
+/// Where the Mac's own buttons begin: in the middle of that, and as far in as they are down.
+const LIGHTS: (f32, f32) = ((BAR - Chrome::TRAFFIC_LIGHT) / 2.0, (BAR - Chrome::TRAFFIC_LIGHT) / 2.0);
+
+/// The top of the window, or of something that lies over it. It moves the window, and a double click there
+/// fills the screen with it, as in every app on a Mac. Buttons in front of it are still buttons.
+pub fn bar() -> El {
+    el().key("title bar").pin(Some(0.0), Some(0.0), Some(0.0), None).h(BAR).window_drag().cursor(Cursor::Default)
 }
 
 /// Whether this is the app to double-click, which has its icon from its folder. A Mac shapes that one itself.
@@ -108,7 +131,12 @@ fn window(spec: AppSpec<App>) -> rune::App<App> {
 
 /// What has to be done before the app is gone: a Mac ends it without another word.
 fn ending(app: rune::App<App>) -> rune::App<App> {
-    app.on_quit(|app, _| app.stop())
+    app.on_quit(|app, _| {
+        if let Some(placement) = &app.frame {
+            frame::leave(placement);
+        }
+        app.stop();
+    })
 }
 
 fn spec() -> AppSpec<App> {
@@ -144,7 +172,7 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
     let page = match &app.view.chat {
         Some(chat) => {
             let messages = glides(chat::view(app, chat, cx), &app.margin.messages);
-            page.child(messages).child(glides(line::view(app, chat, cx), &app.margin.line))
+            app.margin.lands(page.child(messages).child(glides(line::view(app, chat, cx), &app.margin.line)))
         }
         None if app.is_in_arena() => page.child(arena::view(app, cx)),
         None if app.is_creating() => page.child(cocreator::view(app, cx)),
@@ -171,9 +199,10 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
         .on_spellcheck(app.view.desk.spells, |app: &mut App, on, _| app.set_to("spellcheck", on))
         .child(backdrop::view(app, cx).key("backdrop"))
         .children(backdrop::weather(app, false))
+        .child(bar().paint_order(1))
         .children(studio::ways(app))
         .children(arena::ways(app))
-        .child(island::view(app, cx).key("island").paint_order(3))
+        .child(app.margin.lands(island::view(app, cx)).key("island").paint_order(3))
         .children(margin::view(app, cx).map(|margin| margin.paint_order(1)))
         .child(page)
         .children(backdrop::weather(app, true))

@@ -80,6 +80,9 @@ The whole chat is one list, and it has to stay as fast as it is. Run `scroll_cos
 - Rune draws the whole window once more than 1,024 pieces of it changed, or most of its area. A gradient in a `Shape` is one piece per pair of stops at an angle or out from a point, and thousands along a line. The backdrop says itself when it is as it was.
 - **Every element costs something in every frame,** changed or not. Hundreds of small things belong in one `Shape`, as in Inspect's strip.
 - **What changes because of a click or a key slides and fades by itself.** Where 3.3 changed at once, say `instant_changes()`. Whatever has neighbours that come and go needs a key, or it is taken for another one and laid out and faded in anew.
+- **Either Rune slides something or we do, never both,** or it begins as far on the wrong side as it has to go. What `margin.rs` sets apart itself goes through `Margin::lands`.
+- **The top of the window is its title bar** (`bar()` in `main.rs`), because nothing else moves it or fills the screen on a double click. Whatever is laid over the top needs one of its own, as the margin has.
+- It opens where and as large as it was left (`frame.rs`, `window.json` beside the library).
 - Of two values given to a `Live` for the same frame, only the last counts. To set something apart and then let it slide back, it has to be drawn apart first (`margin.rs`).
 - **What lies over the chat comes before it in the tree,** with a `paint_order` that puts it on top: macOS takes the first thing it finds under the pointer. It looks only inside of what holds a thing, so whatever holds buttons has to be as large as the room they take. Menus are laid out with what they hang from, so they stay last.
 - Nothing in a row shrinks unless it says `shrink()`. Text that should wrap there needs it, and `wrap_anywhere()` where somebody can write a link.
@@ -132,6 +135,7 @@ What there is while no chat is, and what the app opens on. The designer picked "
 - **`library::backup::renew` makes the copy of a 3.x library again** and keeps what was done here since. Files are merged by themselves (`backup/merge.rs`): the copy notes each one's date, so a file that differs from it was changed here, one that is newer there was changed there, and where both are true both stay. What lives inside `chats.db`, the settings, the keys, `unsaved.json` and the bin is brought by its `keep`, and something new in one of those has to be added there.
 - **Where the library is stands outside it** (`library::Whereabouts`, a note beside the usual folder; `WACKCHATTER_LIBRARY` wins over it). A move is whole in its new place before the note is written, and the old folder only goes after that. A library that isn't where the note says is `Library::Away`: never open or make another one in its stead.
 - **A deleted chat is a file in the bin** until somebody throws it out. A backup is a zip whose folder can be opened as a library; it takes a copy of `chats.db` through SQLite, never the file itself.
+- **A copy catches up when the app starts** (`begin_on`), whenever something was written in 3.x since. Nobody should have to know that theirs is a copy. With `WACKCHATTER_LIBRARY` set it stays as it is.
 - **Copying a 3.x library over a new one is `backup::begin_with`.** What somebody already did in the new one stays, as when it is brought up to date.
 - **SillyTavern's folder is found from anywhere in it** (`library::Tavern`): its root, `data`, somebody's folder in that, or an old `public`. Cards, presets and lorebooks come along, each through the same way in as a dropped file. Its chats, personas and regex scripts don't yet.
 - **In a folder that is synced, `chats.db` keeps no write-ahead log.** iCloud and the rest upload the two files apart.
@@ -306,6 +310,7 @@ These rules were checked against SillyTavern where they apply. Breaking one corr
 - A key belongs to its endpoint, so changing the address drops it. Custom headers win over ours whatever their case, an empty one removes ours, and `{{key}}` stands for the stored key.
 - **models.dev only hears from the app when somebody presses the picker's refresh.** Until then WackCore's own list says what a model is called, holds and costs. A connection is asked what it has when the picker opens, once per start, and its last answer is kept in the cache.
 - What a server says about itself is believed over any list.
+- **A local address says nothing about where its models are or what they cost:** it may be a proxy to somebody who charges. Never call one of them local, or free, for that.
 - A key goes into its file and from there into requests to its own endpoint. The window only ever knows its last four letters.
 
 ## Arena and tournaments (`src/features/arena/`)

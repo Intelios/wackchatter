@@ -64,6 +64,8 @@ pub struct App {
     /// How wide its column was when it was last drawn, and the window.
     pub width: Cell<f32>,
     pub window: Cell<f32>,
+    /// Where that is on the screen, once it is on one.
+    pub frame: Option<rune::WindowPlacement>,
     /// How large everything was drawn, where 1 is as it was designed.
     pub zoomed: Cell<f32>,
     /// The size last asked for, and with which command.
@@ -154,6 +156,7 @@ impl App {
             plan: Plan::default(),
             width: Cell::new(0.0),
             window: Cell::new(0.0),
+            frame: None,
             zoomed: Cell::new(1.0),
             zooms: None,
             dates: RefCell::new(Dates::new(&Zoned::now(), None, true)),

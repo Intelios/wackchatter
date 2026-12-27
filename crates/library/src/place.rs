@@ -44,6 +44,12 @@ impl Whereabouts {
         &self.usual
     }
 
+    /// A file of this name for what belongs to this computer and not to a library. There is none for a library
+    /// that somebody only tries something on.
+    pub fn beside(&self, name: &str) -> Option<PathBuf> {
+        Some(self.note.as_ref()?.with_file_name(name))
+    }
+
     pub fn can_move(&self) -> bool {
         self.note.is_some()
     }

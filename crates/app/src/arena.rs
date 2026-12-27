@@ -28,7 +28,6 @@ use crate::app::App;
 use crate::choice::{Choices, opens};
 use crate::controls::QUICK;
 use crate::icons::{self, icon};
-use crate::margin::glides;
 use crate::theme::{Theme, body, mono};
 
 pub use self::people::over;
@@ -297,7 +296,7 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
         Screen::Setup => setup::view(app, shown),
     };
     let page = page.key(app.arena.screen.name()).transition(rune::Transition::none());
-    glides(col().w_full().h_full().pt(ABOVE).child(page), &app.margin.home)
+    col().w_full().h_full().pt(ABOVE).child(page)
 }
 
 /// How the way back and the tabs stand, for how much room there is.

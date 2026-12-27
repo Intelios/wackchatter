@@ -21,7 +21,6 @@ pub use self::foot::LIME;
 use self::lineup::Guest;
 use crate::app::App;
 use crate::line;
-use crate::margin::glides;
 
 /// The room beside the page, and the same in a narrow one.
 const SIDE: f32 = 40.0;
@@ -193,7 +192,7 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
         Library::Open(_) => lineup::view(app, cx).key("everybody"),
         _ => elsewhere::view(app).key("elsewhere"),
     };
-    glides(col().w_full().h_full().child(page), &app.margin.home)
+    col().w_full().h_full().child(page)
 }
 
 impl App {

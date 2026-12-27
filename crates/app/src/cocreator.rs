@@ -35,7 +35,6 @@ use wackchatter_story::draft::Side;
 use crate::app::App;
 use crate::controls::few;
 use crate::island::Notice;
-use crate::margin::glides;
 use crate::popup::{self, Popup};
 use crate::theme::{Theme, display};
 
@@ -383,7 +382,7 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
         Some(session) => at_work(app, session, cx).key("session"),
         None => start::view(app).key("sessions"),
     };
-    glides(col().w_full().h_full().child(page), &app.margin.home)
+    col().w_full().h_full().child(page)
 }
 
 fn at_work(app: &App, session: &Arc<Session>, cx: &Cx<App>) -> El {
