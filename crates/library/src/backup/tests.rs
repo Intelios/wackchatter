@@ -246,6 +246,26 @@ fn a_renewed_copy_keeps_what_was_done_here() {
 }
 
 #[test]
+fn a_bin_somebody_emptied_stays_empty() {
+    let folder = tempfile::tempdir().unwrap();
+    let (from, to) = (original(folder.path()), folder.path().join("Library"));
+    fs::create_dir_all(from.join("backups")).unwrap();
+    for name in ["thrown out.json", "still there.json"] {
+        fs::write(from.join("backups").join(name), "{}").unwrap();
+    }
+    copy(&from, &to, |_| ()).unwrap();
+    fs::remove_file(to.join("backups/thrown out.json")).unwrap();
+    for round in 0..2 {
+        fs::write(from.join(format!("backups/new in {round}.json")), "{}").unwrap();
+        renew(&from, &to, |_| ()).unwrap();
+        let has = |name: &str| to.join("backups").join(name).exists();
+        assert!(!has("thrown out.json"), "round {round}");
+        assert!(has("still there.json") && has(&format!("new in {round}.json")), "round {round}");
+    }
+    assert!(from.join("backups/thrown out.json").exists(), "3.x keeps its own");
+}
+
+#[test]
 fn a_copy_knows_when_3_x_went_on() {
     let both = Both::new();
     let behind = || Library::open(&both.to).unwrap().behind();

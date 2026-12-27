@@ -458,6 +458,13 @@ fn keep(here: &Library, fresh: &Library) -> Result<Kept> {
     }
     let mut base = old.files.clone().unwrap_or_default();
     base.retain(|file, _| old.from.is_some() || here.root().join(file).exists());
+    // What somebody threw out here stays out, though 3.x still has it.
+    for file in base.keys().filter(|file| file.starts_with("backups") && !here.root().join(file).exists()) {
+        let path = fresh.root().join(file);
+        if path.exists() {
+            fs::remove_file(&path).map_err(Error::file(&path))?;
+        }
+    }
     merge::bring(here.root(), fresh.root(), &base, new.files.as_ref().unwrap_or(&NONE), &mut kept)?;
     stamp(fresh.root(), &Stamp { ours: ids, ..new })?;
     Ok(kept)
