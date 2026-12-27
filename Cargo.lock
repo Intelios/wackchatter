@@ -2520,6 +2520,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-util",
+ "url",
  "wackchatter-library",
  "wackchatter-story",
  "wackcore",

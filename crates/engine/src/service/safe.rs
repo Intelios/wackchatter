@@ -79,6 +79,7 @@ impl Service {
             usual: self.place.as_ref().filter(|place| place.can_move()).map(|place| place.usual().to_owned()),
             warnings: library::warnings(root).into(),
             origin: library.origin(),
+            goes_by: library.identity(),
             root: root.to_owned(),
             ..Safe::default()
         };

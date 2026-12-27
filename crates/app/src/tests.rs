@@ -11,6 +11,7 @@ mod home;
 mod inspect;
 mod island;
 mod line;
+mod links;
 mod lorebooks;
 mod memory;
 mod models;

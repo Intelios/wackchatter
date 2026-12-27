@@ -8,6 +8,8 @@ use wackchatter_library::{Binned, Verdict};
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Safe {
     pub root: PathBuf,
+    /// What it goes by outside, in the usage log and in links.
+    pub goes_by: String,
     /// Where it would be if nobody had moved it. `None` when it can't be moved.
     pub usual: Option<PathBuf>,
     /// What to know about the folder it is in.

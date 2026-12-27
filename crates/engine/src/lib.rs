@@ -16,6 +16,7 @@ mod gallery;
 pub mod inspect;
 mod kept;
 mod ledger;
+pub mod links;
 pub mod memory;
 pub mod model;
 pub mod models;

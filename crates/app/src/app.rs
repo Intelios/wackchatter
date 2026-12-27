@@ -27,6 +27,7 @@ use crate::home::{Home, LIME};
 use crate::inspect::Inspect;
 use crate::island::{Island, Notice};
 use crate::line::Line;
+use crate::links::Links;
 use crate::lorebooks::Lorebooks;
 use crate::margin::{Margin, Tool};
 use crate::memory::Memory;
@@ -117,6 +118,7 @@ pub struct App {
     pub choosing: Option<Choosing>,
     /// What is held over the window.
     pub drops: Drops,
+    pub links: Links,
 }
 
 /// What the window is woken for, by a name of its own. A timer without one stays when another is
@@ -187,6 +189,7 @@ impl App {
             popup: None,
             choosing: None,
             drops: Drops::default(),
+            links: Links::default(),
         }
     }
 
@@ -226,6 +229,12 @@ impl App {
         self.engine.as_ref().map_or(0, |engine| engine.send(command))
     }
 
+    /// The number of the last command. Before there is an engine it is the one that opens the library,
+    /// which is always the first.
+    pub fn asked(&self) -> u64 {
+        self.engine.as_ref().map_or(1, Engine::asked)
+    }
+
     /// Whether what is on screen is what became of the command with this number.
     pub fn heard(&self, number: u64) -> bool {
         self.view.heard >= number
@@ -257,6 +266,7 @@ impl App {
                 tx.animated();
                 tx.instant();
             }
+            self.arrive_by_link(tx);
             changed = true;
         }
         self.wait(tx);

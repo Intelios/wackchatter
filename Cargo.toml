@@ -49,6 +49,7 @@ finl_unicode = { version = "1.5", default-features = false, features = ["categor
 rustc-hash = "2"
 unicode-normalization = "0.1"
 tempfile = "3"
+url = "2"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

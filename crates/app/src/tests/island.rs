@@ -22,7 +22,7 @@ impl Real {
         elements.iter().any(|one| [&one.label, &one.text].into_iter().flatten().any(|said| said.contains(words)))
     }
 
-    fn told(&self) -> bool {
+    pub fn told(&self) -> bool {
         self.window.state.island.tells()
     }
 }

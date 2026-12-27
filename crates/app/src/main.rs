@@ -22,6 +22,7 @@ mod icons;
 mod inspect;
 mod island;
 mod line;
+mod links;
 mod lorebooks;
 mod margin;
 mod memory;
@@ -57,6 +58,7 @@ const HEADLESS: &[&str] =
 
 fn main() {
     rune::set_app_id(APP_ID);
+    rune::url_schemes([wackchatter_engine::links::SCHEME]);
     let headless = cfg!(debug_assertions) && std::env::args().any(|arg| HEADLESS.contains(&arg.as_str()));
     if !headless && !rune::single_instance(APP_ID) {
         return;
@@ -101,6 +103,7 @@ fn window(spec: AppSpec<App>) -> rune::App<App> {
         // The light under the composer breathes for as long as the window is in front. For the
         // memory of one more picture of the window, only that part of it is drawn each time.
         .retain_large_damage(true)
+        .on_open_url(App::follow_link)
 }
 
 /// What has to be done before the app is gone: a Mac ends it without another word.

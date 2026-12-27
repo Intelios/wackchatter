@@ -539,6 +539,11 @@ impl Engine {
         number
     }
 
+    /// The number of the last command it was sent.
+    pub fn asked(&self) -> u64 {
+        self.sent.load(Ordering::Relaxed)
+    }
+
     /// The pictures on cards, which whoever draws one asks for.
     pub fn pictures(&self) -> &Arc<Pictures> {
         &self.pictures

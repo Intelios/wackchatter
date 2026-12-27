@@ -349,6 +349,13 @@ impl App {
         self.island.hang(true);
     }
 
+    /// Doesn't say this any more, if that is what is being said.
+    pub fn take_back(&mut self, words: &Arc<str>) {
+        if self.island.notice.as_ref().is_some_and(|notice| Arc::ptr_eq(&notice.text, words)) {
+            self.hush();
+        }
+    }
+
     fn hush(&mut self) {
         self.island.until = None;
         self.island.hang(false);
