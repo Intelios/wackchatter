@@ -198,8 +198,8 @@ fn a_new_library_says_how_people_get_there() {
     real.draw(60);
     assert_eq!(real.window.state.view.library, Library::Open(new));
     assert!(!real.says("Nobody here yet") && real.says("Continue"));
-    let connections = &real.window.state.view.market.connections;
-    assert!(connections.iter().any(|one| one.connection.name.contains("Next door")));
+    // The people are there a moment before the connections.
+    real.until(|app| app.view.market.connections.iter().any(|one| one.connection.name.contains("Next door")));
 }
 
 #[test]
