@@ -285,6 +285,17 @@ pub(crate) fn origin(root: &Path) -> Option<(PathBuf, i64)> {
     Some((stamp.from?, stamp.made))
 }
 
+/// The 3.x library that `root` was copied from, if anything was written there since.
+pub(crate) fn behind(root: &Path) -> Option<PathBuf> {
+    let (from, made) = origin(root)?;
+    let database = from.join("chats.db");
+    let newer = |path: &Path| fs::metadata(path).is_ok_and(|data| modified(&data) > made);
+    // Whatever was said last is still in the log.
+    let went_on = [&database, &from.join("chats.db-wal")].into_iter().any(|path| newer(path))
+        || list_files(&from).ok()?.iter().any(|file| newer(&from.join(file)));
+    (went_on && database.is_file()).then_some(from)
+}
+
 /// Notes down which files a copy came with, for one that was made before that was done at once. What
 /// was changed after it was made was changed here.
 pub(crate) fn note_files(root: &Path) -> Result<()> {
@@ -300,6 +311,9 @@ pub(crate) fn note_files(root: &Path) -> Result<()> {
 /// What a renewed copy kept of what was done here.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Kept {
+    /// How many chats are new from 3.x, or went on there.
+    pub fetched: usize,
+    /// How many from here were kept.
     pub chats: usize,
     /// How many of them had gone on in 3.x as well. Each is there twice now.
     pub twice: usize,
@@ -309,6 +323,18 @@ pub struct Kept {
     pub files_twice: usize,
     /// Where the copy is that was here before.
     pub before: PathBuf,
+}
+
+impl Kept {
+    /// Throws away the copy from before if no chat and no file was changed in it. All the rest that was done
+    /// there is in the new one.
+    pub fn tidy(&self) -> Result<bool> {
+        let spare = self.chats == 0 && self.files == 0;
+        if spare {
+            remove_folder(&self.before)?;
+        }
+        Ok(spare)
+    }
 }
 
 /// Copies the library in `from` once more, over the copy of it in `to`, and keeps what was done here
@@ -383,7 +409,8 @@ fn keep(here: &Library, fresh: &Library) -> Result<Kept> {
     let (mut mine, mut theirs) = (here.chats()?, fresh.chats()?);
     let list = mine.list()?;
     let there: HashMap<String, i64> = theirs.list()?.into_iter().map(|chat| (chat.id, chat.modified)).collect();
-    let (mut kept, mut ids) = (Kept::default(), Vec::new());
+    let fetched = there.values().filter(|modified| **modified > since).count();
+    let (mut kept, mut ids) = (Kept { fetched, ..Kept::default() }, Vec::new());
     for chat in list.iter().filter(|chat| chat.modified > since || ours.contains(&*chat.id)) {
         let Some(mut chat) = mine.get(&chat.id)? else { continue };
         match there.get(&chat.id) {

@@ -290,6 +290,25 @@ impl Service {
         Ok(())
     }
 
+    /// Opens a library, with whatever was written in 3.x since it was copied from there. Nobody has to know
+    /// that theirs is a copy, or to ask for the rest of it.
+    pub(super) fn begin_on(&mut self, root: PathBuf) -> library::Result<()> {
+        // Whoever names one themselves is trying something out, and has it as it is.
+        let theirs = self.place.as_ref().is_some_and(Whereabouts::can_move);
+        let behind = library::Library::open(&root).ok().filter(|_| theirs).and_then(|library| library.behind());
+        let Some(from) = behind else { return self.open_library(root) };
+        self.close();
+        let renewed = library::renew(&from, &root, shows(&self.shared));
+        self.open_library(root)?;
+        let (_, kept) = renewed?;
+        self.change_safe(|safe| safe.fetched = kept.fetched);
+        // Or there would be one more of them after every start.
+        if !kept.tidy()? {
+            self.change_safe(|safe| safe.told = Some(brought(&kept).into()));
+        }
+        Ok(())
+    }
+
     fn renew(&mut self) -> library::Result<()> {
         let Some(library) = self.library() else { return Ok(()) };
         let Some((from, _)) = library.origin().filter(|_| self.may_close()) else { return Ok(()) };

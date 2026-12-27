@@ -469,8 +469,9 @@ fn origin(app: &App) -> Option<El> {
     let copied = app.dates.borrow().day(*made).unwrap_or_default();
     let path = text(from.display().to_string());
     let path = path.font(TextStyle { line_height: 16.5, ..mono(11.0) }).color(theme.muted).wrap_anywhere().min_w(0.0);
-    let about = "Fetches what you wrote in version 3 since then, and keeps everything you did here. If something \
-                 changed in both, both are kept. The library as it is now stays beside the new one until you delete it.";
+    let about = "Whatever you wrote in version 3 comes over each time WackChatter starts, and everything you did here \
+                 stays. If something changed in both, both are kept. This does it now, and leaves the library as it is \
+                 beside the new one until you delete it.";
     let sure = app.settings.safe.sure == Some(Sure::Renew);
     let button = if sure {
         solid("Click again to confirm", theme.accent, theme.accent_ink)

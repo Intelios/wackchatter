@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use common::{Desk, Window};
 use serde_json::json;
-use wackchatter_engine::{Act, Care, Command, Library, Safe};
+use wackchatter_engine::{Act, Care, Command, Folders, Library, Safe};
 use wackchatter_library::sample::{FERRY_LOG, LAMP_ROOM};
 use wackchatter_library::{self as library, Spot, Whereabouts};
 
@@ -156,4 +156,47 @@ fn a_copy_is_brought_up_to_date() {
     let view = &desk.window.view;
     assert_eq!(&*view.chat.as_ref().unwrap().title, "Renamed here");
     assert!(view.bench.names.iter().any(|name| &**name == "New there"));
+}
+
+/// Nobody has to know that theirs is a copy.
+#[test]
+fn a_copy_catches_up_when_the_app_starts() {
+    let mut desk = Desk::new(LAMP_ROOM, &json!({}));
+    let from = folder_of(&desk).join("theirs");
+    drop(std::mem::replace(&mut desk.window, Window::new()));
+    std::fs::rename(desk.root(), &from).unwrap();
+    std::fs::remove_file(from.join("wackchatter.json")).unwrap();
+    library::copy(&from, &desk.root(), |_| ()).unwrap();
+    let starts = |folders| {
+        let mut window = Window::with(folders);
+        window.engine.send(Command::OpenLibrary(desk.root()));
+        window.until(|view| matches!(view.library, Library::Open(_)) && view.safe.origin.is_some());
+        // The number comes a moment after the library.
+        let heard = window.engine.send(Command::Offer(None));
+        let view = window.until(|view| view.heard >= heard);
+        assert_eq!(view.problem, None);
+        let titles: Vec<String> = view.chats.iter().map(|line| line.chat.title.clone()).collect();
+        (view.safe.fetched, titles.contains(&"Went on there".to_owned()))
+    };
+    let beside = || std::fs::read_dir(folder_of(&desk)).unwrap().flatten().filter(|one| one.path().is_dir()).count();
+    let folders = beside();
+    assert_eq!(starts(desk.folders()), (0, false));
+
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    // Only so that it can be written in here at all: this app opens nothing of 3.x's.
+    let marker = from.join("wackchatter.json");
+    std::fs::write(&marker, r#"{ "made": 0 }"#).unwrap();
+    let mut chats = library::Library::open(&from).unwrap().chats().unwrap();
+    let mut chat = chats.get(LAMP_ROOM).unwrap().unwrap();
+    chat.title = "Went on there".into();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis();
+    chats.save(&mut chat, &std::collections::HashSet::new(), i64::try_from(now).unwrap()).unwrap();
+    drop(chats);
+    std::fs::remove_file(&marker).unwrap();
+    // Somebody who named the library themselves has it as it is.
+    let tried = Folders { place: Some(Whereabouts::new(desk.root(), None)), ..desk.folders() };
+    assert_eq!(starts(tried), (0, false));
+    assert_eq!(starts(desk.folders()), (1, true));
+    assert_eq!(starts(desk.folders()), (0, true), "once");
+    assert_eq!(beside(), folders, "and leaves nothing lying around");
 }

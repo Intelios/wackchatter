@@ -111,6 +111,11 @@ impl Library {
         backup::origin(&self.root)
     }
 
+    /// The same, if anything was written there since.
+    pub fn behind(&self) -> Option<PathBuf> {
+        backup::behind(&self.root)
+    }
+
     /// For things that can be worked out again.
     pub fn cache_root() -> Option<PathBuf> {
         Some(dirs::cache_dir()?.join("WackChatter"))

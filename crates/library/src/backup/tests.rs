@@ -246,6 +246,36 @@ fn a_renewed_copy_keeps_what_was_done_here() {
 }
 
 #[test]
+fn a_copy_knows_when_3_x_went_on() {
+    let both = Both::new();
+    let behind = || Library::open(&both.to).unwrap().behind();
+    let date = |file: &str, after: u64| {
+        let made = std::time::UNIX_EPOCH + std::time::Duration::from_millis(both.made() as u64 + after);
+        fs::File::options().write(true).open(both.from.join(file)).unwrap().set_modified(made).unwrap();
+    };
+    assert_eq!(behind(), None);
+    both.ours("lamp-room", "Only here");
+    assert_eq!(behind(), None, "what is done here is no news from there");
+    both.theirs("lamp-room", "Went on");
+    date("chats.db", 5);
+    let from = fs::canonicalize(&both.from).unwrap();
+    assert_eq!(behind(), Some(from.clone()));
+
+    // Once it is fetched there is nothing to fetch until somebody writes there again.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let (_, kept) = renew(&both.from, &both.to, |_| ()).unwrap();
+    assert_eq!((kept.fetched, kept.chats, behind()), (1, 1, None));
+    assert!(!kept.tidy().unwrap() && kept.before.exists(), "somebody wrote in that one");
+    date("settings.json", 5);
+    assert_eq!(behind(), Some(from));
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    let (_, kept) = renew(&both.from, &both.to, |_| ()).unwrap();
+    assert_eq!(kept.fetched, 0);
+    fs::rename(&both.from, both.folder.path().join("gone")).unwrap();
+    assert_eq!(behind(), None, "a drive that isn't there is no news");
+}
+
+#[test]
 fn a_renewal_that_fails_changes_nothing() {
     let both = Both::new();
     both.ours(sample::LAMP_ROOM, "Went on here");

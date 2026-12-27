@@ -322,6 +322,11 @@ impl Notice {
         Some(Self { opens: Some(|app, tx| app.open_island(Pane::Recap, tx)), ..told })
     }
 
+    /// So many chats went on in version 3 since the library was copied from there.
+    fn fetched(chats: usize) -> Self {
+        Self::new(&icons::REFRESH, "From WackChatter 3", format!("{} brought over", count(chats, "chat")))
+    }
+
     pub fn copied() -> Self {
         Self::new(&icons::COPY, "Copied", "")
     }
@@ -419,6 +424,8 @@ impl App {
         // Without a library there is no island, and the page says it.
         let arrived = self.view.arrived.as_ref().filter(|now| before.arrived.as_ref() != Some(now));
         let arrived = arrived.map(|arrived| Notice::arrived(arrived));
+        let fetched = Some(self.view.safe.fetched).filter(|n| *n > 0 && before.safe.fetched != *n);
+        let arrived = arrived.or(fetched.map(Notice::fetched));
         if let Some(why) = refused.filter(|_| matches!(self.view.library, Library::Open(_))) {
             self.tell(arrived.map_or_else(|| Notice::problem(&why), |arrived| arrived.but(&why)), now);
         } else if let Some(arrived) = arrived {

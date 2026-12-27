@@ -20,6 +20,8 @@ pub struct Safe {
     pub bin: Option<Arc<[Binned]>>,
     /// The 3.x library it was copied from, and when.
     pub origin: Option<(PathBuf, i64)>,
+    /// How many chats came from there when this one was opened.
+    pub fetched: usize,
     /// How far a backup is, from 0 to 1, while one is made.
     pub backing_up: Option<f32>,
     /// What became of the folder somebody typed, by what they typed.

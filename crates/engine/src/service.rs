@@ -788,7 +788,7 @@ impl Service {
 
     fn carry_out(&mut self, command: Command) -> library::Result<()> {
         match command {
-            Command::OpenLibrary(root) => self.open_library(root)?,
+            Command::OpenLibrary(root) => self.begin_on(root)?,
             Command::CopyLibrary { from, to } => self.copy_library(&from, to)?,
             Command::ComeFromTavern(folder) => self.come_from_tavern(&folder)?,
             Command::OpenChat(id) => self.open_chat(&id)?,
