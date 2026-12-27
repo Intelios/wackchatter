@@ -78,6 +78,7 @@ fn main() {
             let root = place.as_ref().map(Whereabouts::root);
             let (cache, usage, older) = (Library::cache_root(), Library::usage_root(), Library::from_3x());
             let folders = Folders { cache, usage, place, older, outside };
+            app.frame = frame::left();
             app.start(root, folders, wake);
         });
     }
@@ -87,10 +88,7 @@ fn main() {
     }
     window
         .on_placement(|app, placement, _| {
-            // Out of sight it has no place worth going back to.
-            if !placement.minimized {
-                app.frame = Some(placement);
-            }
+            app.frame = frame::now(app.frame, placement);
             false
         })
         // A picture taken without a window waits for all of it.
