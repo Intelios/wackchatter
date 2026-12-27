@@ -49,7 +49,6 @@ pub fn market() -> Market {
             brand: brand_at(&connection.name, &connection.address),
             key: key.map(Into::into),
             needs_key: key.is_none() && needs_key(connection, &catalog),
-            here: is_here(connection),
             jobs,
             asking: listed.is_none(),
             took: listed.as_ref().map(|_| Duration::from_millis(312)),

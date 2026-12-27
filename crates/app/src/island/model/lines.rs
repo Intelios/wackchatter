@@ -63,12 +63,6 @@ impl Line {
     }
 }
 
-/// What a connection is called where its models are listed among others.
-fn called(source: &Source) -> String {
-    let name = &source.connection.name;
-    if source.here { format!("{name}, on this Mac") } else { name.clone() }
-}
-
 /// Everything there is to pick from, or what matches all the words that were typed.
 pub fn lines(market: &Market, typed: &str) -> Vec<Line> {
     let typed = typed.trim();
@@ -91,7 +85,7 @@ pub fn lines(market: &Market, typed: &str) -> Vec<Line> {
             .filter_map(|offer| {
                 let source = market.source(&offer.pick.connection).filter(|source| matches(offer, source))?;
                 let Pick { connection, model } = &offer.pick;
-                let mut about = called(source);
+                let mut about = source.connection.name.clone();
                 // Two of one name are told apart by their ids.
                 if offer.alike {
                     about = format!("{about} · {model}");
@@ -136,7 +130,7 @@ pub fn lines(market: &Market, typed: &str) -> Vec<Line> {
             Line::Model(Choice {
                 key: format!("{id} {}", offer.pick.model),
                 offer: offer.clone(),
-                about: if searching { called(source) } else { offer.pick.model.clone() },
+                about: if searching { source.connection.name.clone() } else { offer.pick.model.clone() },
                 starred: starred(&offer.pick),
                 inner,
             })
@@ -162,10 +156,16 @@ pub fn lines(market: &Market, typed: &str) -> Vec<Line> {
         });
         let own = unlisted.map(|source| {
             let pick = Pick::new(&*source.connection.id, typed);
-            let price = if source.here { Price::Free } else { Price::Unknown };
-            let offer =
-                Offer { pick, name: typed.into(), alike: false, maker: None, brand: None, context: None, price };
-            let about = format!("Use this id · {}", called(source));
+            let offer = Offer {
+                pick,
+                name: typed.into(),
+                alike: false,
+                maker: None,
+                brand: None,
+                context: None,
+                price: Price::Unknown,
+            };
+            let about = format!("Use this id · {}", source.connection.name);
             let starred = starred(&offer.pick);
             Choice { key: format!("typed {}", source.connection.id), offer, about, starred, inner: false }
         });
@@ -278,7 +278,7 @@ mod tests {
 
     fn source(id: &str, name: &str, offers: Option<Vec<Offer>>) -> Arc<Source> {
         let connection = Connection { id: id.into(), name: name.into(), ..Connection::default() };
-        Arc::new(Source { connection, offers: offers.map(Into::into), here: id == "local", ..Source::default() })
+        Arc::new(Source { connection, offers: offers.map(Into::into), ..Source::default() })
     }
 
     fn market(connections: Vec<Arc<Source>>) -> Market {
@@ -293,7 +293,7 @@ mod tests {
         market(vec![source("or", "OpenRouter", Some(or)), source("local", "Local", Some(Vec::new()))])
     }
 
-    /// Forty models of two makers, and one on this computer.
+    /// Forty models of two makers, and one of another connection.
     fn many() -> Market {
         let or = (0..MANY).map(|n| {
             let (id, maker) = if n % 2 == 1 { ("openai", "OpenAI") } else { ("anthropic", "Anthropic") };
@@ -373,10 +373,10 @@ mod tests {
         let market = two();
         assert_eq!(
             read(&market, "my-model"),
-            ["> Model id 2", "my-model (Use this id · OpenRouter)", "my-model (Use this id · Local, on this Mac)"]
+            ["> Model id 2", "my-model (Use this id · OpenRouter)", "my-model (Use this id · Local)"]
         );
         let exact = read(&market, "openai/gpt-x");
-        assert_eq!(exact[2..], ["> Model id 1", "openai/gpt-x (Use this id · Local, on this Mac)"]);
+        assert_eq!(exact[2..], ["> Model id 1", "openai/gpt-x (Use this id · Local)"]);
     }
 
     #[test]

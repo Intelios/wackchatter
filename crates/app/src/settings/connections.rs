@@ -465,8 +465,7 @@ fn fields(source: &Source, editor: &Editor, theme: &Theme) -> El {
         .placeholder(stored, theme.faint)
         .on_edit_opt(|app: &mut App| app.settings.connections.open.as_mut().map(|editor| &mut editor.key));
     let key = row().w_full().items_center().gap(8.0).child(done(key).grow(1.0)).child(keep);
-    let local = if source.here { " A server on this Mac usually needs none." } else { "" };
-    let about_key = format!("Kept in a file only you can read, and sent to nobody but this endpoint.{local}");
+    let about_key = "Kept in a file only you can read, and sent to nobody but this endpoint.";
 
     let headers = editor.headers.iter().map(|header| {
         let number = header.number;
@@ -544,7 +543,7 @@ fn fields(source: &Source, editor: &Editor, theme: &Theme) -> El {
         .child(wide("Name", done(name), None))
         .child(wide("Provider", kinds, None))
         .child(wide("Endpoint", done(address), Some(small(about_address.into()))))
-        .child(wide("API key", key, Some(small(about_key))))
+        .child(wide("API key", key, Some(small(about_key.to_owned()))))
         .child(wide("Custom headers", headers, Some(small(about_headers.into()))))
         .child(row().child(delete))
 }

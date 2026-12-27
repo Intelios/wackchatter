@@ -17,9 +17,7 @@ use wackcore::providers::Offer as Listed;
 use super::{Service, Step};
 use crate::almanac::keep;
 use crate::model::{self, Own};
-use crate::models::{
-    Market, Offer, Running, Server, Source, Vendor, brand_at, is_here, needs_key, offer, offers, vendors,
-};
+use crate::models::{Market, Offer, Running, Server, Source, Vendor, brand_at, needs_key, offer, offers, vendors};
 
 /// The servers people run on their own computer, each where it is unless somebody moved it.
 pub(super) const NEARBY: [(&str, &str); 4] = [
@@ -444,7 +442,6 @@ impl Service {
             let answer = self.shop.answers.get(&connection.id);
             Arc::new(Source {
                 needs_key: key.is_none() && needs_key(connection, &catalog),
-                here: is_here(connection),
                 brand: brand_at(&connection.name, &connection.address),
                 key: key.map(|key| key.ending().into()),
                 jobs: on(connection),

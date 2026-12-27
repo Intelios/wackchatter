@@ -67,7 +67,7 @@ fn a_connection_is_asked_once_what_it_has() {
     let here = until_source(&mut desk, "here", |here| !here.asking);
     assert_eq!(names(&here), ["Up", "Claude Opus 5.6"]);
     let offers = here.offers.as_ref().unwrap();
-    assert_eq!((offers[0].context, offers[1].context, offers[1].price), (Some(9000), Some(1_000_000), Price::Free));
+    assert_eq!((offers[0].context, offers[1].context, offers[1].price), (Some(9000), Some(1_000_000), Price::Unknown));
     assert!(here.took.is_some() && here.failed.is_none());
 
     choose(&desk, Choose::Look { again: false });

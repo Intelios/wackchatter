@@ -184,7 +184,7 @@ fn a_new_library_says_how_people_get_there() {
     real.home.provider.asked().give(&list(&["made/up"]));
     real.until(|app| app.view.market.nearby.iter().any(|one| matches!(one.running, Running::Yes(1..))));
     real.draw(30);
-    assert!(real.says("Next door is running on this Mac."));
+    assert!(real.says("Next door is running."));
     real.window.click("use what is near");
     real.until(|app| !app.view.market.connections.is_empty());
     real.draw(30);

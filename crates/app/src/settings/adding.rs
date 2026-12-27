@@ -19,8 +19,6 @@ use crate::theme::{Theme, body};
 
 /// Who most people have a key of.
 const OFTEN: [&str; 4] = ["openrouter", "anthropic", "openai", "deepseek"];
-/// The servers that are listed whether they run or not.
-const LISTED: usize = 2;
 
 const SEARCH: &str = "providers";
 const ADDRESS: &str = "new address";
@@ -75,14 +73,9 @@ impl App {
     }
 
     /// Connects to a server on this computer, which wants no key.
-    fn add_near(&mut self, server: &Server, tx: &mut Tx) {
-        if matches!(server.running, Running::Yes(_)) {
-            let (name, address) = (server.name.to_string(), server.address.to_string());
-            self.make_connection(made(name, Kind::Compatible, address), "");
-        } else {
-            // It may only be somewhere else than usual.
-            self.add_from(None, &server.address, tx);
-        }
+    fn add_near(&mut self, server: &Server) {
+        let (name, address) = (server.name.to_string(), server.address.to_string());
+        self.make_connection(made(name, Kind::Compatible, address), "");
     }
 
     /// Connects to one of those, and asks which of its models whoever comes should speak through.
@@ -214,11 +207,10 @@ fn who(app: &App, search: &TextEdit) -> Vec<El> {
     }
     let often = OFTEN.iter().filter_map(|id| market.vendors.iter().find(|vendor| *vendor.id == **id));
     let often = often.map(|one| vendor(one, theme));
-    let near = market.nearby.iter().enumerate();
-    let near = near.filter(|(at, server)| *at < LISTED || matches!(server.running, Running::Yes(_)));
-    let near: Vec<El> = near.map(|(_, one)| server(one, theme)).collect();
+    // Only what is really there. Nobody has to be told about servers they don't run.
+    let near: Vec<El> = market.nearby.iter().filter_map(|one| server(one, theme)).collect();
     let near = (!near.is_empty())
-        .then(|| col().w_full().gap(2.0).child(heading("On this Mac", theme).px(8.0).pb(4.0)).children(near));
+        .then(|| col().w_full().gap(2.0).child(heading("Local servers", theme).px(8.0).pb(4.0)).children(near));
     let often = col().w_full().gap(2.0).child(heading("Often used", theme).px(8.0).pb(4.0)).children(often);
     std::iter::once(field).chain([often]).chain(near).chain([elsewhere]).collect()
 }
@@ -256,18 +248,18 @@ fn vendor(vendor: &Vendor, theme: &Theme) -> El {
         .on_press(move |app: &mut App, tx: &mut Tx| app.add_from(Some(picked.clone()), &picked.address, tx))
 }
 
-fn server(server: &Server, theme: &Theme) -> El {
-    let (about, here) = match server.running {
-        Running::Asking => ("Looking for it…".to_owned(), false),
-        Running::No => ("Not running".to_owned(), false),
-        Running::Yes(0) => ("Running, without a model yet".to_owned(), true),
-        Running::Yes(models) => (format!("Running, {}", count(models, "model")), true),
+fn server(server: &Server, theme: &Theme) -> Option<El> {
+    let about = match server.running {
+        Running::Asking | Running::No => return None,
+        Running::Yes(0) => "Running, without a model yet".to_owned(),
+        Running::Yes(models) => format!("Running, {}", count(models, "model")),
     };
-    let light = here.then(|| el().w(8.0).h(8.0).mr(6.0).radius(4.0).fill(theme.lore));
+    let light = el().w(8.0).h(8.0).mr(6.0).radius(4.0).fill(theme.lore);
     let picked = server.clone();
-    option(mark(None, &server.name, Kind::Compatible, theme), &server.name, &about, light, theme)
+    let whole = option(mark(None, &server.name, Kind::Compatible, theme), &server.name, &about, Some(light), theme)
         .key(format!("server {}", server.name))
-        .on_press(move |app: &mut App, tx: &mut Tx| app.add_near(&picked, tx))
+        .on_press(move |app: &mut App, _: &mut Tx| app.add_near(&picked));
+    Some(whole)
 }
 
 /// Everybody that was found.

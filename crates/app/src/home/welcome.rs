@@ -293,8 +293,8 @@ fn voice(app: &App, room: f32) -> Option<El> {
     let theme = &app.look.theme;
     let near = app.view.market.nearby.iter().find(|server| matches!(server.running, Running::Yes(1..)));
     let about = match near {
-        Some(server) => format!("{} is running on this Mac.", server.name),
-        None => "One you have a key for, or one that runs on this Mac.".into(),
+        Some(server) => format!("{} is running.", server.name),
+        None => "One you have a key for, or a server of your own.".into(),
     };
     let line = |words: &str, size: f32, weight: f32| text(words).font(body(size, weight)).wrap();
     let words = col()

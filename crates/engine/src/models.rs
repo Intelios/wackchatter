@@ -64,8 +64,6 @@ pub struct Source {
     pub key: Option<Arc<str>>,
     /// It has no key, and nobody answers there without one.
     pub needs_key: bool,
-    /// It runs on this computer.
-    pub here: bool,
     /// What its models are picked for, models that follow the chat's included.
     pub jobs: Vec<Job>,
     /// It is being asked what it has.
@@ -160,7 +158,8 @@ pub fn kind_at(address: &str) -> Kind {
     }
 }
 
-/// Whether a server runs on this computer.
+/// Whether a server is reached on this computer. That says nothing about where its models are or what they
+/// cost: it may only pass on what it is asked to somebody who charges for it.
 pub(crate) fn is_here(connection: &Connection) -> bool {
     is_local_url(&connection.address)
 }
@@ -245,7 +244,6 @@ fn describe(
     let known = known.as_ref();
     let (listing, theirs) = (known.map(|known| &*known.0), known.is_some_and(|known| known.1));
     let price = match listed.charge {
-        _ if is_here(connection) => Price::Free,
         Some(charge) if charge.input == 0.0 && charge.output == 0.0 => Price::Free,
         Some(charge) => Price::Of { read: charge.input, written: charge.output },
         // What its maker takes for it says nothing about what this server does.
@@ -354,7 +352,7 @@ mod tests {
         let opus = Price::Of { read: 4.0, written: 20.0 };
         assert_eq!(price(Kind::Anthropic, Kind::Anthropic.address(), "claude-opus-5-6"), opus);
         assert_eq!(price(Kind::Compatible, "https://example.com/v1", "claude-opus-5-6"), Price::Unknown);
-        assert_eq!(price(Kind::Compatible, "http://localhost:11434/v1", "qwen3:32b"), Price::Free);
+        assert_eq!(price(Kind::Compatible, "http://localhost:11434/v1", "qwen3:32b"), Price::Unknown);
         let plan = price(Kind::Compatible, "https://api.z.ai/api/coding/paas/v4", "glm-5.3");
         assert_eq!(plan, Price::Unknown, "a subscription pays for it");
     }
