@@ -11,6 +11,8 @@ use wackcore::{Block, Response, Role, Usage};
 
 use super::*;
 
+use crate::model::{Level, Own};
+
 const OPENROUTER: &str = "https://openrouter.ai/api/v1";
 
 fn wren() -> Draft {
@@ -424,7 +426,8 @@ fn what_others_do_to_an_entry_is_news() {
     };
     change(&mut desk, "entry/new-1/text", json!("Off the point. It is green."));
     let late = refused(&mut desk, "write_entry", json!({ "entry": "The wreck", "text": "Sunk." }));
-    assert!(late.starts_with("The user has just changed lorebook entry “The wreck”"), "{late}");
+    assert!(late.starts_with("The user has just changed something there"), "{late}");
+    assert!(late.contains("this wasn't done: lorebook entry “The wreck”."), "{late}");
     change(&mut desk, "entry/new-1/keys", json!(["wreck", "hull"]));
     change(&mut desk, "entry/own/text", json!("Loud."));
     change(&mut desk, "entries", json!(["new-1", "own"]));
@@ -480,6 +483,58 @@ fn a_block_goes_by_its_name() {
     // The person sees a preset that SillyTavern can read.
     desk.undo(6).unwrap();
     assert_eq!(desk.draft().text("prompt/a2/content"), "One.");
+}
+
+/// Beside nothing else a name says which block is meant. It is a new one only where that is plain.
+#[test]
+fn a_block_keeps_its_name_when_a_model_finds_it_by_that() {
+    let (_folder, mut desk) = begun(Kind::Preset, preset());
+    let named = |desk: &Desk| desk.draft().text("prompt/a1/name").to_owned();
+    let told = done(&mut desk, "set_block", json!({ "name": "style", "on": false }));
+    assert_eq!((told.as_str(), &*named(&desk)), ("Edit 1: “✒️ Style” changed: switched off.", "✒️ Style"));
+    done(&mut desk, "set_block", json!({ "name": "a1", "on": true }));
+    assert_eq!(named(&desk), "✒️ Style");
+    // All of a block, as SillyTavern has them.
+    let whole = json!({ "identifier": "a1", "name": "Style", "role": "system", "injection_depth": 2, "injection_order": 90, "forbid_overrides": false });
+    let told = done(&mut desk, "set_block", whole);
+    assert_eq!(told, "Edit 3: “✒️ Style” changed: in the chat at depth 2, order 90.");
+
+    done(&mut desk, "set_block", json!({ "block": "Style", "new_name": "Style" }));
+    assert_eq!(named(&desk), "Style", "without its picture, as it was asked");
+    // What the tool called it before, which older sessions are full of.
+    done(&mut desk, "set_block", json!({ "block": "Style", "name": "Voice" }));
+    assert_eq!(named(&desk), "Voice");
+}
+
+/// A model that hears nothing was wrong believes that it is done.
+#[test]
+fn a_model_hears_of_everything_a_tool_has_no_use_for() {
+    let (_folder, mut desk) = begun(Kind::Preset, preset());
+    let told = refused(&mut desk, "set_block", json!({ "block": "Style", "insertion_depth": 2, "sticky": true }));
+    assert!(told.contains("“insertion_depth” and “sticky”"), "{told}");
+    assert!(told.contains("It takes block, new_name, role, on, depth, order, only and final."), "{told}");
+    let told = refused(&mut desk, "set_block", json!({ "block": "Style" }));
+    assert!(told.contains("Nothing says what to change about “✒️ Style”"), "{told}");
+    let told = refused(&mut desk, "set_block", json!({ "block": "Style", "on": "sometimes" }));
+    assert_eq!(told, "“on” has to be true or false, so nothing was done.");
+    let told = refused(&mut desk, "set_block", json!({ "block": "Style", "depth": "top", "on": false }));
+    assert_eq!(told, "“depth” has to be a whole number, so nothing was done.");
+    // Nothing there is nothing said, and not the end of the chat.
+    let told = done(&mut desk, "set_block", json!({ "block": "Style", "depth": "", "on": false, "position": 1 }));
+    assert!(told.starts_with("Edit 1: “✒️ Style” changed: switched off. “position” is no argument"), "{told}");
+    let same = done(&mut desk, "set_block", json!({ "block": "Style", "on": false }));
+    assert!(same.contains("like that already"), "{same}");
+
+    let (_folder, mut desk) = begun(Kind::Card, wren());
+    done(&mut desk, "write_entry", json!({ "entry": "The wreck", "keys": ["wreck"], "text": "Off the point." }));
+    let told = done(&mut desk, "write_entry", json!({ "entry": "The wreck", "constant": true }));
+    assert_eq!(told, "Edit 2: lorebook entry “The wreck” changed: it always goes in.");
+    let told = refused(&mut desk, "write_entry", json!({ "entry": "The wreck", "disable": true }));
+    assert!(told.contains("“disable” is no argument of write_entry"), "{told}");
+    assert!(told.contains("It takes entry, keys, text, always, on and new_name."), "{told}");
+    refused(&mut desk, "write_entry", json!({ "entry": "The wreck" }));
+    let told = done(&mut desk, "write_entry", json!({ "entry": "The wreck", "name": "The hulk" }));
+    assert_eq!(told, "Edit 3: lorebook entry “The wreck” changed: its name.");
 }
 
 #[test]
@@ -863,7 +918,7 @@ fn nothing_the_person_just_wrote_is_written_over() {
     let (_folder, mut desk) = begun(Kind::Card, wren());
     by_hand(&mut desk, "scenario", "The lamp burns blue.");
     let told = refused(&mut desk, "write_field", json!({ "field": "scenario", "text": "Dawn." }));
-    assert!(told.contains("The user has just changed scenario"), "{told}");
+    assert!(told.contains("just changed something there, so this wasn't done: scenario."), "{told}");
     // Words it quotes are found in what is there now, or shown to it.
     let told = refused(
         &mut desk,
@@ -873,6 +928,123 @@ fn nothing_the_person_just_wrote_is_written_over() {
     assert!(told.contains("Nothing like") || told.contains("The lamp burns blue."), "{told}");
     assert!(note(&mut desk).contains("The lamp burns blue."));
     done(&mut desk, "write_field", json!({ "field": "scenario", "text": "Dawn." }));
+}
+
+/// The person can go on while a model writes, so what it calls the second may be another one by the
+/// time it is done.
+#[test]
+fn a_number_means_what_the_model_was_shown_under_it() {
+    let (_folder, mut desk) = begun(Kind::Card, wren());
+    let texts = |desk: &Desk| -> Vec<String> {
+        let draft = desk.draft();
+        let places = draft.list("greetings").into_iter().map(|id| format!("greeting/{id}"));
+        std::iter::once("first_mes".to_owned()).chain(places).map(|place| draft.text(&place).to_owned()).collect()
+    };
+    let swap = |desk: &mut Desk, list: &str| {
+        let mut order: Vec<String> = desk.draft().list(list).into_iter().map(str::to_owned).collect();
+        order.reverse();
+        by_hand(desk, list, order);
+    };
+    let late = "“You’re late,” she says.";
+    swap(&mut desk, "greetings");
+    assert_eq!(texts(&desk), [late, "Rain on the glass.", "The harbour is empty."]);
+    let told = done(&mut desk, "write_field", json!({ "field": "greeting", "number": 2, "text": "A full harbour." }));
+    assert!(told.starts_with("Edit 2: greeting 3 written. The user has moved"), "{told}");
+    assert_eq!(texts(&desk), [late, "Rain on the glass.", "A full harbour."]);
+    let edit = json!({ "field": "greeting", "number": 3, "old_text": "glass", "new_text": "roof" });
+    done(&mut desk, "edit_field", edit);
+    assert_eq!(texts(&desk)[1], "Rain on the roof.");
+    let told = refused(&mut desk, "move_greeting", json!({ "number": 2, "to": 3 }));
+    assert!(told.starts_with("The user has just changed the greetings"), "{told}");
+    // Another one is the last, however many there are by now.
+    by_hand(&mut desk, "greeting/own", "Mine.");
+    by_hand(&mut desk, "greetings", json!(["2", "1", "own"]));
+    done(&mut desk, "write_field", json!({ "field": "greeting", "number": 4, "text": "Fog." }));
+    assert_eq!(texts(&desk)[3..], ["Mine.", "Fog."]);
+    done(&mut desk, "remove_greeting", json!({ "number": 3 }));
+    assert_eq!(texts(&desk), [late, "A full harbour.", "Mine.", "Fog."]);
+    let fog = desk.draft().list("greetings").pop().unwrap().to_owned();
+    by_hand(&mut desk, "greetings", json!(["own", fog]));
+    let told = refused(&mut desk, "write_field", json!({ "field": "greeting", "number": 2, "text": "Late." }));
+    assert!(told.starts_with("The user has just taken out greeting 2"), "{told}");
+
+    // The first message has no name of its own, so another one can come to stand where it did.
+    let (_folder, mut desk) = begun(Kind::Card, wren());
+    by_hand(&mut desk, "first_mes", "The harbour is empty.");
+    by_hand(&mut desk, "greeting/1", late);
+    for (tool, input) in [
+        ("write_field", json!({ "field": "greeting", "number": 2, "text": "A full harbour." })),
+        ("write_field", json!({ "field": "first_message", "text": "“Oh.”" })),
+        ("remove_greeting", json!({ "number": 2 })),
+        ("move_greeting", json!({ "number": 2, "to": 3 })),
+    ] {
+        let told = refused(&mut desk, tool, input);
+        assert!(told.starts_with("The user has just changed"), "{told}");
+    }
+
+    // The newest update is the first, so one more on top gives every other another number.
+    done(&mut desk, "write_update", json!({ "label": "1.0", "text": "She is here." }));
+    let id = desk.draft().list("updates")[0].to_owned();
+    by_hand(&mut desk, "update/own/text", "Mine.");
+    by_hand(&mut desk, "updates", json!(["own", id]));
+    done(&mut desk, "write_update", json!({ "number": 1, "label": "1.1" }));
+    let labels: Vec<_> = desk.draft().updates().map(|update| (update.label, update.text)).collect();
+    assert_eq!(labels, [("", "Mine."), ("1.1", "She is here.")]);
+    done(&mut desk, "remove_update", json!({ "number": 1 }));
+    assert_eq!(desk.draft().list("updates"), ["own"]);
+}
+
+#[test]
+fn a_letter_that_was_on_its_way_undoes_nothing_the_model_wrote() {
+    let (_folder, mut desk) = begun(Kind::Card, wren());
+    let dog = json!({ "field": "scenario", "old_text": "gone out.", "new_text": "gone out. A dog barks." });
+    desk.type_into("scenario", json!("The old lamp has gone out.")).unwrap();
+    done(&mut desk, "edit_field", dog);
+    assert_eq!(desk.draft().text("scenario"), "The old lamp has gone out. A dog barks.");
+    desk.type_into("scenario", json!("The older lamp has gone out.")).unwrap();
+    assert_eq!(desk.typed_draft().text("scenario"), "The older lamp has gone out. A dog barks.");
+    desk.type_into("scenario", json!("The oldest lamp has gone out. A dog barks.")).unwrap();
+    assert_eq!(desk.typed_draft().text("scenario"), "The oldest lamp has gone out. A dog barks.");
+    desk.settle_typing().unwrap();
+    // Each of them did something of its own, and can be taken back alone.
+    desk.undo(2).unwrap();
+    assert_eq!(desk.draft().text("scenario"), "The oldest lamp has gone out.");
+    assert_eq!(
+        desk.edits().iter().map(|edit| edit.by).collect::<Vec<_>>(),
+        [By::Person, By::Model, By::Person, By::Person]
+    );
+}
+
+#[test]
+fn nothing_the_person_just_changed_is_taken_out_or_set_back() {
+    let late = |told: String| assert!(told.starts_with("The user has just changed something there"), "{told}");
+    let (_folder, mut desk) = begun(Kind::Card, wren());
+    let entry = |name: &str| json!({ "entry": name, "keys": ["wreck"], "text": "Off the point." });
+    done(&mut desk, "write_entry", entry("The wreck"));
+    done(&mut desk, "write_entry", entry("The mill"));
+    by_hand(&mut desk, "entry/new-1/text", "Mine.");
+    late(refused(&mut desk, "remove_entry", json!({ "entry": "The wreck" })));
+    by_hand(&mut desk, "entry/new-2/keys", json!(["mill", "sails"]));
+    late(refused(&mut desk, "write_entry", json!({ "entry": "The mill", "keys": ["mill"] })));
+    done(&mut desk, "write_entry", json!({ "entry": "The mill", "always": true }));
+    by_hand(&mut desk, "greeting/1", "Mine too.");
+    late(refused(&mut desk, "remove_greeting", json!({ "number": 2 })));
+    // Once it has heard of that, it knows what it does.
+    note(&mut desk);
+    done(&mut desk, "remove_entry", json!({ "entry": "The wreck" }));
+    done(&mut desk, "remove_greeting", json!({ "number": 2 }));
+
+    let (_folder, mut desk) = begun(Kind::Preset, preset());
+    by_hand(&mut desk, "prompt/a1/content", "Mine.");
+    late(refused(&mut desk, "remove_block", json!({ "block": "Style" })));
+    by_hand(&mut desk, "prompt/a1/on", false);
+    late(refused(&mut desk, "set_block", json!({ "block": "Style", "on": true })));
+    done(&mut desk, "set_block", json!({ "block": "Style", "role": "user" }));
+    by_hand(&mut desk, "temperature", 1.2);
+    late(refused(&mut desk, "change_setting", json!({ "setting": "temperature", "value": "0.4" })));
+    note(&mut desk);
+    done(&mut desk, "change_setting", json!({ "setting": "temperature", "value": "0.4" }));
+    done(&mut desk, "remove_block", json!({ "block": "Style" }));
 }
 
 fn connection() -> Connection {
@@ -906,10 +1078,9 @@ async fn play(desk: &Mutex<Desk>, steps: Vec<Step>) -> (Result<Ending>, Vec<Even
     let mut seen = std::mem::take(&mut *lock(&seen));
     // Every request that goes off comes back.
     let count = |is: fn(&Event) -> bool| seen.iter().filter(|event| is(event)).count();
-    let folded = count(|event| matches!(event, Event::Folded(Ok(()))));
     let (asked, came) =
         (count(|event| matches!(event, Event::Asked(_))), count(|event| matches!(event, Event::Came { .. })));
-    assert!((asked..=asked + folded).contains(&came), "{asked} went off and {came} came back");
+    assert_eq!((asked, came), (provider.requests().len(), asked));
     seen.retain(|event| !matches!(event, Event::Asked(_) | Event::Came { .. }));
     (ending, seen, provider)
 }
@@ -1190,6 +1361,77 @@ async fn a_word_is_summarised_too() {
     assert_eq!(ending, Ok(Ending::Done));
     let asked = provider.requests()[0].messages[0].text();
     assert!(asked.contains("[assistant]\nNo.\n"), "{asked}");
+}
+
+/// A summary is paid for like anything else, so whoever counts hears of its requests too.
+#[tokio::test(start_paused = true)]
+async fn every_request_for_a_summary_is_told_of() {
+    let (_folder, desk) = begun(Kind::Card, wren());
+    let desk = Mutex::new(desk);
+    assert_eq!(play(&desk, vec![say("No.")]).await.0, Ok(Ending::Done));
+    let model = claude();
+    let sum_up = async |steps: Vec<Step>, stop: CancellationToken, stops: bool| {
+        let provider = ScriptedProvider::new(steps);
+        let seen = Mutex::new(Vec::new());
+        let tell = |event: Event| {
+            if stops && matches!(event, Event::Said(_)) {
+                stop.cancel();
+            }
+            lock(&seen).push(event);
+        };
+        let ending = sum_up(&desk, &writer(&model, &provider), &stop, &tell).await;
+        (ending, std::mem::take(&mut *lock(&seen)), provider)
+    };
+    let Step::Reply(response) = say("The model declined.") else { panic!() };
+    let mut answer = Answer::from(response);
+    answer.details.cost = Some(0.25);
+    let busy = LlmError::new(ErrorKind::Unavailable, "Busy.");
+    let steps = vec![Step::Fail(busy.clone()), Step::Answer(Box::new(answer.clone()))];
+    let (ending, seen, provider) = sum_up(steps, CancellationToken::new(), false).await;
+    assert_eq!(ending, Ok(Ending::Done));
+    let asked: Vec<_> =
+        seen.iter().filter_map(|event| if let Event::Asked(asked) = event { Some(asked) } else { None }).collect();
+    assert_eq!(asked.iter().map(|asked| asked.request.clone()).collect::<Vec<_>>(), provider.requests());
+    let came: Vec<_> = seen.iter().filter(|event| matches!(event, Event::Came { .. })).cloned().collect();
+    let failed = Event::Came { details: Details::default(), outcome: Outcome::Failed };
+    assert_eq!(came, [failed, Event::Came { details: answer.details, outcome: Outcome::Finished }]);
+    assert!(matches!((&seen[0], seen.last()), (Event::Folding, Some(Event::Folded(Ok(()))))), "{seen:?}");
+
+    // One that somebody stops was paid for up to there.
+    lock(&desk).say("Why not?").unwrap();
+    assert_eq!(play(&desk, vec![say("Because.")]).await.0, Ok(Ending::Done));
+    let (ending, seen, _) = sum_up(vec![Step::Hang { text: "The".into() }], CancellationToken::new(), true).await;
+    assert_eq!(ending, Ok(Ending::Stopped));
+    let end = &seen[seen.len() - 2..];
+    assert!(matches!(end, [Event::Came { outcome: Outcome::Stopped, .. }, Event::Folded(Err(_))]), "{seen:?}");
+    let (stop, provider) = (CancellationToken::new(), ScriptedProvider::new([Step::Fail(busy)]));
+    let waits = async {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        stop.cancel();
+    };
+    let writer = writer(&model, &provider);
+    let (ending, ()) = tokio::join!(super::sum_up(&desk, &writer, &stop, &|_| {}), waits);
+    assert_eq!((ending, provider.requests().len()), (Ok(Ending::Stopped), 1), "without another request");
+}
+
+/// How hard to think was picked for designing.
+#[tokio::test]
+async fn a_summary_isnt_thought_about_as_hard_as_the_card() {
+    let (_folder, desk) = begun(Kind::Card, wren());
+    let desk = Mutex::new(desk);
+    assert_eq!(play(&desk, vec![say("No.")]).await.0, Ok(Ending::Done));
+    let own = |id: &str, level| Model::new(&connection(), None, id).unwrap().with_effort(Some(Own::At(level)));
+    let asked = async |model: Model| {
+        lock(&desk).say("Why?").unwrap();
+        assert_eq!(play(&desk, vec![say("Because.")]).await.0, Ok(Ending::Done));
+        let provider = ScriptedProvider::new([say("The model declined.")]);
+        sum_up(&desk, &writer(&model, &provider), &CancellationToken::new(), &|_| {}).await.unwrap();
+        (provider.requests()[0].effort, provider.extras()[0].clone().unwrap().thinking)
+    };
+    let (level, thinking) = asked(own("anthropic/claude-haiku-4.5", Level::High)).await;
+    assert_eq!((level, thinking.budget, thinking.off), (None, None, false));
+    let (level, thinking) = asked(own("moonshotai/kimi-k3", Level::Off)).await;
+    assert_eq!((level, thinking.off), (None, true), "one that isn't to think at all doesn't");
 }
 
 /// A summary costs a request, so it has to make room. Here the draft alone is more than the model

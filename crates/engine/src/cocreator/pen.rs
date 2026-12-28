@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 use wackchatter_story::draft::Change;
 
 use super::Desk;
-use super::tools::{self, Bench, Done, OTHER_NAMES, plain};
+use super::tools::{self, Bench, Done, other_names, plain};
 
 /// The arguments that are texts to be read as they are written. Half of any other says nothing.
 const TEXTS: [&str; 2] = ["new_text", "text"];
@@ -34,7 +34,9 @@ impl Desk {
             // Which place it is about can be known before the first word is there.
             args.extend(TEXTS.map(|text| (text.to_owned(), json!("…"))));
         }
-        let bench = Bench { references: &[], ..self.bench() };
+        // Where somebody types, nothing of it will be written.
+        let draft = self.typed_draft();
+        let bench = Bench { draft: &draft, references: &[], ..self.bench() };
         let Ok(Done::Edit { changes, .. }) = tools::run(self.kind(), tool, &Value::Object(args), &bench) else {
             return Pen::default();
         };
@@ -64,8 +66,7 @@ fn rename(changes: &mut [Change]) {
 }
 
 fn is(key: &str, name: &str) -> bool {
-    let others = OTHER_NAMES.iter().find(|(ours, _)| *ours == name).map_or(&[][..], |(_, others)| others);
-    std::iter::once(name).chain(others.iter().copied()).any(|name| plain(name) == plain(key))
+    std::iter::once(name).chain(other_names(name).iter().copied()).any(|name| plain(name) == plain(key))
 }
 
 /// The arguments in the beginning of an object. The one it breaks off in is left out, unless it is a

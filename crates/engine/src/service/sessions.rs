@@ -126,7 +126,6 @@ pub(super) struct Sitting {
     pub bench: Bench,
     pub side: Beside,
     run: Option<Run>,
-    typed: Option<Typed>,
     trouble: Option<Arc<str>>,
     pub clashes: Vec<Clash>,
     /// Something came while nobody was looking.
@@ -161,12 +160,6 @@ struct Drawn {
     window: Option<u64>,
 }
 
-/// What somebody types and hasn't finished.
-struct Typed {
-    change: Change,
-    last: Instant,
-}
-
 /// A model at work.
 pub(super) struct Run {
     pub number: u64,
@@ -193,7 +186,14 @@ pub(super) fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Now {
-    pub fn hear(&mut self, event: Event, entries: usize, (model, feature, counter): (&Model, &'static str, &Counter)) {
+    /// Takes in what happened. Says whether there is anything new to see: nobody reads a summary along.
+    pub fn hear(
+        &mut self,
+        event: Event,
+        entries: usize,
+        (model, feature, counter): (&Model, &'static str, &Counter),
+    ) -> bool {
+        let is_seen = !self.folding || !matches!(event, Event::Said(_) | Event::Thought(_));
         match event {
             Event::Asked(outgoing) => {
                 (self.arrived.text, self.arrived.thoughts) = Default::default();
@@ -227,10 +227,12 @@ impl Now {
                 self.arrived.again = Some(Again { attempt, of, at: Instant::now() + wait, why: why.into() });
             }
             Event::Folding => self.folding = true,
-            Event::Folded(_) => self.folding = false,
+            Event::Folded(_) => {
+                self.folding = false;
+                (self.arrived.text, self.arrived.thoughts) = Default::default();
+            }
             Event::Came { details, outcome } => {
-                // A summary is asked for elsewhere, and nobody has seen that request.
-                let Some((outgoing, at)) = &self.asked else { return };
+                let Some((outgoing, at)) = &self.asked else { return is_seen };
                 let mut arrived = self.arrived.clone();
                 arrived.again = None;
                 for (_, tool, json) in &self.calls {
@@ -244,33 +246,13 @@ impl Now {
             }
             Event::Ran { .. } => {}
         }
+        is_seen
     }
 }
 
 impl Sitting {
     pub fn desk(&self) -> MutexGuard<'_, Desk> {
         lock(&self.desk)
-    }
-
-    /// The draft with whatever is just being typed.
-    pub fn draft(&self, desk: &Desk) -> Draft {
-        let mut draft = desk.draft().clone();
-        if let Some(typed) = &self.typed {
-            draft.insist(&typed.change);
-        }
-        draft
-    }
-
-    /// Makes an edit of what was typed. Nothing else happens before that is done.
-    fn settle(&mut self) -> Result<(), String> {
-        let Some(Typed { change, .. }) = self.typed.take() else { return Ok(()) };
-        let mut desk = lock(&self.desk);
-        let mut then = desk.draft().clone();
-        // The model may have written there meanwhile.
-        then.insist(&change);
-        let changes = desk.draft().differences(&then);
-        let what = session::called(desk.kind(), &then, &change.place);
-        desk.change(&what, changes).map(|_| ())
     }
 
     fn state(&self) -> State {
@@ -283,7 +265,8 @@ impl Sitting {
 
     /// Whether anything happened here since there were this many entries.
     pub fn went_on(&self, from: usize) -> bool {
-        self.typed.is_some() || lock(&self.desk).entries().len() > from
+        let desk = lock(&self.desk);
+        desk.typing().is_some() || desk.entries().len() > from
     }
 
     /// Has what there is to learn from read again.
@@ -469,7 +452,6 @@ impl Service {
             folder,
             desk: Arc::new(Mutex::new(desk)),
             run: None,
-            typed: None,
             trouble: None,
             clashes: Vec::new(),
             unseen: false,
@@ -554,7 +536,8 @@ impl Service {
         }
         if !matches!(work, Work::Stop) {
             // What was typed came first, and the model has to know of it.
-            if let Err(why) = self.sittings[at].settle() {
+            let settled = self.sittings[at].desk().settle_typing();
+            if let Err(why) = settled {
                 self.sittings[at].trouble = Some(why.into());
             }
         }
@@ -687,17 +670,10 @@ impl Service {
     /// Takes in what somebody types. It counts from the first letter, and is an edit once they stop.
     fn type_into(&mut self, at: usize, place: &str, value: Value) {
         let sitting = &mut self.sittings[at];
-        if sitting.typed.as_ref().is_some_and(|typed| typed.change.place != place)
-            && let Err(why) = sitting.settle()
-        {
+        let typed = sitting.desk().type_into(place, value);
+        if let Err(why) = typed {
             sitting.trouble = Some(why.into());
         }
-        let before = match &sitting.typed {
-            Some(typed) => typed.change.before.clone(),
-            None => sitting.desk().draft().get(place).clone(),
-        };
-        let change = Change { place: place.to_owned(), before, after: value };
-        sitting.typed = (change.before != change.after).then(|| Typed { change, last: Instant::now() });
         sitting.saved = None;
         self.later();
         self.show_session();
@@ -708,15 +684,16 @@ impl Service {
         let mut wait: Option<Instant> = None;
         let mut settled = false;
         for sitting in &mut self.sittings {
-            let Some(typed) = &sitting.typed else { continue };
-            let due = typed.last + BREATH;
+            let Some(last) = sitting.desk().typing().map(|(_, last)| last) else { continue };
+            let due = last + BREATH;
             if !all && due > Instant::now() {
                 wait = Some(wait.map_or(due, |wait| wait.min(due)));
                 continue;
             }
             settled = true;
             sitting.touch();
-            if let Err(why) = sitting.settle() {
+            let done = sitting.desk().settle_typing();
+            if let Err(why) = done {
                 sitting.trouble = Some(why.into());
             }
         }
@@ -817,8 +794,9 @@ impl Service {
             let news = Notify::new();
             let tell = |event: Event| {
                 let entries = lock(&desk).entries().len();
-                lock(&doing).hear(event, entries, (&model, feature, &counter));
-                news.notify_one();
+                if lock(&doing).hear(event, entries, (&model, feature, &counter)) {
+                    news.notify_one();
+                }
             };
             let effort = sampling.as_ref().map_or_else(Default::default, |preset| preset.effort());
             let writer = Writer { model: &model, provider: model.provider(), effort, sampling: sampling.as_deref() };
@@ -1058,8 +1036,8 @@ impl Service {
             base: drawn.base,
             talk: drawn.talk,
             marks: drawn.marks,
-            can_undo: desk.undoable().is_some() || sitting.typed.is_some(),
-            can_redo: desk.redoable().is_some() && sitting.typed.is_none(),
+            can_undo: desk.undoable().is_some() || desk.typing().is_some(),
+            can_redo: desk.redoable().is_some() && desk.typing().is_none(),
             changes: drawn.changes + usize::from(sitting.folder.face().is_some()),
             always: drawn.always,
             weighs: drawn.weighs,
@@ -1102,8 +1080,11 @@ impl Service {
     /// Everything that only changes when something happened in the session.
     fn draw_session(&mut self, at: usize, model: Option<&Picked>) -> Drawn {
         let sitting = &self.sittings[at];
-        let typed = sitting.typed.as_ref().map(|typed| (typed.change.place.clone(), typed.change.after.clone()));
-        let marker = (sitting.desk().entries().len(), typed, model.map(|model| model.pick.clone()));
+        let marker = {
+            let desk = sitting.desk();
+            let typed = desk.typing().map(|(change, _)| (change.place.clone(), change.after.clone()));
+            (desk.entries().len(), typed, model.map(|model| model.pick.clone()))
+        };
         if let Some((drawn, what)) = &sitting.drawn
             && *drawn == marker
         {
@@ -1114,7 +1095,7 @@ impl Service {
         let catalog = self.almanac.get();
         let sitting = &mut self.sittings[at];
         let desk = lock(&sitting.desk);
-        let draft = sitting.draft(&desk);
+        let draft = desk.typed_draft();
         let marks = session::marks(&desk, &draft);
         let mut before = draft.clone();
         for lit in &marks {
@@ -1156,10 +1137,11 @@ fn drafting(run: &Run, desk: &Desk) -> (Drafting, Vec<Change>) {
     let pen = call.map(|(_, tool, json)| desk.writing(tool, json));
     let mut changes = Vec::new();
     let writing = pen.map(|pen| {
-        let mut then = desk.draft().clone();
+        let before = desk.typed_draft();
+        let mut then = before.clone();
         pen.changes.iter().for_each(|change| then.make(change));
         let place = pen.place.as_deref();
-        let was = place.map(|place| desk.draft().text(place)).unwrap_or_default();
+        let was = place.map(|place| before.text(place)).unwrap_or_default();
         let is = place.filter(|_| !pen.changes.is_empty()).map(|place| then.text(place));
         let bits = match is {
             Some(is) if pen.afresh => vec![(wackchatter_story::marks::Bit::New, 0..is.len())],
@@ -1175,7 +1157,7 @@ fn drafting(run: &Run, desk: &Desk) -> (Drafting, Vec<Change>) {
         changes = pen.changes;
         writing
     });
-    let text = |text: &str| if replied { "" } else { text }.into();
+    let text = |text: &str| if replied || now.folding { "" } else { text }.into();
     let live = Drafting {
         began: run.began,
         thoughts: text(js::trim(&now.arrived.thoughts)),

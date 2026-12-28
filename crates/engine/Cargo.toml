@@ -10,6 +10,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+async-trait = "0.1"
 wackchatter-library.workspace = true
 wackchatter-story.workspace = true
 jiff.workspace = true
@@ -22,7 +23,6 @@ url.workspace = true
 wackcore.workspace = true
 
 [dev-dependencies]
-async-trait = "0.1"
 tempfile.workspace = true
 # Lets a test wait for a retry without waiting.
 tokio = { workspace = true, features = ["test-util"] }

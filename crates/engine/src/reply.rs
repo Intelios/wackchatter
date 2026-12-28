@@ -23,6 +23,9 @@ use crate::ledger::Used;
 use crate::model::{Model, Outgoing};
 use crate::transcript::Again;
 
+/// What a provider reads of a request, as each of them calls it.
+const READ: [&str; 5] = ["system", "systemInstruction", "tools", "messages", "contents"];
+
 /// How often it is told that there is more. A screen shows sixty pictures a second, and nobody sees
 /// what happens between two.
 pub(crate) const BEAT: Duration = Duration::from_millis(16);
@@ -518,7 +521,8 @@ impl Sent<'_> {
             model: details.model.clone().unwrap_or_else(|| self.model.id().to_owned()),
             input_tokens: read.unwrap_or_else(|| {
                 let body = self.model.body(self.outgoing);
-                counter.text(&js::stringify(body.get("messages").unwrap_or(&Value::Null))) as u64
+                let parts = READ.iter().filter_map(|part| body.get(part));
+                parts.map(|part| counter.text(&js::stringify(part)) as u64).sum()
             }),
             output_tokens: written.unwrap_or_else(|| (counter.text(text) + counter.text(&arrived.thoughts)) as u64),
             reasoning_tokens: details.reasoning_tokens.unwrap_or(0),
@@ -561,4 +565,41 @@ fn thinking(block: &Block) -> Option<&str> {
 
 fn milliseconds(time: Duration) -> u64 {
     (time.as_secs_f64() * 1000.0).round() as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use wackchatter_library::{Connection, Kind};
+    use wackchatter_story::tokens::Encoding;
+    use wackcore::{Message, ToolDef};
+
+    use super::*;
+
+    /// Each has its own names for what it is sent.
+    #[test]
+    fn all_of_a_request_is_counted_when_the_provider_counts_nothing() {
+        let counter = Counter::new(Encoding::of("gpt-6.1-sol", ""));
+        let counted = |kind: Kind, id: &str, whole: bool| {
+            let connection = Connection { kind, address: kind.address().into(), ..Connection::default() };
+            let model = Model::new(&connection, None, id).unwrap();
+            let mut outgoing = model.outgoing(crate::model::Thought::default(), "");
+            outgoing.request.messages.push(Message::user("Put the lamp out. ".repeat(100)));
+            if whole {
+                outgoing.request = outgoing.request.system("Mind the stairs. ".repeat(100));
+                outgoing.request.tools = vec![ToolDef::new("look", "Look around. ".repeat(100), json!({}))];
+            }
+            let sent = Sent { id: "g", feature: "chat", model: &model, outgoing: &outgoing, at: Instant::now() };
+            let arrived = Arrived { text: "Dark.".into(), ..Arrived::default() };
+            sent.tally(&arrived, Outcome::Finished, &Details::default(), 0, &counter).unwrap().input_tokens
+        };
+        for (kind, id) in [
+            (Kind::Anthropic, "claude-opus-5-6"),
+            (Kind::Google, "gemini-4-neon"),
+            (Kind::Compatible, "gpt-6.1-sol"),
+            (Kind::OpenRouter, "anthropic/claude-opus-5.6"),
+        ] {
+            let (said, whole) = (counted(kind, id, false), counted(kind, id, true));
+            assert!(said > 400 && whole > said + 600, "{id}: {said} of {whole}");
+        }
+    }
 }

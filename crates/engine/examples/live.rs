@@ -18,7 +18,7 @@ use std::time::Instant;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 use wackchatter_engine::cast::{Cast, Shelf, Wanted};
-use wackchatter_engine::cocreator::{CARD, Desk, Entry, Event, Kind, Writer, run};
+use wackchatter_engine::cocreator::{CARD, Desk, Entry, Event, Kind, Writer, run, sum_up};
 use wackchatter_engine::model::{Model, Own};
 use wackchatter_library::{Library, copy, sample};
 use wackchatter_story::card::Card;
@@ -73,7 +73,10 @@ const PRESET_TURNS: [Turn; 10] = [
         None,
         "Add a short block that keeps replies from ending on a question. It goes into the chat, one message from the end.",
     ),
-    (None, "Put Format right behind it in the list, and make Length a note for people instead of the model."),
+    (
+        None,
+        "Put Format right behind it in the list. Make Length a note for people instead of the model, and call it “How long”.",
+    ),
     (None, "Style should say “the storyteller” wherever it says “the narrator”."),
     (None, "Have it think harder, and give me something to try all of this on."),
 ];
@@ -240,6 +243,16 @@ async fn cocreate(model: &Model, effort: Option<Effort>, what: &str, arguments: 
         }
         happened(&desk.lock().unwrap().entries()[before..], arguments.has("--quiet"));
     }
+    println!("\n── And a summary of all that ──");
+    let used = Mutex::new(Vec::new());
+    let tell = |event| {
+        if let Event::Came { details, .. } = event {
+            used.lock().unwrap().push(details);
+        }
+    };
+    let ending = sum_up(&desk, &writer, &CancellationToken::new(), &tell).await;
+    used.into_inner().unwrap().iter().for_each(|details| bill.add(details));
+    println!("   {ending:?}");
     let desk = desk.into_inner().unwrap();
     let failed = desk.entries().iter().filter(|entry| matches!(entry, Entry::Answer { failed: true, .. })).count();
     println!("\n{} edits, {failed} failed calls.", desk.edits().len());

@@ -123,8 +123,9 @@ impl Service {
         runtime.spawn(async move {
             let news = Notify::new();
             let tell = |event: Event| {
-                lock(&doing).hear(event, 0, (&model, "cocreatorSideChat", &counter));
-                news.notify_one();
+                if lock(&doing).hear(event, 0, (&model, "cocreatorSideChat", &counter)) {
+                    news.notify_one();
+                }
             };
             let writer = Writer { model: &model, provider: model.provider(), effort, sampling: sampling.as_deref() };
             let beat = async {

@@ -72,7 +72,7 @@ pub(super) fn tools() -> Vec<ToolDef> {
             "Change what a block is, not what it says: its name, its role, whether it is on, where it goes. Leave out what should stay.",
             json!({
                 "block": block,
-                "name": { "type": "string", "description": "A new name for it." },
+                "new_name": { "type": "string", "description": "Another name for it." },
                 "role": role,
                 "on": on,
                 "depth": depth_again,
@@ -191,13 +191,7 @@ pub(super) fn run(name: &str, args: &Args, bench: &Bench<'_>) -> Outcome {
             Ok(Done::edit(&what, changes, format!("{what} changed.")))
         }
         "write_block" => {
-            let Text { what, place, says } = text(draft, written(draft, block()?)?);
-            if says != bench.seen.text(&place) {
-                return Err(format!(
-                    "The user has just changed {what}, so it wasn't written over. What they changed comes with this \
-                     answer. Take it in, and write again if it is still needed."
-                ));
-            }
+            let Text { what, place, .. } = text(draft, written(draft, block()?)?);
             let text = meant(args.needed("text")?);
             Ok(Done::edit(&what, draft.changing(place, text.trim()), format!("{what} written.")))
         }
@@ -311,6 +305,9 @@ fn add(draft: &Draft, args: &Args) -> Outcome {
 
 fn set(draft: &Draft, id: &str, args: &Args) -> Outcome {
     let what = called(draft, id);
+    if !args.says_more_than("block") {
+        return Err(format!("Nothing says what to change about {what}, so nothing was done."));
+    }
     let mut changes: Vec<Change> = Vec::new();
     let mut told: Vec<String> = Vec::new();
     let mut change = |part: &str, value: Value, news: String| {
@@ -319,9 +316,7 @@ fn set(draft: &Draft, id: &str, args: &Args) -> Outcome {
             told.push(news);
         }
     };
-    // Under `block`, a name says which one is meant.
-    if let Some(title) = args.text("name").map(str::trim).filter(|title| !title.is_empty() && *title != name(draft, id))
-    {
+    if let Some(title) = args.new_name(name(draft, id)) {
         change("name", title.into(), format!("called “{title}”"));
     }
     if let Some(asked) = args.text("role") {
@@ -353,7 +348,8 @@ fn set(draft: &Draft, id: &str, args: &Args) -> Outcome {
             change("only", only.into(), news);
         }
     }
-    if let Some(last) = args.flag("final") {
+    // No other can be replaced, so nobody needs to be told that one can't.
+    if let Some(last) = args.flag("final").filter(|last| *last || OVERRIDDEN.contains(&id)) {
         if !OVERRIDDEN.contains(&id) {
             return Err("Only Main Prompt and Post-History Instructions can be replaced by a card's own text.".into());
         }

@@ -7,14 +7,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use jiff::{Timestamp, Zoned};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use wackchatter_library::Journal;
 use wackchatter_story::draft::{Change, Draft};
-use wackchatter_story::js;
 use wackchatter_story::random::Random;
+use wackchatter_story::{js, passage};
 use wackcore::agent::compaction;
 use wackcore::{Block, Message, Role, Usage};
 
@@ -23,6 +24,7 @@ use super::tools::{self, Bench, Done, Reference, Test};
 use super::words::{self, Past};
 use super::{Kind, Writer};
 use crate::model::Outgoing;
+use crate::session::called;
 use crate::transcript::{Cached, Prompt};
 
 /// Errors are sentences for the person at the desk.
@@ -30,6 +32,9 @@ pub type Result<T, E = String> = std::result::Result<T, E>;
 
 pub(super) const BUSY: &str = "It is still working on the last thing you said.";
 const IN_THE_WAY: &str = "Something newer changed the same words. Undo that first.";
+
+/// How long what somebody types may take to get here. Nobody sees what a model wrote and answers it that fast.
+const ON_ITS_WAY: Duration = Duration::from_millis(500);
 
 /// Goes up when an older app couldn't read what this one writes. Drafts of cards from before the second have
 /// no [`Entry::Grown`] parts.
@@ -185,7 +190,18 @@ pub struct Desk {
     references: Vec<Reference>,
     /// The model is at work, and nobody else may speak.
     pub(super) busy: bool,
+    typing: Option<Typing>,
+    /// What somebody had typed when a call changed the same text, as far as they may not have seen that yet:
+    /// where, what, and when the last of it was.
+    held: Option<(String, Value, Instant)>,
     pub(super) now: Now,
+}
+
+/// What somebody types and hasn't finished. It isn't an edit yet, but it counts.
+#[derive(Debug)]
+struct Typing {
+    change: Change,
+    last: Instant,
 }
 
 /// What a session has come to: everything that follows from its entries, and nothing else.
@@ -430,6 +446,10 @@ pub(super) struct Foldable {
 }
 
 impl Desk {
+    fn of(journal: Journal, entries: Vec<Entry>, references: Vec<Reference>, now: Now) -> Self {
+        Self { journal, entries, references, busy: false, typing: None, held: None, now }
+    }
+
     /// Starts a session, in a file that isn't there yet.
     pub fn create(
         path: &Path,
@@ -440,7 +460,7 @@ impl Desk {
         references: Vec<Reference>,
     ) -> Result<Self> {
         let journal = Journal::create(path).map_err(|error| error.to_string())?;
-        let mut desk = Self { journal, entries: Vec::new(), references, busy: false, now: Now::new(kind) };
+        let mut desk = Self::of(journal, Vec::new(), references, Now::new(kind));
         let (id, file) = (Random::new().uuid(), file.map(str::to_owned));
         desk.record(Entry::Start { version: VERSION, id, kind, draft, file, at: Timestamp::now() })?;
         desk.record(Entry::Setup { own: own.into(), print: print(kind) })?;
@@ -461,7 +481,7 @@ impl Desk {
             return Err(damaged("its beginning is missing"));
         }
         let now = Now::of(&entries);
-        let mut desk = Self { journal, entries, references, busy: false, now };
+        let mut desk = Self::of(journal, entries, references, now);
         let print = print(desk.now.kind);
         if desk.now.print != print {
             desk.record(Entry::Setup { own: desk.now.own.clone(), print })?;
@@ -600,6 +620,55 @@ impl Desk {
             return Ok(None);
         }
         self.by_hand(what, changes, None).map(Some)
+    }
+
+    /// Takes in what somebody types into a place: all of it, every time there is more. It is an edit once
+    /// they stop, and nothing else happens before that is made.
+    pub fn type_into(&mut self, place: &str, value: Value) -> Result<()> {
+        if self.typing.as_ref().is_some_and(|typing| typing.change.place != place) {
+            self.settle_typing()?;
+        }
+        let after = self.caught_up(place, value);
+        let change = Change { place: place.to_owned(), before: self.now.draft.get(place).clone(), after };
+        self.typing = (change.before != change.after).then(|| Typing { change, last: Instant::now() });
+        Ok(())
+    }
+
+    /// What somebody typed, with what a call wrote there. A letter can be on its way while that happens, and
+    /// whoever typed it means nothing against it.
+    fn caught_up(&mut self, place: &str, value: Value) -> Value {
+        let Some((held_in, held, last)) = self.held.take() else { return value };
+        let mut then = self.typed_draft();
+        let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        let apart = |from: &Value| passage::apart(&text(from), &text(&value));
+        if held_in != place || last.elapsed() > ON_ITS_WAY || apart(&held) >= apart(then.get(place)) {
+            return value;
+        }
+        then.insist(&Change { place: place.into(), before: held, after: value.clone() });
+        self.held = Some((held_in, value, Instant::now()));
+        then.get(place).clone()
+    }
+
+    /// What is being typed, and when the last of it was.
+    pub fn typing(&self) -> Option<(&Change, Instant)> {
+        self.typing.as_ref().map(|typing| (&typing.change, typing.last))
+    }
+
+    /// The draft with what is being typed.
+    pub fn typed_draft(&self) -> Draft {
+        let mut draft = self.now.draft.clone();
+        if let Some(typing) = &self.typing {
+            draft.make(&typing.change);
+        }
+        draft
+    }
+
+    /// Makes an edit of what was typed.
+    pub fn settle_typing(&mut self) -> Result<()> {
+        let then = self.typed_draft();
+        let Some(Typing { change, .. }) = self.typing.take() else { return Ok(()) };
+        let changes = self.now.draft.differences(&then);
+        self.change(&called(self.now.kind, &then, &change.place), changes).map(|_| ())
     }
 
     /// Takes an edit back, or an undo.
@@ -877,8 +946,13 @@ impl Desk {
         }
     }
 
-    /// Runs one of the model's calls: the number of the edit it made, and whether it failed.
+    /// Runs one of the model's calls: the number of the edit it made, and whether it failed. What somebody
+    /// has typed by then came first, and they may be going on with it.
     pub(crate) fn run(&mut self, call: &str, tool: &str, input: &Value) -> Result<(Option<u32>, bool)> {
+        if let Some(Typing { change, .. }) = &self.typing {
+            self.held = Some((change.place.clone(), change.after.clone(), Instant::now()));
+            self.settle_typing()?;
+        }
         let id = self.now.next_edit();
         let bench = self.bench();
         let (mut failed, mut edit, mut test) = (false, None, None);

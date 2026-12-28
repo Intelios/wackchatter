@@ -115,8 +115,16 @@ impl Draft {
     }
 
     /// Makes a change that was made to another copy of this draft, which may have been further on.
-    /// What doesn't fit here stays as it is.
+    /// What doesn't fit here stays as it is. What was put last on a list is the last here too.
     pub fn follow(&mut self, change: &Change) {
+        if let (Some(before), Some(after)) = (listed(&change.before), listed(&change.after))
+            && let Some(more) = after.strip_prefix(before)
+            && let Some(now) = listed(self.get(&change.place))
+        {
+            let after: Vec<Value> = now.iter().filter(|item| !more.contains(item)).chain(more).cloned().collect();
+            let after = after.into();
+            return self.make(&Change { after, ..change.clone() });
+        }
         if let Some(after) = change.carried(self.get(&change.place)) {
             self.make(&Change { after, ..change.clone() });
         }
@@ -158,11 +166,15 @@ impl Draft {
     }
 }
 
+/// Whether a place only says which greetings, entries, blocks or updates there are, and in which order.
+pub fn is_order(place: &str) -> bool {
+    LISTS.iter().any(|(list, _)| *list == place)
+}
+
 /// What stands in a place once this is put there. A list that nothing is left on isn't there, or a
 /// card that got its first greeting and lost it again would count as changed.
 fn settled(place: &str, value: Value) -> Value {
-    let is_list =
-        ["tags", "source"].contains(&place) || place.ends_with("/keys") || LISTS.iter().any(|(list, _)| *list == place);
+    let is_list = ["tags", "source"].contains(&place) || place.ends_with("/keys") || is_order(place);
     if is_list && value.as_array().is_some_and(Vec::is_empty) { Value::Null } else { value }
 }
 
@@ -220,6 +232,20 @@ mod tests {
     fn draft(places: Value) -> Draft {
         let Value::Object(places) = places else { unreachable!() };
         Draft(places)
+    }
+
+    #[test]
+    fn what_was_put_last_on_a_list_is_the_last_on_another_one_too() {
+        let mut here = draft(json!({ "greetings": ["2", "1", "mine"] }));
+        let mut there = draft(json!({ "greetings": ["1", "2"] }));
+        let added = change(&mut here, "greetings", json!(["2", "1", "mine", "new"]));
+        there.follow(&added[0]);
+        assert_eq!(there.list("greetings"), ["1", "2", "new"]);
+        there.follow(&added[0]);
+        assert_eq!(there.list("greetings"), ["1", "2", "new"], "once is enough");
+        let gone = change(&mut here, "greetings", json!(["1", "mine", "new"]));
+        there.follow(&gone[0]);
+        assert_eq!(there.list("greetings"), ["1", "new"]);
     }
 
     fn change(draft: &mut Draft, place: &str, value: Value) -> Vec<Change> {

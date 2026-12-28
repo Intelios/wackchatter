@@ -307,6 +307,12 @@ pub fn carry(now: &str, before: &str, after: &str) -> Option<String> {
     })
 }
 
+/// How much of two texts isn't the same, from the first letter that is different to the last.
+pub fn apart(one: &str, other: &str) -> usize {
+    let (one, other) = middle(one, other);
+    one.len() + other.len()
+}
+
 /// The parts of two texts between what they begin with and what they end with alike.
 fn middle(before: &str, after: &str) -> (Range<usize>, Range<usize>) {
     let same = |pair: &(char, char)| pair.0 == pair.1;

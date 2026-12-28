@@ -235,6 +235,14 @@ impl Model {
         outgoing
     }
 
+    /// What to ask for with a summary of such a conversation. How hard to think was picked for designing and
+    /// not for this, so that is left to the model, unless it isn't to think at all.
+    pub(crate) fn in_passing(&self) -> Extras {
+        let off = Own::At(Level::Off);
+        let own = if self.effort == Some(off) { off } else { Own::Auto };
+        self.outgoing(self.think(Strength::Own(own)), "").extras
+    }
+
     /// A request with nothing said in it yet.
     pub(crate) fn outgoing(&self, thought: Thought, conversation: &str) -> Outgoing {
         let mut request = Request::new(&*self.id).effort(thought.level).session(conversation);

@@ -4,7 +4,7 @@
 use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use wackchatter_story::draft::{Change, Draft};
+use wackchatter_story::draft::{Change, Draft, is_order};
 use wackchatter_story::js;
 use wackchatter_story::passage::{self, Miss};
 use wackcore::ToolDef;
@@ -58,13 +58,9 @@ pub(super) enum Done {
 }
 
 impl Done {
-    /// An edit that `told` sums up, unless it would change nothing.
+    /// An edit that `told` sums up. Without a change it is none, and [`run`] says so.
     pub fn edit(what: impl Into<String>, changes: impl IntoIterator<Item = Change>, told: impl Into<String>) -> Self {
-        let changes: Vec<Change> = changes.into_iter().collect();
-        if changes.is_empty() {
-            return Self::Told("It is like that already, so nothing was changed.".into());
-        }
-        Self::Edit { what: what.into(), changes, told: told.into() }
+        Self::Edit { what: what.into(), changes: changes.into_iter().collect(), told: told.into() }
     }
 }
 
@@ -78,21 +74,49 @@ pub(super) fn run(kind: Kind, name: &str, input: &Value, bench: &Bench<'_>) -> O
         return Err(format!("There is no tool called {name}. There are {}.", names.join(", ")));
     };
     let args = Args::read(input, &tool.input_schema)?;
-    match kind {
+    let outcome = match kind {
         Kind::Card => card::run(&tool.name, &args, bench),
         Kind::Preset => preset::run(&tool.name, &args, bench),
+    };
+    let stray = args.stray(tool).map(|stray| format!(" {stray}")).unwrap_or_default();
+    match outcome.map_err(|why| why + &stray)? {
+        Done::Edit { what, changes, .. } if is_late(tool, &changes, bench) => Err(format!(
+            "The user has just changed something there, so this wasn't done: {what}. What they changed comes with this \
+             answer. Take it in, and make the call again if it is still needed."
+        )),
+        Done::Edit { changes, .. } if changes.is_empty() => match &*stray {
+            "" => Ok(Done::Told("It is like that already, so nothing was changed.".into())),
+            stray => Err(format!("Nothing was changed.{stray}")),
+        },
+        Done::Edit { what, changes, told } => Ok(Done::Edit { what, changes, told: told + &stray }),
+        done => Ok(done),
     }
+}
+
+/// Whether these changes would undo what somebody did since the model last looked. Words it quotes are
+/// found in what stands there now, and a list only gets or loses the thing that is meant.
+fn is_late(tool: &ToolDef, changes: &[Change], bench: &Bench<'_>) -> bool {
+    let is_news = |place: &str| !is_order(place) && bench.draft.get(place) != bench.seen.get(place);
+    !tool.name.starts_with("edit_") && changes.iter().any(|change| is_news(&change.place))
 }
 
 pub(super) fn tool(name: &str, about: &str, properties: Value, required: &[&str]) -> ToolDef {
     ToolDef::new(name, about, json!({ "type": "object", "properties": properties, "required": required }))
 }
 
-/// What a model filled in.
-pub(super) struct Args(Map<String, Value>);
+/// What a model filled in, by our names for it.
+#[derive(Clone)]
+pub(super) struct Args {
+    given: Map<String, Value>,
+    /// What it gave under names that mean nothing here.
+    stray: Vec<String>,
+    /// Whether it called a new name just a name.
+    says_name: bool,
+}
 
-/// Models that learnt on other apps' tools use their names for things now and then.
-pub(super) const OTHER_NAMES: [(&str, &[&str]); 13] = [
+/// Models that learnt on other apps' tools use their names for things now and then, and those of
+/// SillyTavern's files. The first that is there is the one that is meant.
+const OTHER_NAMES: [(&str, &[&str]); 19] = [
     ("old_text", &["old_string", "old_str", "old", "find", "search"]),
     ("new_text", &["new_string", "new_str", "new", "replace", "replacement"]),
     ("text", &["content", "new_text", "new_content", "value"]),
@@ -102,26 +126,109 @@ pub(super) const OTHER_NAMES: [(&str, &[&str]); 13] = [
     ("label", &["title", "version", "date", "name"]),
     ("entry", &["name", "title", "comment", "lorebook_entry"]),
     ("keys", &["key", "keywords", "triggers"]),
-    ("block", &["name", "identifier", "id"]),
+    ("always", &["constant"]),
+    ("block", &["identifier", "id", "name"]),
+    ("new_name", &["name"]),
+    ("depth", &["injection_depth"]),
+    ("order", &["injection_order"]),
+    ("only", &["injection_trigger"]),
+    ("final", &["forbid_overrides"]),
     ("setting", &["key", "name"]),
     ("value", &["new_value", "text", "content"]),
     ("on", &["enabled"]),
 ];
 
+/// Asked for one change, some models send a list of them.
+const SEVERAL: &str = "edits";
+
+/// What else models call this argument.
+pub(super) fn other_names(name: &str) -> &'static [&'static str] {
+    OTHER_NAMES.iter().find(|(ours, _)| *ours == name).map_or(&[], |(_, others)| others)
+}
+
 impl Args {
     fn read(input: &Value, schema: &Value) -> Result<Self, String> {
-        match coerced(input, schema) {
-            Value::Object(args) => Ok(Self(args)),
-            _ => Err("The arguments couldn't be read as JSON, so nothing was done. Make the call again, with every \
-                      quotation mark and line break inside a text escaped."
-                .into()),
+        let Value::Object(said) = coerced(input, schema) else {
+            return Err(
+                "The arguments couldn't be read as JSON, so nothing was done. Make the call again, with every \
+                        quotation mark and line break inside a text escaped."
+                    .into(),
+            );
+        };
+        let ours = || schema["properties"].as_object().into_iter().flatten();
+        let mut args = Self::of(said, &ours().map(|(name, _)| &**name).collect::<Vec<_>>());
+        // What came under another name hasn't been read as what it is yet.
+        if let Value::Object(given) = coerced(&Value::Object(std::mem::take(&mut args.given)), schema) {
+            args.given = given;
         }
+        for (name, property) in ours() {
+            let Some(value) = args.given.get(name) else { continue };
+            let has_to_be = match property["type"].as_str() {
+                Some("string") if !value.is_string() => "a text",
+                Some("array") if !value.is_array() => "a list",
+                // Nothing in the place of one of these is nothing said about it.
+                Some("integer" | "boolean") if value == "" => {
+                    args.given.shift_remove(name);
+                    continue;
+                }
+                Some("integer") if whole(value).is_none() => "a whole number",
+                Some("boolean") if switch(value).is_none() => "true or false",
+                _ => continue,
+            };
+            return Err(format!("“{name}” has to be {has_to_be}, so nothing was done."));
+        }
+        Ok(args)
+    }
+
+    /// Everything that was `said` under the one of `names` it is meant for. Nothing is meant for two of
+    /// them, and what has a name of ours goes before what only may be meant.
+    fn of(mut said: Map<String, Value>, names: &[&str]) -> Self {
+        said.retain(|_, value| !value.is_null());
+        let (mut given, mut says_name) = (Map::new(), false);
+        let mut take = |name: &str, called: &str| {
+            let key = said.keys().find(|key| plain(key) == plain(called)).filter(|_| !given.contains_key(name));
+            let Some(value) = key.cloned().and_then(|key| said.shift_remove(&key)) else { return false };
+            given.insert(name.to_owned(), value);
+            true
+        };
+        for name in names {
+            take(name, name);
+        }
+        for name in names {
+            let other = other_names(name).iter().any(|other| take(name, other));
+            says_name |= other && *name == "new_name";
+        }
+        if names.contains(&"old_text") {
+            take(SEVERAL, SEVERAL);
+        }
+        Self { given, stray: said.into_iter().map(|(key, _)| key).collect(), says_name }
+    }
+
+    /// What to say of the arguments that `tool` has no use for. A model that isn't told believes that
+    /// they did something.
+    fn stray(&self, tool: &ToolDef) -> Option<String> {
+        let (are, it) = match self.stray.len() {
+            0 => return None,
+            1 => ("is no argument", "it"),
+            _ => ("are no arguments", "them"),
+        };
+        let stray: Vec<String> = self.stray.iter().map(|name| format!("“{name}”")).collect();
+        let takes = tool.input_schema["properties"].as_object().into_iter().flatten().map(|(name, _)| &**name);
+        Some(format!(
+            "{} {are} of {}, so nothing came of {it}. It takes {}.",
+            listed(stray.iter().map(|name| &**name)),
+            tool.name,
+            listed(takes)
+        ))
+    }
+
+    /// Whether it says anything but `name`.
+    pub fn says_more_than(&self, name: &str) -> bool {
+        self.given.keys().any(|given| given != name)
     }
 
     pub fn get(&self, name: &str) -> Option<&Value> {
-        let others = OTHER_NAMES.iter().find(|(ours, _)| *ours == name).map_or(&[][..], |(_, others)| others);
-        let value = |name: &str| self.0.iter().find(|(key, _)| plain(key) == plain(name)).map(|(_, value)| value);
-        std::iter::once(name).chain(others.iter().copied()).find_map(value).filter(|value| !value.is_null())
+        self.given.get(name)
     }
 
     pub fn text(&self, name: &str) -> Option<&str> {
@@ -132,13 +239,25 @@ impl Args {
         self.text(name).ok_or_else(|| left_out(name))
     }
 
+    /// Another name for what is called `now`. Where a model only says “name”, it may say again which one it
+    /// means, and writes that a little differently.
+    pub fn new_name(&self, now: &str) -> Option<&str> {
+        let name = self.text("new_name")?.trim();
+        let again = self.says_name && plain(name) == plain(now);
+        (!name.is_empty() && name != now && !again).then_some(name)
+    }
+
     pub fn number(&self, name: &str) -> Option<i64> {
-        js::to_number(self.get(name)?).filter(|number| number.fract() == 0.0).map(|number| number as i64)
+        whole(self.get(name)?)
     }
 
     pub fn flag(&self, name: &str) -> Option<bool> {
         switch(self.get(name)?)
     }
+}
+
+fn whole(value: &Value) -> Option<i64> {
+    js::to_number(value).filter(|number| number.fract() == 0.0).map(|number| number as i64)
 }
 
 pub(super) fn left_out(name: &str) -> String {
@@ -213,7 +332,7 @@ pub(super) fn edited(among: Among, named: Option<Text>, args: &Args) -> Result<V
         let says = changed(&text, args, everywhere, &others)?;
         return Ok(vec![(text, says)]);
     }
-    if args.get("edits").is_some() {
+    if args.get(SEVERAL).is_some() {
         return Err(format!("Say which {which} to change."));
     }
     let words = args.needed("old_text")?;
@@ -243,11 +362,13 @@ pub(super) fn edited(among: Among, named: Option<Text>, args: &Args) -> Result<V
 /// What `text` says with its quoted words changed. `others` say them too.
 fn changed(text: &Text, args: &Args, everywhere: bool, others: &str) -> Result<String, String> {
     let what = &text.what;
-    // Asked for one change, some models send a list of them.
-    let several = args.get("edits").and_then(Value::as_array);
+    let several = args.get(SEVERAL).and_then(Value::as_array);
     let each: Vec<Args> = match several {
-        Some(edits) => edits.iter().filter_map(Value::as_object).cloned().map(Args).collect(),
-        None => vec![Args(args.0.clone())],
+        Some(edits) => {
+            let edits = edits.iter().filter_map(Value::as_object).cloned();
+            edits.map(|edit| Args::of(edit, &["old_text", "new_text"])).collect()
+        }
+        None => vec![args.clone()],
     };
     let mut now = text.says.clone();
     for edit in &each {

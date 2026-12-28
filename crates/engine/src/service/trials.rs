@@ -492,6 +492,6 @@ impl Sitting {
     /// Numbers for the draft as it stands and for what it was before.
     fn versions(&self) -> (u32, u32) {
         let desk = self.desk();
-        (trials::version(&self.draft(&desk)), trials::version(desk.base()))
+        (trials::version(&desk.typed_draft()), trials::version(desk.base()))
     }
 }

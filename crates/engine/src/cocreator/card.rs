@@ -166,7 +166,8 @@ fn texts(draft: &Draft, everywhere: bool) -> Vec<Text> {
 }
 
 /// The text a model means, if it said.
-fn named(draft: &Draft, args: &Args) -> Result<Option<Text>, String> {
+fn named(bench: &Bench<'_>, args: &Args) -> Result<Option<Text>, String> {
+    let draft = bench.draft;
     // Without a name for it, a number is a greeting's, and only the lorebook has entries.
     let field = match args.get("field") {
         None if args.text("entry").is_some() => (ENTRY, "entries"),
@@ -184,11 +185,11 @@ fn named(draft: &Draft, args: &Args) -> Result<Option<Text>, String> {
             text(draft, &entry_called(draft, id), &part_of(id, "text"))
         }
         GREETING => {
-            let (number, place) = greeting(draft, meant_greeting(draft, args))?;
+            let (number, place) = greeting(bench, meant_greeting(bench, args))?;
             text(draft, &called(number), &place)
         }
         UPDATE => {
-            let (number, id) = update(draft, args.number("number"))?;
+            let (number, id) = update(bench, args.number("number"))?;
             text(draft, &update_called(number), &format!("update/{id}/text"))
         }
         _ => text(draft, field.0, field.1),
@@ -196,11 +197,11 @@ fn named(draft: &Draft, args: &Args) -> Result<Option<Text>, String> {
 }
 
 /// Which greeting a model means. The first message can go by its own name, and the only one by none.
-fn meant_greeting(draft: &Draft, args: &Args) -> Option<i64> {
+fn meant_greeting(bench: &Bench<'_>, args: &Args) -> Option<i64> {
     if is_called(args, &FIRST) {
         return Some(1);
     }
-    args.number("number").or((count(draft) == 1).then_some(1))
+    args.number("number").or((count(bench.seen) == 1).then_some(1))
 }
 
 /// Whether the field goes by one of these names.
@@ -251,20 +252,23 @@ fn greeting_place(draft: &Draft, number: usize) -> Option<String> {
     }
 }
 
-/// A greeting by the number it has now: that, and its place in the draft.
-fn greeting(draft: &Draft, number: Option<i64>) -> Result<(usize, String), String> {
-    let has = match count(draft) {
+/// The greeting a model means by a number: the number it has now, and its place in the draft. The person
+/// may have moved it since the model was shown them, so it is looked for among those.
+fn greeting(bench: &Bench<'_>, number: Option<i64>) -> Result<(usize, String), String> {
+    let has = match count(bench.seen) {
         1 => "only the first message, which is greeting 1".to_owned(),
         several => format!("{several} greetings, and greeting 1 is the first message"),
     };
     let Some(number) = number else { return Err(format!("The card has {has}. Say which with number.")) };
-    let place = usize::try_from(number).ok().and_then(|number| Some((number, greeting_place(draft, number)?)));
-    place.ok_or_else(|| format!("There is no greeting {number}. The card has {has}."))
+    let place = usize::try_from(number).ok().and_then(|number| greeting_place(bench.seen, number));
+    let place = place.ok_or_else(|| format!("There is no greeting {number}. The card has {has}."))?;
+    let now = (1..=count(bench.draft)).find(|now| greeting_place(bench.draft, *now).as_ref() == Some(&place));
+    now.map(|now| (now, place)).ok_or_else(|| gone(&format!("greeting {number}")))
 }
 
 /// The same for an update, and its id.
-fn update(draft: &Draft, number: Option<i64>) -> Result<(usize, &str), String> {
-    let updates = draft.list("updates");
+fn update<'a>(bench: &Bench<'a>, number: Option<i64>) -> Result<(usize, &'a str), String> {
+    let updates = bench.seen.list("updates");
     let has = match updates.len() {
         0 => return Err("The card has no updates yet. write_update adds one.".into()),
         1 => "one update".to_owned(),
@@ -272,9 +276,31 @@ fn update(draft: &Draft, number: Option<i64>) -> Result<(usize, &str), String> {
     };
     let number = number.or((updates.len() == 1).then_some(1));
     let Some(number) = number else { return Err(format!("The card has {has}. Say which with number.")) };
-    let index = usize::try_from(number - 1).ok().filter(|index| *index < updates.len());
-    let index = index.ok_or_else(|| format!("There is no update {number}. The card has {has}."))?;
-    Ok((index + 1, updates[index]))
+    let id = usize::try_from(number - 1).ok().and_then(|index| updates.get(index).copied());
+    let id = id.ok_or_else(|| format!("There is no update {number}. The card has {has}."))?;
+    let now = bench.draft.list("updates").iter().position(|other| *other == id);
+    now.map(|index| (index + 1, id)).ok_or_else(|| gone(&format!("update {number}")))
+}
+
+fn gone(what: &str) -> String {
+    format!("The user has just taken out {what}, so nothing was done.")
+}
+
+/// What to add for a model that knows what stands in `place` by another number.
+fn renumbered(bench: &Bench<'_>, place: &str) -> &'static str {
+    let mut parts = place.split('/');
+    let list = match parts.next() {
+        Some("greeting") => "greetings",
+        Some("update") => "updates",
+        _ => return "",
+    };
+    let id = parts.next().unwrap_or_default();
+    let at = |draft: &Draft| draft.list(list).iter().position(|other| *other == id);
+    if at(bench.seen).is_some_and(|was| Some(was) != at(bench.draft)) {
+        " The user has moved it, so it has another number now."
+    } else {
+        ""
+    }
 }
 
 /// The entry of the lorebook a model means, by its id.
@@ -359,7 +385,7 @@ fn tags_read(text: &str) -> Vec<String> {
 pub(super) fn run(name: &str, args: &Args, bench: &Bench<'_>) -> Outcome {
     let draft = bench.draft;
     match name {
-        "read_field" => Ok(Done::Told(match named(draft, args)? {
+        "read_field" => Ok(Done::Told(match named(bench, args)? {
             None => show(draft),
             Some(text) if text.says.is_empty() => format!("{} is empty.", text.what),
             Some(text) => text.says,
@@ -387,14 +413,15 @@ pub(super) fn run(name: &str, args: &Args, bench: &Bench<'_>) -> Outcome {
                 among = Among { whole: "any lorebook entry", which: "entry", ..among };
                 None
             } else {
-                named(draft, args)?
+                named(bench, args)?
             };
             let edited = edited(among, named, args)?;
             let mut what: Vec<&str> = edited.iter().map(|(text, _)| &*text.what).collect();
             what.dedup();
             let what = listed(what.into_iter());
             let changes = edited.iter().filter_map(|(text, says)| write(draft, &text.place, says));
-            Ok(Done::edit(&what, changes, format!("{what} changed.")))
+            let moved = edited.iter().map(|(text, _)| renumbered(bench, &text.place)).max().unwrap_or_default();
+            Ok(Done::edit(&what, changes, format!("{what} changed.{moved}")))
         }
         "write_field" if field(args)?.0 == ENTRY => {
             args.needed("text")?;
@@ -404,10 +431,11 @@ pub(super) fn run(name: &str, args: &Args, bench: &Bench<'_>) -> Outcome {
             let words = meant(args.needed("text")?);
             let field = field(args)?.0;
             if field == GREETING && !is_called(args, &FIRST) {
-                let next = count(draft) + 1;
+                let next = count(bench.seen) + 1;
+                let has_first = [draft, bench.seen].iter().any(|draft| !draft.get("first_mes").is_null());
                 match args.number("number") {
                     // Until there is a first message, that is what anybody means.
-                    None if !draft.get("first_mes").is_null() => return Ok(add_greeting(draft, &words, bench.edit)),
+                    None if has_first => return Ok(add_greeting(draft, &words, bench.edit)),
                     None => {}
                     Some(number) if number == next as i64 => return Ok(add_greeting(draft, &words, bench.edit)),
                     Some(1) if is_called(args, &OTHERS) => {
@@ -418,13 +446,13 @@ pub(super) fn run(name: &str, args: &Args, bench: &Bench<'_>) -> Outcome {
             }
             let first = || text(draft, &called(1), "first_mes");
             let whole =
-                if field == GREETING && args.number("number").is_none() { Some(first()) } else { named(draft, args)? };
+                if field == GREETING && args.number("number").is_none() { Some(first()) } else { named(bench, args)? };
             let Some(Text { what, place, .. }) = whole else { return Err(left_out("field")) };
-            unseen(bench, &what, &place)?;
-            Ok(Done::edit(&what, write(draft, &place, &words), format!("{what} written.")))
+            let moved = renumbered(bench, &place);
+            Ok(Done::edit(&what, write(draft, &place, &words), format!("{what} written.{moved}")))
         }
         "remove_greeting" => {
-            let (number, place) = greeting(draft, args.number("number"))?;
+            let (number, place) = greeting(bench, args.number("number"))?;
             let Some(id) = place.strip_prefix("greeting/") else {
                 return Err(
                     "Greeting 1 is the first message, and a card always has one. Move another greeting to 1, or \
@@ -437,8 +465,17 @@ pub(super) fn run(name: &str, args: &Args, bench: &Bench<'_>) -> Outcome {
             Ok(arranged(draft, format!("removing {}", called(number)), changes))
         }
         "move_greeting" => {
-            let (number, _) = greeting(draft, args.number("number"))?;
-            let (to, _) = greeting(draft, args.number("to"))?;
+            let (number, place) = greeting(bench, args.number("number"))?;
+            let (to, _) = greeting(bench, args.number("to"))?;
+            // Between which of them it should go can't be told once there are others, and the first message
+            // changes places with another without any of them having another number.
+            if ["greetings", &place].iter().any(|place| draft.get(place) != bench.seen.get(place)) {
+                return Err(
+                    "The user has just changed the greetings, so none was moved. What they changed comes with \
+                            this answer. Take it in, and make the call again if it is still needed."
+                        .into(),
+                );
+            }
             Ok(arranged(draft, format!("moving greeting {number}"), moving(draft, number, to)))
         }
         "write_entry" => write_entry(args, bench),
@@ -452,7 +489,7 @@ pub(super) fn run(name: &str, args: &Args, bench: &Bench<'_>) -> Outcome {
         }
         "write_update" => write_update(args, bench),
         "remove_update" => {
-            let (number, id) = update(draft, args.number("number"))?;
+            let (number, id) = update(bench, args.number("number"))?;
             let left: Vec<&str> = draft.list("updates").into_iter().filter(|other| *other != id).collect();
             let parts = ["label", "text"].map(|part| draft.changing(format!("update/{id}/{part}"), Value::Null));
             let changes = std::iter::once(draft.changing("updates", left)).chain(parts).flatten();
@@ -487,7 +524,7 @@ fn write_update(args: &Args, bench: &Bench<'_>) -> Outcome {
     let draft = bench.draft;
     let text = args.text("text").map(|text| meant(text).trim().to_owned());
     let label = args.text("label").map(|label| label.trim().to_owned());
-    let there = args.number("number").map(|number| update(draft, Some(number))).transpose()?;
+    let there = args.number("number").map(|number| update(bench, Some(number))).transpose()?;
     let worth = |says: String| if says.is_empty() { Value::Null } else { says.into() };
     let Some((number, id)) = there else {
         let Some(text) = text.filter(|text| !text.is_empty()) else { return Err(left_out("text")) };
@@ -510,12 +547,10 @@ fn write_update(args: &Args, bench: &Bench<'_>) -> Outcome {
     if text.is_none() && label.is_none() {
         return Err(left_out("text"));
     }
-    if text.is_some() {
-        unseen(bench, &what, &format!("update/{id}/text"))?;
-    }
+    let moved = renumbered(bench, &format!("update/{id}"));
     let text = text.and_then(|text| draft.changing(format!("update/{id}/text"), worth(text)));
     let label = label.and_then(|label| draft.changing(format!("update/{id}/label"), worth(label)));
-    Ok(Done::edit(&what, text.into_iter().chain(label), format!("{what} written.")))
+    Ok(Done::edit(&what, text.into_iter().chain(label), format!("{what} written.{moved}")))
 }
 
 /// Today, as the other updates have it: the month comes first where it does there.
@@ -524,17 +559,6 @@ fn stamp(draft: &Draft, today: Date) -> String {
     const MONTH: &str = "%b %-d, %Y";
     let month_first = draft.updates().any(|update| Date::strptime(MONTH, update.label).is_ok());
     today.strftime(if month_first { MONTH } else { DAY }).to_string()
-}
-
-/// Writing over words the model has never seen would undo somebody's work.
-fn unseen(bench: &Bench<'_>, what: &str, place: &str) -> Result<(), String> {
-    if bench.draft.get(place) == bench.seen.get(place) {
-        return Ok(());
-    }
-    Err(format!(
-        "The user has just changed {what}, so it wasn't written over. What they changed comes with this answer. Take it \
-         in, and write again if it is still needed."
-    ))
 }
 
 /// Writes an entry of the lorebook, or as much of one as was asked for.
@@ -560,8 +584,8 @@ fn write_entry(args: &Args, bench: &Bench<'_>) -> Outcome {
     if is_new && !always && keys.as_ref().is_none_or(Vec::is_empty) {
         return Err(left_out("keys"));
     }
-    if text.is_some() && !is_new {
-        unseen(bench, &entry_called(draft, id), &part_of(id, "text"))?;
+    if !args.says_more_than("entry") {
+        return Err(format!("Nothing says what to change about {}, so nothing was done.", entry_called(draft, id)));
     }
     let mut changes: Vec<Change> = Vec::new();
     let mut told: Vec<&str> = Vec::new();
@@ -571,8 +595,8 @@ fn write_entry(args: &Args, bench: &Bench<'_>) -> Outcome {
             told.push(news);
         }
     };
-    let name = args.text("new_name").map(str::trim).filter(|name| !name.is_empty());
-    if let Some(name) = name.or(is_new.then_some(asked)) {
+    let name = if is_new { asked.to_owned() } else { draft.entry(id).label() };
+    if let Some(name) = args.new_name(&name).or(is_new.then_some(asked)) {
         change("name", name.into(), "its name");
     }
     if let Some(keys) = keys {

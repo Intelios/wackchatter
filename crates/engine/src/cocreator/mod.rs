@@ -24,14 +24,17 @@ mod words;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 use wackchatter_story::draft::Draft;
 use wackchatter_story::preset::{Effort, Preset};
 use wackcore::agent::Compactor;
 use wackcore::agent::compaction::compact_threshold;
-use wackcore::providers::{Arrivals, MAX_ATTEMPTS, next_wait};
-use wackcore::{Answer, Delta, Details, ErrorKind, LlmError, Message, Provider, StopReason, ToolDef};
+use wackcore::providers::{Arrivals, DeltaSink, MAX_ATTEMPTS, next_wait};
+use wackcore::{
+    Answer, Delta, Details, ErrorKind, Extras, LlmError, Message, Provider, Request, Response, StopReason, ToolDef,
+};
 
 pub use desk::{By, Desk, Edit, Entry, Given, Mark, Result, Room};
 pub use pen::Pen;
@@ -95,7 +98,8 @@ pub struct Writer<'a> {
 /// What happens while a model works, for whoever is watching. What stays of it is in the desk.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    /// A request goes off, the first of a reply or another try.
+    /// A request goes off, the first of a reply or another try. Between [`Self::Folding`] and
+    /// [`Self::Folded`] it is for the summary, and so is what comes of it.
     Asked(Arc<Outgoing>),
     /// More of what it says.
     Said(String),
@@ -274,6 +278,12 @@ struct Watch<'a> {
     used: Mutex<Option<Details>>,
 }
 
+impl<'a> Watch<'a> {
+    fn new(tell: Tell<'a>) -> Self {
+        Self { tell, said: Mutex::default(), used: Mutex::default() }
+    }
+}
+
 impl Arrivals for Watch<'_> {
     fn delta(&self, delta: Delta) {
         (self.tell)(match delta {
@@ -292,6 +302,31 @@ impl Arrivals for Watch<'_> {
     }
 }
 
+/// Asks once, and tells of that and of what came of it. `None` when somebody stopped it.
+async fn once(
+    provider: &dyn Provider,
+    outgoing: &Arc<Outgoing>,
+    watch: &Watch<'_>,
+    stop: &CancellationToken,
+) -> Option<Result<Answer, LlmError>> {
+    (watch.tell)(Event::Asked(Arc::clone(outgoing)));
+    let answer = tokio::select! {
+        biased;
+        () = stop.cancelled() => None,
+        answer = provider.answer(&outgoing.request, &outgoing.extras, watch) => Some(answer),
+    };
+    // One that broke off was paid for too.
+    (watch.tell)(Event::Came {
+        details: lock(&watch.used).take().unwrap_or_default(),
+        outcome: match &answer {
+            Some(Ok(_)) => Outcome::Finished,
+            Some(Err(_)) => Outcome::Failed,
+            None => Outcome::Stopped,
+        },
+    });
+    answer
+}
+
 /// Asks for a reply, and again when it fails to come for a reason that may pass.
 async fn ask(
     writer: &Writer<'_>,
@@ -301,22 +336,8 @@ async fn ask(
 ) -> Result<Answer, Broken> {
     let mut attempt = 1;
     loop {
-        tell(Event::Asked(Arc::clone(outgoing)));
-        let watch = Watch { tell, said: Mutex::default(), used: Mutex::default() };
-        let answer = tokio::select! {
-            biased;
-            () = stop.cancelled() => None,
-            answer = writer.provider.answer(&outgoing.request, &outgoing.extras, &watch) => Some(answer),
-        };
-        // One that broke off was paid for too.
-        tell(Event::Came {
-            details: lock(&watch.used).take().unwrap_or_default(),
-            outcome: match &answer {
-                Some(Ok(_)) => Outcome::Finished,
-                Some(Err(_)) => Outcome::Failed,
-                None => Outcome::Stopped,
-            },
-        });
+        let watch = Watch::new(tell);
+        let answer = once(writer.provider, outgoing, &watch, stop).await;
         let said = std::mem::take(&mut *lock(&watch.said));
         match answer {
             Some(Ok(answer)) => return Ok(answer),
@@ -344,6 +365,35 @@ fn due(desk: &Mutex<Desk>, writer: &Writer<'_>) -> bool {
     desk.sums_up() && context >= compact_threshold(window) && context.saturating_sub(desk.beginning()) >= window / 8
 }
 
+const STOPPED: &str = "It was stopped.";
+
+/// A provider whose requests are told of. Whoever writes the summary asks by themselves, as often as it
+/// takes, and all of that is paid for.
+struct Overheard<'a> {
+    provider: &'a dyn Provider,
+    stop: &'a CancellationToken,
+    tell: Tell<'a>,
+}
+
+#[async_trait]
+impl Provider for Overheard<'_> {
+    async fn stream(&self, request: &Request, deltas: DeltaSink<'_>) -> Result<Response, LlmError> {
+        self.provider.stream(request, deltas).await
+    }
+
+    async fn answer(&self, request: &Request, extras: &Extras, arrivals: &dyn Arrivals) -> Result<Answer, LlmError> {
+        let outgoing = Arc::new(Outgoing { request: request.clone(), extras: extras.clone() });
+        let watch = Watch::new(self.tell);
+        let answer = once(self.provider, &outgoing, &watch, self.stop).await;
+        // Nobody reads along, but one that broke off half way isn't asked for again.
+        let said = std::mem::take(&mut *lock(&watch.said));
+        if !said.is_empty() {
+            arrivals.delta(Delta::Text(said));
+        }
+        answer.unwrap_or_else(|| Err(LlmError::new(ErrorKind::Invalid, STOPPED)))
+    }
+}
+
 /// Has the older part of the conversation summarised, and goes on from there.
 async fn fold(desk: &Mutex<Desk>, writer: &Writer<'_>, stop: &CancellationToken, tell: Tell<'_>) -> Result<()> {
     let (kind, foldable, context) = {
@@ -359,25 +409,25 @@ async fn fold(desk: &Mutex<Desk>, writer: &Writer<'_>, stop: &CancellationToken,
     let mut compactor = Compactor::new(writer.model.id(), window, words::remember(kind));
     compactor.keep_tokens = 0;
     compactor.output_limit = writer.model.most();
-    // How hard to think is left to the model: it was picked for designing, not for this.
-    compactor.extras = Some(writer.model.converse(Effort::Auto, None, "").extras);
-    let summary = compactor.compact(writer.provider, foldable.summary.as_deref(), &foldable.messages, &|_| {});
-    let folded = tokio::select! {
+    compactor.extras = Some(writer.model.in_passing());
+    let overheard = Overheard { provider: writer.provider, stop, tell };
+    let summary = compactor.compact(&overheard, foldable.summary.as_deref(), &foldable.messages, &|_| {});
+    let mut summary = std::pin::pin!(summary);
+    let summary = tokio::select! {
         biased;
-        () = stop.cancelled() => Err("It was stopped.".into()),
-        summary = summary => match summary {
-            Ok(Some(done)) => {
-                if let Some(usage) = done.usage {
-                    tell(Event::Came {
-                        details: Details { usage: Some(usage), ..Details::default() },
-                        outcome: Outcome::Finished,
-                    });
-                }
-                lock(desk).fold(done.summary, foldable.kept, done.usage)
-            }
-            Ok(None) => Err("There is nothing to summarise.".into()),
-            Err(error) => Err(error.message),
+        summary = &mut summary => Some(summary),
+        // A request that is out gets to say what it used. There is none while it waits to ask again.
+        () = stop.cancelled() => tokio::select! {
+            biased;
+            summary = &mut summary => Some(summary),
+            () = std::future::ready(()) => None,
         },
+    };
+    let folded = match summary {
+        Some(Ok(Some(done))) => lock(desk).fold(done.summary, foldable.kept, done.usage),
+        Some(Ok(None)) => Err("There is nothing to summarise.".into()),
+        Some(Err(error)) => Err(error.message),
+        None => Err(STOPPED.into()),
     };
     tell(Event::Folded(folded.clone()));
     folded

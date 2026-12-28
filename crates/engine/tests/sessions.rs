@@ -364,6 +364,70 @@ fn a_reply_that_runs_out_among_its_calls_changes_nothing() {
     assert_eq!((session.draft.text("scenario"), session.changes), (before.as_str(), 0));
 }
 
+/// They may be in the middle of a word when a call is done, and that isn't an edit yet.
+#[test]
+fn what_somebody_is_typing_comes_before_what_a_model_writes_there() {
+    let mut room = Room::about(Some(MIRA));
+    room.work(Work::Say("Put the lamp out.".into()));
+    let mut asked = room.desk.provider.asked();
+    asked.call("write_field", r#"{"field":"scenario","text":"The lamp is out."}"#);
+    room.put("scenario", "The lamp burns blue. Sna");
+    asked.end("tool_calls");
+    let mut asked = room.desk.provider.asked();
+    let messages = asked.body["messages"].as_array().unwrap();
+    let told = messages.iter().rfind(|one| one["role"] == "tool").unwrap()["content"].as_str().unwrap();
+    assert!(told.contains("The user has just changed something there"), "{told}");
+    assert!(asked.last("user").contains("The lamp burns blue. Sna"), "it is told what is there by now");
+    assert_eq!(room.session().draft.text("scenario"), "The lamp burns blue. Sna");
+
+    // They go on typing while it changes a word before that, and see that it did.
+    room.put("scenario", "The lamp burns blue. Snap");
+    asked.call("edit_field", r#"{"field":"scenario","old_text":"blue.","new_text":"green. Rain."}"#);
+    asked.end("tool_calls");
+    let mut asked = room.desk.provider.asked();
+    let session = room.until(|session| session.draft.text("scenario").contains("green"));
+    assert_eq!(session.draft.text("scenario"), "The lamp burns green. Rain. Snap");
+    let session = room.put("scenario", "The lamp burns green. Rain. Snaps");
+    assert_eq!(session.draft.text("scenario"), "The lamp burns green. Rain. Snaps");
+    // The same at the end, where they are.
+    asked.call("edit_field", r#"{"field":"scenario","old_text":"Snaps","new_text":"Snaps. It cracks."}"#);
+    asked.end("tool_calls");
+    let mut asked = room.desk.provider.asked();
+    let session = room.until(|session| session.draft.text("scenario").contains("cracks"));
+    assert_eq!(session.draft.text("scenario"), "The lamp burns green. Rain. Snaps. It cracks.");
+    asked.say("It is dark.");
+    asked.end("stop");
+    room.until(|session| session.live.is_none());
+}
+
+/// What a summary used is in the log, whoever asked for it, and so is what a request used that no
+/// provider counted.
+#[test]
+fn a_summary_is_in_the_usage_log_too() {
+    let mut room = Room::about(Some(MIRA));
+    room.work(Work::Say("Put the lamp out.".into()));
+    let mut asked = room.desk.provider.asked();
+    asked.say("Shall I?");
+    asked.end("stop");
+    room.until(|session| session.live.is_none());
+    assert_eq!(room.desk.usage().len(), 1);
+    room.work(Work::SumUp);
+    let mut asked = room.desk.provider.asked();
+    asked.say("The lamp is to go out.");
+    let live = room.until(|session| session.live.as_ref().is_some_and(|live| live.folding)).live.clone().unwrap();
+    assert_eq!(&*live.text, "", "it is nothing to read");
+    asked.send(&json!({ "choices": [{ "index": 0, "delta": {}, "finish_reason": "stop" }] }));
+    asked.send(&json!({ "choices": [], "usage": { "prompt_tokens": 700, "completion_tokens": 30, "cost": 0.25 } }));
+    drop(asked);
+    room.until(|session| session.live.is_none() && session.trouble.is_none());
+    let used = room.desk.usage();
+    let line = |line: &Value| {
+        ["feature", "input_tokens", "output_tokens", "cost_usd", "estimated"].map(|key| line[key].clone())
+    };
+    assert_eq!(used.len(), 2);
+    assert_eq!(line(&used[1]), [json!("cocreator"), json!(700), json!(30), json!(0.25), json!(false)]);
+}
+
 #[test]
 fn a_preset_is_worked_on_the_same_way() {
     let mut room = Room::new();
