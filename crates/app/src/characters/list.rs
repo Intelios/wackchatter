@@ -27,7 +27,7 @@ use crate::popup::{Popup, beside, shadow};
 use crate::theme::{LEADING, SETTLE, Theme, body, display, mono};
 
 const LIST: &str = "characters";
-const SEARCH: &str = "search characters";
+pub const SEARCH: &str = "search characters";
 const SORT: &str = "sort characters";
 /// The field a folder is named in.
 const NAME: &str = "folder name";

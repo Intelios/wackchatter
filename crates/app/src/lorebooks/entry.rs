@@ -8,7 +8,7 @@ use wackchatter_story::js;
 use wackchatter_story::lore::{self, Entry, Owner, logic, position};
 
 use super::why::{self, Known, Mark, group};
-use super::{Armed, SCAN, book, counts, disarms, number};
+use super::{Armed, CHANCES, MATCHING, SCAN, book, counts, disarms, number};
 use crate::app::App;
 use crate::choice::{Choices, deep, word};
 use crate::controls::{
@@ -19,7 +19,9 @@ use crate::inspect::grouped;
 use crate::theme::{Theme, body, display, mono};
 
 pub const MEMO: &str = "entry memo";
-const TEXT: &str = "entry text";
+pub(super) const TEXT: &str = "entry text";
+pub(super) const SECONDARY: &str = "secondary keys";
+pub(super) const GROUP: &str = "entry group";
 const ADDING: &str = "add a key";
 
 /// How much of the window its text takes, however short it is.
@@ -48,12 +50,12 @@ const LOGICS: [(u8, &str); 4] = [
 /// What is in its fields. The numbers are with those of the scan.
 pub struct Editor {
     pub uid: u64,
-    memo: TextEdit,
-    text: TextEdit,
+    pub(super) memo: TextEdit,
+    pub(super) text: TextEdit,
     /// A key that isn't one of its own yet.
     adding: TextEdit,
-    secondary: TextEdit,
-    group: TextEdit,
+    pub(super) secondary: TextEdit,
+    pub(super) group: TextEdit,
 }
 
 impl Editor {
@@ -150,7 +152,7 @@ pub fn view(app: &App, editor: &Editor, entry: &Entry, place: El, window: f32) -
     let label = entry.label();
     let title = TextStyle { line_height: 38.0, ..display(22.0, 700.0) };
     let name = if card {
-        text(label).font(title).color(theme.text).truncate().grow(1.0).min_w(0.0)
+        text(label).key(MEMO).font(title).color(theme.text).truncate().grow(1.0).min_w(0.0)
     } else {
         title_field(&editor.memo, title, 40.0, 10.0, theme)
             .key(MEMO)
@@ -175,7 +177,7 @@ pub fn view(app: &App, editor: &Editor, entry: &Entry, place: El, window: f32) -
     let whole = if entry.flag("constant") { whole } else { whole.child(keys(editor, entry, mark, card, theme)) };
     if card {
         let words = text(entry.text("content")).font(controls::WRITTEN).color(theme.soft).wrap_anywhere();
-        let words = words.selectable(true).w_full();
+        let words = words.key(TEXT).selectable(true).w_full();
         let place = col().w_full().px(16.0).py(14.0).radius(14.0).fill(controls::deep(theme));
         return whole.child(place.border(1.0, theme.line).child(words)).child(foot(app, entry, true, theme));
     }
@@ -315,6 +317,11 @@ fn how(app: &App, entry: &Entry, card: bool) -> El {
         .child(ends("whose", role_word, " message."))
 }
 
+/// What one of its keys is called.
+pub(super) fn key_of(at: usize, key: &str) -> String {
+    format!("key {at} {key}")
+}
+
 /// What sets it off.
 fn keys(editor: &Editor, entry: &Entry, mark: Option<&Mark>, card: bool, theme: &Theme) -> El {
     let found = mark.and_then(Mark::key).map(js::trim);
@@ -333,7 +340,7 @@ fn keys(editor: &Editor, entry: &Entry, mark: Option<&Mark>, card: bool, theme: 
                 .child(icon(&icons::CLOSE, icons::TINY, theme.faint).group_color(theme.text))
         });
         let chip = row()
-            .key(format!("key {at} {key}"))
+            .key(key_of(at, key))
             .h(26.0)
             .max_w_frac(1.0)
             .items_center()
@@ -398,7 +405,7 @@ fn folds(app: &App, editor: &Editor, entry: &Entry) -> El {
     };
     let selective = entry.flag("selective");
     let secondary = selective && !entry.texts("keysecondary").is_empty();
-    let matching = folded("Matching", if secondary { "Secondary keys" } else { "Book defaults" }.into(), &|| {
+    let matching = folded(MATCHING, if secondary { "Secondary keys" } else { "Book defaults" }.into(), &|| {
         let inside = col();
         let inside = if entry.flag("constant") {
             inside
@@ -435,10 +442,10 @@ fn folds(app: &App, editor: &Editor, entry: &Entry) -> El {
     ];
     let about = about.into_iter().flatten().collect::<Vec<_>>().join(" · ");
     let about = if about.is_empty() { "Always".into() } else { about };
-    let chances = folded("Chance and groups", about, &|| {
+    let chances = folded(CHANCES, about, &|| {
         let once = "Rolled once per turn, seeded: a regenerate sees the same result.";
         let chance = rolled.then(|| number(app, "probability", "Probability (%)", once.into()));
-        let groups = field(&editor.group, "entry group", FIELD, "weather", theme)
+        let groups = field(&editor.group, GROUP, FIELD, "weather", theme)
             .single_line()
             .label_static("Inclusion group")
             .on_edit_opt(|app: &mut App| app.lorebooks.editor.as_mut().map(|editor| &mut editor.group))
@@ -490,7 +497,7 @@ fn folds(app: &App, editor: &Editor, entry: &Entry) -> El {
 
 fn secondary_keys(app: &App, editor: &Editor, entry: &Entry) -> El {
     let theme = &app.look.theme;
-    let keys = field(&editor.secondary, "secondary keys", FIELD, "castle, dragon, /wyrm(s)?/i", theme)
+    let keys = field(&editor.secondary, SECONDARY, FIELD, "castle, dragon, /wyrm(s)?/i", theme)
         .single_line()
         .label_static("Secondary keys")
         .on_edit_opt(|app: &mut App| app.lorebooks.editor.as_mut().map(|editor| &mut editor.secondary))

@@ -21,6 +21,7 @@ use wackchatter_story::card::work::Section;
 
 use crate::app::App;
 use crate::arena::Screen;
+use crate::find::Area;
 use crate::margin::Tool;
 use crate::scenes::{crafting, creating, playing};
 
@@ -88,7 +89,7 @@ fn beside(window: &mut Window) -> bool {
         window.runtime_mut().wheel(WINDOW.0 / 2.0, WINDOW.1 / 2.0, -1e8);
         window.step_frames(5).expect("frames");
     };
-    fling_with("a word marked", &|app, _| app.find_words(WORD));
+    fling_with("a word marked", &|app, _| app.find_words(Area::Chat, WORD));
     fling_with("beside the preset", &|app, tx| {
         app.leave_find();
         app.open_tool(Some(Tool::Preset), tx);
@@ -472,6 +473,53 @@ fn studio_cost() {
             }
         });
         kept &= typing.report("writing there");
+    }
+    println!("{}", if kept { "all kept" } else { "some missed" });
+}
+
+/// Looks for a word that is there thousands of times, on a card and in a conversation that are far longer than any.
+#[test]
+#[ignore = "a benchmark; needs a GPU"]
+fn find_cost() {
+    let mut window = crate::window(crate::spec()).headless_stepper(config()).expect("a GPU");
+    window.step_frames(10).expect("frames");
+    println!("\nms a frame: the middle one, 99 in 100, and the worst; for the graphics chip, on average");
+    let mut kept = true;
+    for (area, x) in [(Area::Studio, 0.5), (Area::Draft, 0.55), (Area::Talk, 0.12)] {
+        window.update(|app, _| match area {
+            Area::Studio => crafting::endless(app, Some(Section::Definition)),
+            _ => {
+                app.leave_find();
+                app.studio = crate::studio::Studio::default();
+                creating::endless(app, sessions::LETTERS);
+            }
+        });
+        window.step_frames(120).expect("frames");
+        let typing = Stretch::of(&mut window, |window, step| {
+            for words in ["s", "sh", "she", "she ", "she k", "she ke", "she", "t", "th", "the"].repeat(6) {
+                window.update(|app, _| app.find_words(area, words));
+                (0..3).for_each(|_| step(window, Input::None));
+            }
+        });
+        let many = window.state().island.find.looks.borrow().so_far().expect("something was looked for").1;
+        println!("{area:?}, with {many} of them");
+        kept &= typing.report("another word");
+        let flung = Stretch::of(&mut window, |window, step| {
+            for mut speed in [-9_000.0_f32, 24_000.0, -24_000.0, 9_000.0] {
+                while speed.abs() > 200.0 {
+                    step(window, Input::WheelAt(WINDOW.0 * x, speed / FPS));
+                    speed *= 0.965;
+                }
+            }
+        });
+        kept &= flung.report("flung");
+        let stepping = Stretch::of(&mut window, |window, step| {
+            for _ in 0..30 {
+                window.update(|app, tx| app.find_next(true, tx));
+                (0..6).for_each(|_| step(window, Input::None));
+            }
+        });
+        kept &= stepping.report("one after another");
     }
     println!("{}", if kept { "all kept" } else { "some missed" });
 }

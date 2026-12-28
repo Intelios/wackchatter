@@ -15,7 +15,7 @@ use super::common::Home;
 use super::replies::Real;
 use crate::app::App;
 
-const MIRA: &str = "Mira Vale.png";
+pub const MIRA: &str = "Mira Vale.png";
 const SIZE: (f32, f32) = (1440.0, 900.0);
 
 fn on_screen(app: &App) -> Option<&Arc<Session>> {
@@ -24,7 +24,7 @@ fn on_screen(app: &App) -> Option<&Arc<Session>> {
 
 impl Real {
     /// The app as it opens, and a session about somebody's card begun in it.
-    fn about(card: Option<&str>) -> Self {
+    pub fn about(card: Option<&str>) -> Self {
         let card = card.map(str::to_owned);
         Self::sitting(|app, tx| app.create_card(card, tx))
     }
@@ -50,14 +50,14 @@ impl Real {
         Arc::clone(on_screen(&self.window.state).unwrap())
     }
 
-    fn writes(&mut self, words: &str) {
+    pub fn writes(&mut self, words: &str) {
         self.window.click("what you want");
         self.type_in(words);
         self.key(Key::Enter, false);
     }
 
     /// Has the model answer with one call, and a few words after it.
-    fn answers(&mut self, tool: &str, input: &Value, says: &str) -> Arc<Session> {
+    pub fn answers(&mut self, tool: &str, input: &Value, says: &str) -> Arc<Session> {
         let mut asked = self.home.provider.asked();
         asked.call(tool, &input.to_string());
         asked.end("tool_calls");

@@ -14,6 +14,7 @@ use wackchatter_story::arena::{Record, Verdict};
 use super::board::opens;
 use super::{even, face_of, figure, less_up, many, neither, on_color, series, up, verdict_color};
 use crate::app::App;
+use crate::find::Area;
 use crate::theme::{Theme, body, display, mono};
 
 /// Between two panels, and inside one.
@@ -52,7 +53,7 @@ pub fn view(app: &App, shown: &Arc<Shown>, width: f32) -> El {
     let from = (Arc::as_ptr(board) as usize, Arc::as_ptr(&shown.everybody).cast::<u8>() as usize);
     let same =
         (from, app.look.revision, lit.clone(), width.to_bits(), Arc::as_ptr(&app.view.people).cast::<u8>() as usize);
-    memo("the numbers", same, || {
+    let draws = || {
         let half = if width <= NARROW { width } else { (width - GAP) / 2.0 };
         let race = panel("Ratings over time", "Click a name to light its line", width, theme)
             .child(race(app, shown, &lit, width - 2.0 * PAD))
@@ -86,7 +87,9 @@ pub fn view(app: &App, shown: &Arc<Shown>, width: f32) -> El {
         let font = TextStyle { tracking: -0.22, ..display(22.0, 700.0) };
         let title = text("The numbers").font(font).color(theme.text).nowrap().mt(10.0);
         col().w_full().gap(GAP).child(title.mb(8.0)).child(race).child(small).children(upsets)
-    })
+    };
+    // Whatever is looked through has to be drawn.
+    if app.looks_through(Area::Arena) { draws().key("the numbers") } else { memo("the numbers", same, draws) }
 }
 
 fn panel(title: &'static str, about: &'static str, width: f32, theme: &Theme) -> El {

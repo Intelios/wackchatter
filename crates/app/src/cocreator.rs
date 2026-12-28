@@ -9,6 +9,7 @@ pub mod ask;
 mod bench;
 mod card;
 mod field;
+mod find;
 pub mod keep;
 pub mod learn;
 mod lore;
@@ -35,6 +36,7 @@ use wackchatter_story::draft::Side;
 
 use crate::app::App;
 use crate::controls::few;
+use crate::find::Area;
 use crate::island::Notice;
 use crate::popup::{self, Popup};
 use crate::theme::{Theme, display};
@@ -412,7 +414,7 @@ fn at_work(app: &App, session: &Arc<Session>, cx: &Cx<App>) -> El {
     let talk = (ground.talk > 0.0).then(|| {
         if app.cocreator.side.open {
             let side = col().key("side").w(ground.talk).h_full().pb(BELOW);
-            return side.child(side::view(app, session, ground, tall));
+            return side.child(app.marks(Area::Side, side::view(app, session, ground, tall)));
         }
         let talk = col().key("conversation").w(ground.talk).h_full().pb(BELOW);
         talk.child(talk::view(app, session, ground)).child(ask::view(app, session, tall))
@@ -423,9 +425,9 @@ fn at_work(app: &App, session: &Arc<Session>, cx: &Cx<App>) -> El {
             Kind::Card => card::view(app, session, ground.card),
             Kind::Preset => preset::view(app, session, ground),
         };
-        card.child(inside).child(keep::view(app, session, ground))
+        card.child(app.marks(Area::Draft, inside)).child(keep::view(app, session, ground))
     });
-    let bench = (ground.bench > 0.0).then(|| bench::view(app, session, ground, tall));
+    let bench = (ground.bench > 0.0).then(|| app.marks(Area::Bench, bench::view(app, session, ground, tall)));
     let both = row().w_full().h_full().px(ground.side).gap(ground.gap).children(talk).children(card).children(bench);
     let switch = (room < BOTH).then(|| {
         let front = app.cocreator.front;

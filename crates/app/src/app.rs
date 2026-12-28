@@ -141,6 +141,7 @@ pub mod timers {
     pub const WEATHER: WakeKey = WakeKey::new(10);
     pub const ARENA: WakeKey = WakeKey::new(11);
     pub const LEAVES: WakeKey = WakeKey::new(12);
+    pub const FIND: WakeKey = WakeKey::new(13);
 }
 
 impl App {
@@ -278,6 +279,7 @@ impl App {
         changed |= self.fade(tx);
         changed |= self.move_island(tx);
         changed |= self.follow_find(tx);
+        changed |= self.follow_looks(tx);
         changed |= self.follow_inspect(tx);
         changed |= self.follow_change(tx);
         changed |= self.follow_to_studio(tx);
@@ -489,7 +491,7 @@ impl App {
     pub fn key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
         match event.key {
             Key::Command('k') => self.turn_search(tx),
-            Key::Command('f') => self.find_in_chat(tx),
+            Key::Command('f') => self.find(tx),
             Key::Command('s') => self.save_what_is_open(),
             Key::Command('H') => self.go_home(tx),
             Key::Command('g' | 'G') => self.find_next(!event.mods.shift, tx),

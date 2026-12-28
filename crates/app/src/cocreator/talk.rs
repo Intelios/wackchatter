@@ -15,10 +15,11 @@ use wackchatter_engine::session::{Chip, Drafting, Part, Said, Session, Talk};
 use wackchatter_story::markdown;
 
 use super::field::{bare, dots};
-use super::{Armed, Ground};
+use super::{Armed, Ground, find};
 use crate::app::App;
 use crate::chat::{After, Setting, glimmer, newest, selectable};
 use crate::controls::{self, QUICK, disarms, off};
+use crate::find::Area;
 use crate::icons::{self, icon};
 use crate::theme::{Theme, body, display};
 
@@ -39,7 +40,7 @@ const TOOL: f32 = 28.0;
 const FADE: f32 = 22.0;
 
 /// What the conversation's page is called.
-fn page(session: &Session) -> String {
+pub(super) fn page(session: &Session) -> String {
     format!("talk {}", session.id)
 }
 
@@ -128,7 +129,7 @@ fn nothing(session: &Session, ground: Ground, theme: &Theme) -> El {
 }
 
 /// What a row is called. A reply keeps its name while it is written.
-fn name(app: &App, at: usize) -> String {
+pub(super) fn name(app: &App, at: usize) -> String {
     let Some(session) = app.session() else { return at.to_string() };
     match session.talk.get(at) {
         Some(Talk::You { line, .. }) => format!("you {line}"),
@@ -185,7 +186,7 @@ fn build(app: &App, at: usize) -> El {
         Some(_) => CLOSER,
     };
     let whole = |inside: El| col().w(width).pt(above).child(inside);
-    let look = (app.look.revision, width.to_bits(), stance.last, stance.busy);
+    let look = (app.look.revision, width.to_bits(), stance.last, stance.busy, app.find_stamp(Area::Talk));
     match session.talk.get(at) {
         Some(Talk::You { turn, line, text, given, .. }) => {
             if let Some((_, edit)) = state.rewords.as_ref().filter(|(at, _)| at == turn) {
@@ -193,22 +194,24 @@ fn build(app: &App, at: usize) -> El {
             }
             let armed = state.armed == Some(Armed::Back(*turn));
             let row = memo(format!("you {line}"), (look, armed), || {
-                yours(text, given.as_deref(), *turn, armed, &stance, theme)
+                app.marks(Area::Talk, yours(text, given.as_deref(), [*turn, *line], armed, &stance, theme))
             });
             whole(row)
         }
         Some(Talk::Them(said)) => {
             if let Some(live) = session.live.as_ref().filter(|_| stance.last) {
-                return whole(theirs(app, said, Some(live), &stance));
+                return whole(app.marks(Area::Talk, theirs(app, said, Some(live), &stance)));
             }
             let unfolded: Vec<bool> =
                 (0..said.parts.len()).map(|part| state.unfolded.contains(&(said.line, part))).collect();
             let stamp = (said.line, said.parts.len(), said.undone, said.edits.len(), said.cut, said.take);
-            whole(memo(format!("them {}", said.turn), (look, stamp, unfolded), || theirs(app, said, None, &stance)))
+            whole(memo(format!("them {}", said.turn), (look, stamp, unfolded), || {
+                app.marks(Area::Talk, theirs(app, said, None, &stance))
+            }))
         }
         Some(Talk::Summed { line, text }) => {
             let open = state.unfolded.contains(&(*line, 0));
-            whole(summed(*line, text, open, theme))
+            whole(app.marks(Area::Talk, summed(*line, text, open, theme)))
         }
         None => match &session.live {
             Some(live) => {
@@ -268,9 +271,16 @@ pub fn bubble(theme: &Theme) -> rune::Color {
 }
 
 /// What you said, on the right.
-fn yours(words: &Arc<str>, given: Option<&str>, turn: usize, armed: bool, stance: &Stance, theme: &Theme) -> El {
+fn yours(
+    words: &Arc<str>,
+    given: Option<&str>,
+    [turn, line]: [usize; 2],
+    armed: bool,
+    stance: &Stance,
+    theme: &Theme,
+) -> El {
     let said = selectable(text(&**words).font(PROSE).color(theme.text).wrap().wrap_anywhere(), theme);
-    let said = said.max_w(stance.width * YOURS - 2.0 * BUBBLE[0]);
+    let said = said.key(find::said(line, 0)).max_w(stance.width * YOURS - 2.0 * BUBBLE[0]);
     let said = el().px(BUBBLE[0]).py(BUBBLE[1]).radius(18.0).fill(bubble(theme)).child(said);
     let unless_busy = |button: El| if stance.busy { off(button) } else { button };
     let edit = tool(&icons::PENCIL, "Say it another way", theme)
@@ -370,7 +380,7 @@ fn theirs(app: &App, said: &Arc<Said>, live: Option<&Arc<Drafting>>, stance: &St
             let open = state.unfolded.contains(&(said.line, at));
             thought(thoughts, (said.line, at), open, stance.width, theme)
         }
-        Part::Said(words) => prose(words, stance.width, false, theme),
+        Part::Said(words) => prose(words, stance.width, false, theme).key(find::said(said.line, at)),
         Part::Did(chips) => did(chips, theme),
         Part::Test(test) => super::bench::proposed(app, test, theme),
     });
@@ -578,7 +588,7 @@ fn summed(line: usize, words: &str, open: bool, theme: &Theme) -> El {
     let head = row().w_full().items_center().gap(12.0).child(rule()).child(fold).child(rule());
     let inside = open.then(|| {
         let words = text(words).font(TextStyle { line_height: 20.0, ..body(13.0, 400.0) }).color(theme.muted);
-        selectable(words.wrap().wrap_anywhere().w_full().mt(10.0), theme)
+        selectable(words.wrap().wrap_anywhere().w_full().mt(10.0), theme).key(find::said(line, 0))
     });
     col().w_full().child(head).children(inside)
 }

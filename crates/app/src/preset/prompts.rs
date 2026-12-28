@@ -12,8 +12,10 @@ use wackchatter_story::random::Random;
 use super::{PAGE, PROMPTS, dot, end};
 use crate::app::App;
 use crate::controls::{QUICK, heading, quiet, small_switch, tag};
+use crate::find::Area;
 use crate::icons::{self, icon};
 use crate::inspect::{grouped, tone};
+use crate::margin::Tool;
 use crate::popup::shadow;
 use crate::theme::{SETTLE, body, mono};
 
@@ -22,7 +24,7 @@ static KIT: LazyLock<Kit> = LazyLock::new(|| Kit::neutral(true));
 
 impl App {
     /// Every prompt in its order, with one that was just dropped somewhere already there.
-    fn prompts(&self) -> Vec<Prompt<'_>> {
+    pub(super) fn prompts(&self) -> Vec<Prompt<'_>> {
         let mut prompts: Vec<_> = self.view.bench.draft.prompts().collect();
         if let Some((id, to)) = &self.preset.moved
             && let Some(at) = prompts.iter().position(|prompt| prompt.id == id)
@@ -206,6 +208,7 @@ fn one(app: &App, prompt: &Prompt<'_>, rail: bool) -> (El, Vec<El>) {
     let faded = if on { 1.0 } else { 0.45 };
     let font = if rail { body(13.0, 500.0) } else { body(13.5, 500.0) };
     let name = text(prompt.name).font(font).color(theme.text).truncate().shrink().min_w(0.0);
+    let name = name.text_highlights(app.marks_in(Area::Tool(Tool::Preset), prompt.name));
     let role = (prompt.role != "system" && !notes).then(|| prompt.role.to_owned());
     let tags = [
         prompt.is_filled().then(|| ("marker".to_owned(), theme.faint)),

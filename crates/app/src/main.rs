@@ -16,6 +16,7 @@ mod dates;
 mod dots;
 mod drops;
 mod faces;
+mod find;
 mod fonts;
 mod frame;
 mod home;
@@ -49,6 +50,7 @@ use wackchatter_engine::{Folders, Outside};
 use wackchatter_library::{Library, Whereabouts};
 
 use crate::app::App;
+use crate::find::Area;
 use crate::margin::glides;
 
 const APP_ID: &str = "com.intelios.wackchatter";
@@ -163,6 +165,7 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
     // Before anything asks how large the window is.
     app.enlarge(cx);
     app.note(cx);
+    app.look_again();
     cx.foreground(app.look.theme.text);
     cx.press_cursor(Cursor::Pointer);
     cx.focus_ring(2.0, 2.0, app.look.theme.accent);
@@ -179,9 +182,9 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
             let messages = glides(chat::view(app, chat, cx), &app.margin.messages);
             app.margin.lands(page.child(messages).child(glides(line::view(app, chat, cx), &app.margin.line)))
         }
-        None if app.is_in_arena() => page.child(arena::view(app, cx)),
+        None if app.is_in_arena() => page.child(app.marks(Area::Arena, arena::view(app, cx))),
         None if app.is_creating() => page.child(cocreator::view(app, cx)),
-        None if app.is_crafting() => page.child(studio::view(app, cx)),
+        None if app.is_crafting() => page.child(app.marks(Area::Studio, studio::view(app, cx))),
         None => page.child(home::view(app, cx)),
     };
     // Whatever comes and goes before it, it stays the same page, and isn't laid out and faded in anew.
@@ -201,6 +204,11 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
         .chain(personas::over(app))
         .chain(colors::over(app))
         .chain(arena::over(app));
+    let menus = app.marks_all(Area::Sheet, menus.collect());
+    // It says how much was found, and so it comes after everything that is looked through.
+    let margin = margin::view(app, cx);
+    // Whoever looks for something in what is open over the page does that from there.
+    let above = if app.looks_through_sheet() { 5 } else { 3 };
     drops::takes(el().w_full().h_full())
         .on_spellcheck(app.view.desk.spells, |app: &mut App, on, _| app.set_to("spellcheck", on))
         .child(backdrop::view(app, cx).key("backdrop"))
@@ -208,13 +216,13 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
         .child(bar().paint_order(1))
         .children(ways::view(app))
         .children(arena::ways(app))
-        .child(app.margin.lands(island::view(app, cx)).key("island").paint_order(3))
-        .children(margin::view(app, cx).map(|margin| margin.paint_order(1)))
+        .child(app.margin.lands(island::view(app, cx)).key("island").paint_order(above))
+        .children(margin.map(|margin| margin.paint_order(1)))
         .child(page)
         .children(backdrop::weather(app, true))
         .child(backdrop::wash().key("wash"))
         .children(under_island.map(|el| el.key("under the island").paint_order(2)))
-        .children(menus.map(|menu| menu.paint_order(4)))
+        .children(menus.into_iter().map(|menu| menu.paint_order(4)))
         .children(choice::view(app, cx).into_iter().map(|list| list.paint_order(5)))
         .children(drops::view(app).map(|over| over.paint_order(6)))
 }

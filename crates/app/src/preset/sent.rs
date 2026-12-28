@@ -47,7 +47,7 @@ const NAMES: [(i64, &str); 4] =
     [(-1, "None"), (0, "Default"), (1, "Completion name field"), (2, "Prefix message content")];
 
 /// What is folded away: its name, what is in it, and which settings those are.
-const FOLDS: [(&str, &str, &[&str]); 4] = [
+pub(super) const FOLDS: [(&str, &str, &[&str]); 4] = [
     ("More samplers", "Seed, completions", &["seed", "n"]),
     (
         "Formatting",

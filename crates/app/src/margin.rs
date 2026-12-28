@@ -6,6 +6,7 @@ use std::time::Duration;
 use crate::app::{App, timers};
 use crate::characters;
 use crate::controls::QUICK;
+use crate::find::Area;
 use crate::icons::{self, icon};
 use crate::inspect;
 use crate::lorebooks;
@@ -93,6 +94,8 @@ pub struct Margin {
     pub tool: Option<Tool>,
     /// The tool shows something that takes more room than it does by itself.
     wide: bool,
+    /// The pointer is on it.
+    pub pointed: bool,
     /// How far the messages, the composer and the island still are from where they belong.
     pub messages: Live<[f32; 2]>,
     pub line: Live<[f32; 2]>,
@@ -115,7 +118,16 @@ impl Default for Margin {
     fn default() -> Self {
         let there = || Live::new([0.0, 0.0]);
         let line_down = Live::new(1.0);
-        Self { tool: None, wide: false, messages: there(), line: there(), island: there(), line_down, apart: Apart::No }
+        Self {
+            tool: None,
+            wide: false,
+            pointed: false,
+            messages: there(),
+            line: there(),
+            island: there(),
+            line_down,
+            apart: Apart::No,
+        }
     }
 }
 
@@ -182,6 +194,7 @@ impl App {
             _ => {}
         }
         self.make_room(|margin| (margin.tool, margin.wide) = (tool, false));
+        self.margin.pointed &= tool.is_some();
         self.margin.line_down.snap(0.0);
         match tool {
             Some(Tool::Preset) => self.begin_preset(),
@@ -328,13 +341,14 @@ pub fn view(app: &App, cx: &Cx<App>) -> Option<El> {
         .w(app.margin.width(cx.window_width()))
         .role("complementary")
         .label_static(tool.name())
+        .on_hover_change(|app: &mut App, on, _: &mut Tx| app.margin.pointed = on)
         .on_escape(|app: &mut App, tx: &mut Tx| app.open_tool(None, tx))
         .transition(Transition { insertion, removal: insertion, ..Transition::none() })
         .transition_motion(Curve::tween(0.55, GLIDE), Curve::tween(0.25, GLIDE))
         .child(app.steps_aside(shades))
         .child(app.steps_aside(hairline(app, right)))
         .child(app.steps_aside(head.child(title).child(close)))
-        .child(content.w_full().grow(1.0).min_h(0.0))
+        .child(app.marks(Area::Tool(tool), content).w_full().grow(1.0).min_h(0.0))
         .child(crate::bar());
     Some(whole)
 }

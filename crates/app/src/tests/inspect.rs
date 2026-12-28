@@ -16,7 +16,7 @@ const OLD: &str = "m58:0";
 
 impl Real {
     /// The long chat, with Inspect beside it.
-    fn inspecting() -> Self {
+    pub fn inspecting() -> Self {
         Self::inspecting_in((1680.0, 1050.0))
     }
 
@@ -351,7 +351,7 @@ fn what_was_sent_unfolds_and_is_copied() {
         })
         .collect();
     let (first, second) = (&texts[0], texts.iter().find(|name| **name != texts[0]).expect("a second piece"));
-    let (from, to) = (place(&real.window, first, "#0"), place(&real.window, second, "#0"));
+    let [from, to] = [first, second].map(|row| place(&real.window, row, &row.replace("text", "piece")));
     select(&mut real.window, from, to);
     let copied_words = copied(&mut real.window);
     let cut: usize = second.rsplit(' ').next().and_then(|at| at.parse().ok()).expect("where it begins");

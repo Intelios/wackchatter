@@ -20,10 +20,11 @@ use crate::app::App;
 use crate::controls::{
     QUICK, act, act_again, back, chip, hint, quiet, refill, scrolls, small_switch, tag, title_field,
 };
+use crate::find::Area;
 use crate::icons::{self, icon};
 use crate::inspect::grouped;
 use crate::island::Notice;
-use crate::margin::{AFTER, BEFORE};
+use crate::margin::{AFTER, BEFORE, Tool};
 use crate::theme::{LEADING, SETTLE, Theme, body, display, mono};
 
 /// Only for how a list behaves. What it looks like is up to its rows.
@@ -341,6 +342,8 @@ fn one(app: &App, entry: &Arc<Entry>, card: bool, rail: bool) -> (El, Vec<El>) {
     };
     let font = TextStyle { line_height: 13.5 * LEADING, ..body(13.5, 500.0) };
     let name = text(label.as_str()).font(font).color(theme.text).truncate().shrink().min_w(0.0);
+    let area = if app.is_on_card_book() { Area::Studio } else { Area::Tool(Tool::Lorebooks) };
+    let name = name.text_highlights(app.marks_in(area, &label));
     let group = Some(group(entry)).filter(|group| !group.is_empty());
     let tags = [
         entry.flag("constant").then(|| "always".to_owned()),

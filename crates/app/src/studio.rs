@@ -10,6 +10,7 @@ mod desk;
 mod details;
 mod examples;
 mod field;
+mod find;
 mod greetings;
 mod side;
 
@@ -26,7 +27,8 @@ use wackchatter_library::PICTURES;
 use wackchatter_story::card::talk::{self, Line};
 use wackchatter_story::card::work::{Edit, LISTS, Section, Work};
 
-use self::field::Spot;
+pub use self::desk::SEARCH;
+pub use self::field::Spot;
 use crate::app::App;
 use crate::controls::{QUICK, refill};
 use crate::icons::{self, icon};

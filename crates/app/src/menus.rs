@@ -37,7 +37,7 @@ fn items() -> Vec<MenuItem<App>> {
         MenuItem::separator().menu("File"),
         item("Back Up Library…", "", |app, tx| app.make_backup(tx)).menu("File"),
         MenuItem::separator().menu("Edit"),
-        item("Find in Chat…", "cmd+f", App::find_in_chat).menu("Edit"),
+        item("Find…", "cmd+f", App::find).menu("Edit"),
         item("Find Next", "cmd+g", |app, tx| app.find_next(true, tx)).menu("Edit"),
         item("Find Previous", "cmd+shift+g", |app, tx| app.find_next(false, tx)).menu("Edit"),
         item("Actual Size", "cmd+0", |app, tx| app.zoom_by(0, tx)).menu("View"),

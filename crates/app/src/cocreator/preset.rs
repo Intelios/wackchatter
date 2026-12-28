@@ -33,7 +33,12 @@ const SHARE: f32 = 0.4;
 
 /// What scrolls: the open block, and the list of them.
 const PAGE: &str = "open block";
-const BLOCKS: &str = "blocks";
+pub(super) const BLOCKS: &str = "blocks";
+
+/// A block in the list.
+pub(super) fn row_of(block: &str) -> String {
+    format!("block {block}")
+}
 
 /// All that an open block says.
 fn said(block: &str) -> String {
@@ -77,7 +82,7 @@ impl App {
         }
         if let Some(id) = &self.cocreator.shown {
             tx.scroll_center_highlight_unless_visible_in(PAGE, said(id), field::CHANGE);
-            tx.scroll_center_unless_visible_in(BLOCKS, format!("block {id}"));
+            tx.scroll_center_unless_visible_in(BLOCKS, row_of(id));
         }
         true
     }
@@ -94,7 +99,7 @@ impl App {
 }
 
 /// The block that is open: the one somebody picked, or the first there is something to see in.
-fn open<'a>(app: &App, session: &'a Session) -> Option<Prompt<'a>> {
+pub(super) fn open<'a>(app: &App, session: &'a Session) -> Option<Prompt<'a>> {
     let draft = &session.draft;
     let picked = app.cocreator.block.as_ref().and_then(|id| draft.prompts().find(|prompt| *prompt.id == **id));
     let lit = || session.marks.iter().filter_map(|lit| block(&lit.place)).find_map(|id| draft.prompt(id));
@@ -202,7 +207,7 @@ fn blocks(session: &Session, open: Option<&str>, changes: &Changes, theme: &Them
             (false, false) => format!("{}, switched off", prompt.name),
         };
         let line = row()
-            .key(format!("block {}", prompt.id))
+            .key(row_of(prompt.id))
             .w_full()
             .h(ROW)
             .items_center()
@@ -247,7 +252,7 @@ fn one(app: &App, session: &Arc<Session>, prompt: Prompt<'_>, changes: &Changes)
     let theme = &app.look.theme;
     let place = |part: &str| format!("prompt/{}/{part}", prompt.id);
     let name = if prompt.is_built_in() {
-        text(prompt.name).font(TITLE).color(theme.text).wrap().w_full()
+        text(prompt.name).key(field::key(&place("name"))).font(TITLE).color(theme.text).wrap().w_full()
     } else {
         field::words(app, session, &place("name"), "Name", TITLE, "Name").return_inserts_newline(false)
     };

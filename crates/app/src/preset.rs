@@ -2,6 +2,7 @@
 //! changed counts for the next reply at once, and is only kept when somebody saves it.
 
 mod bar;
+mod find;
 mod prompt;
 mod prompts;
 mod sent;

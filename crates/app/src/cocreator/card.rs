@@ -307,17 +307,27 @@ fn portrait(app: &App, session: &Arc<Session>) -> El {
     el().hover_group().child(place).children(removes)
 }
 
+/// The greeting that is on the page, unless it is the first message.
+pub(super) fn open_greeting<'a>(app: &'a App, session: &'a Session) -> Option<&'a str> {
+    // Whatever is written right now is what somebody wants to see.
+    let live = session.live.as_ref().and_then(|live| live.writing.as_ref()?.place.as_deref());
+    let live = live.and_then(|place| match place {
+        "first_mes" => Some(None),
+        place => place.strip_prefix("greeting/").map(Some),
+    });
+    live.unwrap_or(app.cocreator.greeting.as_deref()).filter(|id| session.draft.list("greetings").contains(id))
+}
+
+/// What a tag is called.
+pub(super) fn tag_key(tag: &str) -> String {
+    format!("tag {tag}")
+}
+
 /// How a chat can begin. There is one of them on the page at a time.
 fn greetings(app: &App, session: &Arc<Session>, page: &Page) -> El {
     let theme = &app.look.theme;
     let ids = session.draft.list("greetings");
-    // Whatever is written right now is what somebody wants to see.
-    let live = session.live.as_ref().and_then(|live| live.writing.as_ref()?.place.clone());
-    let live = live.as_deref().and_then(|place| match place {
-        "first_mes" => Some(None),
-        place => place.strip_prefix("greeting/").map(Some),
-    });
-    let shown = live.unwrap_or(app.cocreator.greeting.as_deref()).filter(|id| ids.contains(id));
+    let shown = open_greeting(app, session);
     let place = shown.map_or_else(|| "first_mes".to_owned(), |id| format!("greeting/{id}"));
     if ids.is_empty() {
         let more = bare(&icons::PLUS, "Another greeting", theme).key("another greeting");
@@ -432,7 +442,7 @@ fn tags(app: &App, session: &Arc<Session>, page: &Page) -> El {
                 app.change_tags(&rest.iter().map(String::as_str).collect::<Vec<_>>());
             })
             .child(icon(&icons::CLOSE, 10.0, theme.faint).group_color(theme.text));
-        chip(tag, new).key(format!("tag {tag}")).child(removes)
+        chip(tag, new).key(tag_key(tag)).child(removes)
     });
     let gone = before.iter().flatten().filter(|tag| !now.contains(tag)).map(|tag| {
         let words = text(*tag).font(body(13.0, 400.0)).color(theme.faint).nowrap();

@@ -29,7 +29,7 @@ impl Real {
     }
 
     /// The same with the book open.
-    fn in_the_book() -> Self {
+    pub fn in_the_book() -> Self {
         let mut real = Self::reading();
         real.click(CAUSEWAY);
         real.until_book(|_| true);

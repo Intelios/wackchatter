@@ -42,6 +42,7 @@ use crate::app::App;
 use crate::arena::Screen;
 use crate::characters::cuts;
 use crate::chat::Part;
+use crate::find::Area;
 use crate::home;
 use crate::margin::Tool;
 use crate::personas::Page;
@@ -99,7 +100,60 @@ pub const SCENES: &[Scene] = &[
     ("finding", |app| {
         let find = Command::Find(Some("the lamp".into()));
         app.show(read_after(sample::LAMP_ROOM, false, [find]));
-        app.find_words("the lamp");
+        app.find_words(Area::Chat, "the lamp");
+    }),
+    ("finding in the studio", |app| {
+        crafting::section(app, Section::Definition);
+        app.find_words(Area::Studio, "drawer");
+    }),
+    ("finding on a card", |app| {
+        creating::show(app, Some(sessions::LETTERS));
+        app.find_words(Area::Draft, "the");
+    }),
+    ("finding in a conversation", |app| {
+        creating::show(app, Some(sessions::LETTERS));
+        app.find_words(Area::Talk, "the");
+    }),
+    ("finding in a side chat", |app| {
+        creating::show(app, Some(sessions::LETTERS));
+        app.open_side(true, &mut Tx::default());
+        app.find_words(Area::Side, "the");
+    }),
+    ("finding on the bench", |app| {
+        creating::show(app, Some(sessions::EVENINGS));
+        app.show_bench();
+        app.find_words(Area::Bench, "the");
+    }),
+    ("finding in the arena", |app| {
+        playing::blind(app, Stands::Decided);
+        app.find_words(Area::Arena, "the");
+    }),
+    ("finding among the numbers", |app| {
+        playing::screen(app, Screen::Board);
+        app.find_words(Area::Arena, "how");
+    }),
+    ("finding in a preset session", |app| {
+        creating::show(app, Some(sessions::EVENINGS));
+        app.find_words(Area::Draft, "reply");
+    }),
+    ("finding in a preset", |app| {
+        app.margin.tool = Some(Tool::Preset);
+        app.show(read(sample::LAMP_ROOM, false));
+        app.turn_prompt("custom-00000000-0000-4000-8000-000000000001");
+        app.find_words(Area::Tool(Tool::Preset), "the");
+    }),
+    ("finding in a lorebook", |app| {
+        shelved(app, sample::LAMP_ROOM, Some(Tome::Shelf(sample::CAUSEWAY.into())), Some(0));
+        app.find_words(Area::Tool(Tool::Lorebooks), "the");
+    }),
+    ("finding in the settings", |app| {
+        written(app, None);
+        app.find_words(Area::Tool(Tool::Settings), "text");
+    }),
+    ("finding in instructions", |app| {
+        creating::show(app, Some(sessions::LETTERS));
+        app.popup = Some(Popup::Instructions);
+        app.find_words(Area::Sheet, "card");
     }),
     ("held files", |app| {
         let offer = [

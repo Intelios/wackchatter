@@ -18,6 +18,7 @@ use self::sent::Sent;
 pub use self::times::grouped;
 use self::times::seconds;
 use crate::app::{App, timers};
+use crate::find::{Text, Way};
 use crate::margin::Tool;
 use crate::theme::{Theme, body, mono};
 
@@ -67,6 +68,20 @@ impl Inspect {
     /// Unfolds these parts of what was sent, or folds them.
     pub fn unfold(&mut self, parts: &[usize]) {
         parts.iter().for_each(|part| self.sent.turn(*part));
+    }
+
+    pub fn say<'a>(&'a self, texts: &mut Vec<Text<'a>>) -> bool {
+        self.sent.say(texts)
+    }
+
+    /// Unfolds a part of what was sent, for something that was found in it.
+    pub fn show(&mut self, block: usize, line: usize, from: usize) -> Way {
+        self.sent.show(block, line, from)
+    }
+
+    /// The same for the request as it went off.
+    pub fn show_piece(&self, piece: usize) -> Way {
+        Some(("margin".into(), sent::raw_row(piece)))
     }
 
     /// Shows the request as it went off, or part by part.

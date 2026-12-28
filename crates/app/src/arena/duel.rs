@@ -23,6 +23,7 @@ use super::{dollars, down, face_of, figure, ghost, many, seconds, up};
 use crate::app::{App, timers};
 use crate::chat::{After, Setting};
 use crate::controls::{QUICK, off, scrolls};
+use crate::find::Area;
 use crate::icons::{self, icon};
 use crate::theme::{GLIDE, SETTLE, Theme, body, display};
 
@@ -296,6 +297,9 @@ pub fn said(app: &App, bout: &Arc<str>, at: usize, reply: &Reply, size: f32, wid
     let pieces = reply.pieces.iter().enumerate().map(|(n, _)| {
         let mark = reply.marks.get(n).copied().unwrap_or_default();
         let same = (bout, at, mark, reply.pieces.len(), app.look.revision, [size.to_bits(), width.to_bits()]);
+        if app.looks_through(Area::Arena) {
+            return piece(&reply.pieces, n, size, width, theme);
+        }
         memo(format!("{bout} {at} {n}"), same, || piece(&reply.pieces, n, size, width, theme))
     });
     col().w_full().selection_group(true).children(pieces.collect::<Vec<_>>())

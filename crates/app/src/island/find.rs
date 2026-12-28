@@ -1,6 +1,7 @@
-//! Finding words in the chat on screen. The island is a field meanwhile, and says where in all that
-//! was found somebody is. ⌘F gets there from anywhere.
+//! Finding words on the page somebody is at. The island is a field meanwhile, and says where in all that
+//! was found somebody is. The chat is what the engine looks through, and everything else is `crate::find`'s.
 
+use std::cell::RefCell;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -12,21 +13,28 @@ use super::{HEIGHT, apart, over};
 use crate::app::App;
 use crate::chat::{self, Place};
 use crate::controls::QUICK;
+use crate::find::{Area, HERE, Looks};
 use crate::icons::{self, icon};
 use crate::inspect::grouped;
 use crate::theme::{Theme, body};
 
 /// The field's key.
-const FIELD: &str = "find in the chat";
-/// What the mark is called that somebody is at.
-const HERE: &str = "found";
+const FIELD: &str = "find on the page";
+/// How wide it is, and beside the names of what there is to look through.
+const WIDE: [f32; 2] = [210.0, 170.0];
 
 #[derive(Default)]
 pub struct Find {
     /// What was looked for last is still in it the next time.
-    edit: TextEdit,
+    pub edit: TextEdit,
     pub open: bool,
-    /// Where it all is.
+    /// It has only just opened, with what was looked for last. Nobody is taken anywhere for that before they ask.
+    pub begins: bool,
+    /// What is looked through.
+    pub area: Area,
+    /// Where it all is, in anything but a chat.
+    pub looks: RefCell<Looks>,
+    /// The same in the chat.
     found: Option<Arc<Finding>>,
     /// Which of them somebody is at.
     at: usize,
@@ -120,60 +128,88 @@ impl Marks<'_> {
 }
 
 impl App {
-    /// Opens it from wherever somebody is. Once it is open, it is there to look for something else.
-    pub fn find_in_chat(&mut self, tx: &mut Tx) {
-        if self.view.chat.is_none() {
-            return;
+    /// Looks for words in this from now on.
+    pub fn find_in(&mut self, area: Area, tx: &mut Tx) {
+        if area != Area::Sheet {
+            self.popup = None;
         }
-        self.popup = None;
         let find = &mut self.island.find;
         let long = find.edit.text.len();
         find.edit.set_selection(0, long);
-        if !std::mem::replace(&mut find.open, true) {
-            find.found = None;
+        let was = std::mem::replace(&mut find.open, true);
+        let before = std::mem::replace(&mut find.area, area);
+        find.begins = !was || find.begins && before == area;
+        if !was {
             self.island.from = tx.focused().map(str::to_owned);
-            self.look_for_words();
+        }
+        if !was || before != area {
+            (find.found, find.goes, find.looks) = (None, false, RefCell::default());
+            if area == Area::Chat {
+                self.look_for_words();
+            } else if was && before == Area::Chat {
+                self.send(Command::Find(None));
+            }
         }
         tx.focus_when_shown(FIELD, false);
     }
 
     /// For the pictures of it.
     #[cfg(any(debug_assertions, test))]
-    pub fn find_words(&mut self, words: &str) {
+    pub fn find_words(&mut self, area: Area, words: &str) {
         crate::controls::refill(&mut self.island.find.edit, words);
-        self.island.find.open = true;
+        let find = &mut self.island.find;
+        (find.open, find.area, find.begins) = (true, area, false);
         self.tend_find();
     }
 
+    /// Leaves somebody where the words are if they can write there, or else where they came from.
     pub fn close_find(&mut self, tx: &mut Tx) {
+        let stays = !self.island.find.begins && self.stay_at_found(tx);
         self.leave_find();
-        if let Some(from) = self.island.from.take() {
+        if let Some(from) = self.island.from.take().filter(|_| !stays) {
             tx.return_focus(from, tx.focus_visible());
         }
     }
 
-    /// The same when the chat is another one.
+    /// The same when what was looked through is gone.
     pub fn leave_find(&mut self) {
         let find = &mut self.island.find;
         if std::mem::take(&mut find.open) {
-            (find.found, find.goes) = (None, false);
-            self.send(Command::Find(None));
+            (find.found, find.goes, find.looks) = (None, false, RefCell::default());
+            if find.area == Area::Chat {
+                self.send(Command::Find(None));
+            }
         }
     }
 
+    /// Somebody typed. Everything but the chat is looked through when it is drawn.
     fn look_for_words(&self) {
-        self.send(Command::Find(Some(self.island.find.edit.text.as_str().into())));
+        if self.island.find.area == Area::Chat {
+            self.send(Command::Find(Some(self.island.find.edit.text.as_str().into())));
+        }
     }
 
-    /// Goes on to the next one down the chat, or back up. After the last comes the first.
+    /// Goes on to the next one down the page, or back up. After the last comes the first.
     pub fn find_next(&mut self, down: bool, tx: &mut Tx) {
-        if !self.island.find.open {
-            return self.find_in_chat(tx);
+        if !self.is_finding() {
+            return self.find(tx);
         }
         let find = &mut self.island.find;
+        let begins = std::mem::take(&mut find.begins);
+        if find.area != Area::Chat {
+            let looks = find.looks.get_mut();
+            if begins {
+                looks.go()
+            } else {
+                looks.step(down)
+            }
+            return self.wake();
+        }
         let many = find.found.as_ref().map_or(0, |found| found.hits.len());
         if many > 0 {
-            find.at = (find.at + if down { 1 } else { many - 1 }) % many;
+            if !begins {
+                find.at = (find.at + if down { 1 } else { many - 1 }) % many;
+            }
             find.goes = true;
             self.wake();
         }
@@ -191,7 +227,7 @@ impl App {
     pub fn tend_find(&mut self) {
         let here = self.view.chat.as_ref().map(|chat| &chat.chat);
         let found = self.view.finding.clone().filter(|found| here == Some(&found.chat));
-        if !self.island.find.open {
+        if !self.island.find.open || self.island.find.area != Area::Chat {
             return;
         }
         if self.view.finding.is_none() {
@@ -202,6 +238,7 @@ impl App {
         let place = |row: usize| self.plan.at(row).map(|(_, place)| (place.message, place.piece));
         let seen = place(rows.start).map(|from| from..place(rows.end).unwrap_or((usize::MAX, 0)));
         self.island.find.follow(found, seen);
+        self.island.find.goes &= !self.island.find.begins;
     }
 
     /// Takes somebody to the one they are at.
@@ -219,28 +256,38 @@ impl App {
         true
     }
 
-    /// Where in all of it somebody is, in words.
-    fn found_so_far(&self) -> String {
+    /// Which one somebody is at, and how many there are.
+    fn found_so_far(&self) -> Option<(usize, usize)> {
         let find = &self.island.find;
-        match &find.found {
-            Some(found) if found.hits.is_empty() => "Not found".into(),
-            Some(found) => format!("{} of {}", grouped(find.at as u64 + 1), grouped(found.hits.len() as u64)),
-            None => String::new(),
+        if find.area != Area::Chat {
+            return find.looks.borrow().so_far();
         }
+        find.found.as_ref().map(|found| (find.at, found.hits.len()))
     }
 }
 
 pub fn view(app: &App) -> El {
     let theme = &app.look.theme;
     let find = &app.island.find;
-    let field = field(&find.edit, FIELD, "Find in this chat", "Find in this chat", theme)
+    let hint = find.area.hint(app);
+    let areas = app.areas();
+    let field = field(&find.edit, FIELD, hint, hint, theme)
         .on_edit(|app: &mut App| &mut app.island.find.edit)
         .on_input_key(|app: &mut App, event: &KeyEvent, tx: &mut Tx| app.find_key(event, tx))
-        .on_input_change(|app: &mut App, _: &mut Tx| app.look_for_words());
+        .on_input_change(|app: &mut App, _: &mut Tx| {
+            app.island.find.begins = false;
+            app.look_for_words();
+        });
     let font = TextStyle { line_height: 16.25, ..body(12.5, 400.0) };
-    let count = text(app.found_so_far()).font(font).color(theme.muted).font_features([(*b"tnum", 1)]).nowrap();
+    let found = app.found_so_far();
+    let words = match found {
+        Some((_, 0)) => "Not found".into(),
+        Some((at, many)) => format!("{} of {}", grouped(at as u64 + 1), grouped(many as u64)),
+        None => String::new(),
+    };
+    let count = text(words).font(font).color(theme.muted).font_features([(*b"tnum", 1)]).nowrap();
     let count = count.role("status").live_region(rune::LiveRegion::Polite);
-    let some = find.found.as_ref().is_some_and(|found| !found.hits.is_empty());
+    let some = found.is_some_and(|(_, many)| many > 0);
     let go = |label, sign, down| {
         let button = button(label, sign, theme);
         if some {
@@ -249,6 +296,21 @@ pub fn view(app: &App) -> El {
             button.disabled(true).opacity(0.4).cursor(Cursor::Default)
         }
     };
+    // Where there are several things side by side, which of them it is, and the way to the others.
+    let several = areas.len() > 1;
+    let ways = several.then(|| {
+        let ways = areas.iter().map(|&area| {
+            let here = area == find.area;
+            let ink = if here { theme.text } else { theme.faint };
+            let words = text(area.name(app)).font(body(12.5, 500.0)).color(ink).group_color(theme.text).nowrap();
+            let way = row().key(area.name(app)).h(28.0).items_center().px(10.0).radius(14.0).hover_group();
+            let way = way.cursor(Cursor::Pointer).role("radio").checked(here).label_static(area.name(app)).child(words);
+            let way = way.preserve_focus_on_press(true);
+            let way = way.on_press(move |app: &mut App, tx: &mut Tx| app.find_in(area, tx));
+            if here { way.fill(over()) } else { way }
+        });
+        row().items_center().px(5.0).role("radiogroup").label_static("Where to look").children(ways.collect::<Vec<_>>())
+    });
     row()
         .h(HEIGHT)
         .items_center()
@@ -258,10 +320,11 @@ pub fn view(app: &App) -> El {
         .role("search")
         .on_escape(|app: &mut App, tx: &mut Tx| app.close_find(tx))
         .child(icon(&icons::SEARCH, icons::MEDIUM, theme.muted))
-        .child(el().w(210.0).px(8.0).child(field.w_full()))
+        .child(el().w(WIDE[usize::from(several)]).px(8.0).child(field.w_full()))
         .child(row().min_w(72.0).justify_end().pr(8.0).child(count))
         .child(go("Previous", &icons::CHEVRON_UP, false).shortcut_hint("⇧⌘G"))
         .child(go("Next", &icons::CHEVRON_DOWN, true).shortcut_hint("⌘G"))
+        .children(ways.map(|ways| row().items_center().child(apart()).child(ways)))
         .child(apart())
         .child(button("Done", &icons::CLOSE, theme).on_press(|app: &mut App, tx: &mut Tx| app.close_find(tx)))
 }

@@ -34,6 +34,11 @@ pub struct Characters {
 }
 
 impl Characters {
+    /// The field the list has to find somebody with.
+    pub fn search_field(&self) -> Option<&'static str> {
+        self.page.is_none().then_some(list::SEARCH)
+    }
+
     /// The list begins at the top the next time.
     pub fn forget_place(&self) {
         self.list.forget_place();

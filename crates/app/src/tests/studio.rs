@@ -15,12 +15,12 @@ use super::replies::Real;
 use crate::app::App;
 
 const MIRA: &str = "Mira Vale.png";
-const ARCHIVIST: &str = "The Archivist.png";
+pub const ARCHIVIST: &str = "The Archivist.png";
 const SIZE: (f32, f32) = (1440.0, 900.0);
 
 impl Real {
     /// The app as it opens, and then the Studio with this card or all of them.
-    fn crafting(card: Option<&str>) -> Self {
+    pub fn crafting(card: Option<&str>) -> Self {
         let home = Home::new(&json!({}));
         let mut real = Self::begun(home.root(), home, |folders| folders, SIZE);
         real.until(|app| app.is_home() && !app.view.people.is_empty());

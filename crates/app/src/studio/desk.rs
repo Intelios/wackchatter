@@ -102,6 +102,9 @@ impl App {
     }
 }
 
+/// The field to find a card with.
+pub const SEARCH: &str = "search cards";
+
 /// The part of a card's picture that fills a place this large.
 fn cut(size: [f32; 2]) -> Cut {
     Cut::of(size, 15.0)
@@ -167,7 +170,7 @@ fn head(app: &App, width: f32) -> El {
 fn filter(app: &App) -> El {
     let theme = &app.look.theme;
     let desk = &app.studio.desk;
-    let field = seek(&desk.seek, "search cards", "Search cards", "Search cards".into(), theme)
+    let field = seek(&desk.seek, SEARCH, "Search cards", "Search cards".into(), theme)
         .on_edit(|app: &mut App| &mut app.studio.desk.seek)
         .on_input_change(|app: &mut App, _: &mut Tx| app.narrow_desk());
     let search = row()

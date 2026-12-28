@@ -6,7 +6,7 @@ use rune::{Cursor, El, Key, KeyEvent, Span, TextDecoration, TextEdit, TextStyle,
 use wackchatter_story::card::talk::Line;
 use wackchatter_story::card::work::{Edit, LINES, TEXTS, Update, Work, macros, own_macros};
 
-use super::adds;
+use super::{adds, find};
 use crate::app::App;
 use crate::controls::refill;
 use crate::icons::{self, icon};
@@ -354,7 +354,7 @@ pub fn words(app: &App, list: &'static str, label: &'static str, hint: &'static 
             })
             .child(icon(&icons::CLOSE, 10.0, theme.faint).group_color(theme.text));
         row()
-            .key(format!("word {at} {word}"))
+            .key(find::word(list, at, word))
             .h(30.0)
             .max_w_frac(1.0)
             .items_center()

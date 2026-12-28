@@ -57,6 +57,13 @@ enum Armed {
     Unlink,
 }
 
+impl Personas {
+    /// The field the list has to find one with.
+    pub fn search_field(&self) -> Option<&'static str> {
+        (self.page == Page::Everybody).then_some(list::SEARCH)
+    }
+}
+
 const PAGE: &str = "personas";
 
 impl App {

@@ -19,6 +19,7 @@ use crate::app::App;
 use crate::chat::selectable;
 use crate::choice::{self, Choices};
 use crate::controls::{self, closes, disarms, words};
+use crate::find::Area;
 use crate::icons::{self, icon};
 use crate::theme::{Theme, body, display};
 
@@ -281,6 +282,9 @@ fn said(app: &App, session: &Arc<Session>, width: f32) -> El {
         .iter()
         .enumerate()
         .map(|(n, one)| {
+            if one.yours && app.looks_through(Area::Side) {
+                return yours(&one.text, width, theme);
+            }
             if one.yours {
                 let look = (app.look.revision, width.to_bits());
                 return memo(format!("asked {n}"), look, || yours(&one.text, width, theme));

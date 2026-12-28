@@ -33,6 +33,10 @@ pub struct Reader {
     places: HashMap<Arc<str>, String>,
 }
 
+/// The fields to look for something with: beside a chat, and at a glance.
+pub const FIND: &str = "find in the card";
+pub const FIND_AT_A_GLANCE: &str = "find at a glance";
+
 /// Where a card is read.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Place {
@@ -44,8 +48,8 @@ impl Place {
     /// What the field to look for something is called there, and the row of sections.
     const fn keys(self) -> [&'static str; 2] {
         match self {
-            Self::Glance => ["find at a glance", "sections at a glance"],
-            Self::Margin => ["find in the card", "sections of the card"],
+            Self::Glance => [FIND_AT_A_GLANCE, "sections at a glance"],
+            Self::Margin => [FIND, "sections of the card"],
         }
     }
 }

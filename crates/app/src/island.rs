@@ -76,7 +76,7 @@ const LEAVES: f64 = 0.6;
 enum Shape {
     Rest,
     Writing,
-    /// Somebody looks for words in the chat.
+    /// Somebody looks for words on the page.
     Finding,
     Open(Pane),
 }
@@ -91,7 +91,7 @@ impl Shape {
             Some(Popup::Island(Pane::Changes)) if app.crafted().is_none() => Self::Rest,
             Some(Popup::Island(Pane::Pool | Pane::Entrant)) if !app.is_in_arena() => Self::Rest,
             Some(Popup::Island(pane)) => Self::Open(pane),
-            _ if app.island.find.open && chat.is_some() => Self::Finding,
+            _ if app.is_finding() => Self::Finding,
             _ if chat.is_some_and(|chat| Doing::of(chat, app.view.recap.as_deref()).is_some()) => Self::Writing,
             _ => Self::Rest,
         }

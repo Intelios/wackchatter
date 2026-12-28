@@ -17,7 +17,7 @@ use crate::line::Offers;
 use crate::theme::{Theme, body, display, mono};
 
 pub const NAME: &str = "prompt name";
-const TEXT: &str = "prompt text";
+pub(super) const TEXT: &str = "prompt text";
 const ORDER: &str = "prompt order";
 
 /// How much of the window its text takes, however short it is.
@@ -39,8 +39,8 @@ const KINDS: [(&str, &str); 6] = [
 /// What is in its fields.
 pub struct Editor {
     pub id: String,
-    name: TextEdit,
-    text: TextEdit,
+    pub(super) name: TextEdit,
+    pub(super) text: TextEdit,
     order: TextEdit,
     offers: Offers,
     /// Whether somebody writes in its text, and in its order.
@@ -210,7 +210,7 @@ pub fn view(app: &App, editor: &Editor, place: El, cx: &Cx<App>) -> El {
 
     let title = TextStyle { line_height: 38.0, ..display(22.0, 700.0) };
     let name = if prompt.is_built_in() {
-        text(prompt.name).font(title).color(theme.text).truncate().grow(1.0).min_w(0.0)
+        text(prompt.name).key(NAME).font(title).color(theme.text).truncate().grow(1.0).min_w(0.0)
     } else {
         title_field(&editor.name, title, 40.0, 10.0, theme)
             .key(NAME)

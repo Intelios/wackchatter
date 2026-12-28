@@ -1,6 +1,7 @@
 //! A text of the draft where it stands on the card: somebody can write in it, and what the last reply
 //! did to it is lit word by word.
 
+use std::borrow::Cow;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
@@ -345,6 +346,36 @@ fn both(lit: &Lit, now: &str) -> (String, Places, Places) {
     (all, gone, new)
 }
 
+/// What was done to a text that shows what stood there before, too.
+fn with_before<'a>(app: &App, session: &'a Session, place: &str) -> Option<&'a Lit> {
+    let lit = session.marks.iter().find(|lit| *lit.place == *place);
+    let state = &app.cocreator;
+    let shows = state.shows_before(session.kind, place) && !(session.kind == Kind::Preset && nothing_gone(lit));
+    // Whoever writes in it has only what is there.
+    let shows = shows && state.writing.as_deref() != Some(place);
+    lit.filter(|lit| shows && !lit.edits.is_empty())
+}
+
+/// What a text with what stood there before is called.
+fn both_key(place: &str) -> String {
+    format!("both of {place}")
+}
+
+/// What a place says on the page, and what the element it is in is called. One that a model writes in right now
+/// is in many.
+pub fn reads<'a>(app: &'a App, session: &'a Session, place: &str) -> (Option<String>, Cow<'a, str>) {
+    let says = session.draft.text(place);
+    let writing = session.live.as_ref().and_then(|live| live.writing.as_ref()?.place.as_deref());
+    if writing == Some(place) {
+        return (None, says.into());
+    }
+    if let Some(lit) = with_before(app, session, place) {
+        return (Some(both_key(place)), both(lit, says).0.into());
+    }
+    let typed = app.cocreator.fields.get(place).map(|edit| &*edit.text);
+    (Some(key(place)), typed.unwrap_or(says).into())
+}
+
 /// The text itself: a field, or what it is while something is written there, or with what was there
 /// before.
 pub fn words(app: &App, session: &Session, place: &str, label: &str, font: TextStyle, hint: &'static str) -> El {
@@ -356,10 +387,7 @@ pub fn words(app: &App, session: &Session, place: &str, label: &str, font: TextS
     }
     let lit = session.marks.iter().find(|lit| *lit.place == *place);
     let state = &app.cocreator;
-    let shows = state.shows_before(session.kind, place) && !(session.kind == Kind::Preset && nothing_gone(lit));
-    // Whoever writes in it has only what is there.
-    let shows = shows && state.writing.as_deref() != Some(place);
-    if let Some(lit) = lit.filter(|lit| shows && !lit.edits.is_empty()) {
+    if let Some(lit) = with_before(app, session, place) {
         let (all, gone, new) = both(lit, session.draft.text(place));
         let first = gone.iter().chain(&new).min_by_key(|at| at.start).cloned();
         let look = Look::of(app, session, place, &format!("both of {place}"), &all);
@@ -370,7 +398,7 @@ pub fn words(app: &App, session: &Session, place: &str, label: &str, font: TextS
         let words = words.font(font).color(theme.text).wrap().wrap_anywhere().w_full();
         let words = selectable(words.text_highlights(first.map(change_at)), theme).key(MARKED);
         let place: Arc<str> = place.into();
-        return el().w_full().cursor(Cursor::Text).role("group").child(words).on_press(
+        return el().key(both_key(&place)).w_full().cursor(Cursor::Text).role("group").child(words).on_press(
             move |_: &mut App, tx: &mut Tx| {
                 let Some(point) = tx.press_point() else { return };
                 let place = Arc::clone(&place);

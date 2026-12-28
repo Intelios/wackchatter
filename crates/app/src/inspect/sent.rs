@@ -20,9 +20,12 @@ use super::times::grouped;
 use super::{dot, edited, heading};
 use crate::app::{App, timers};
 use crate::controls::{QUICK, scrolls};
+use crate::find::{Area, Place, Text, Way};
 use crate::icons::{self, icon};
+use crate::margin::Tool;
 use crate::theme::{Theme, body, mono};
 
+const HERE: Area = Area::Tool(Tool::Inspect);
 /// The newest messages of a chat are the ones that matter, and the others are a press away.
 const NEWEST: usize = 8;
 /// How long a piece of a text gets, in bytes.
@@ -158,6 +161,39 @@ impl Sent {
         self.version += 1;
     }
 
+    /// Everything that was sent, for whoever looks for something in it.
+    pub fn say<'a>(&'a self, texts: &mut Vec<Text<'a>>) -> bool {
+        let Some(sheet) = &self.sheet else { return false };
+        if self.raw {
+            let parts = pieces(&sheet.raw).into_iter().enumerate();
+            texts.extend(parts.map(|(n, part)| Text::new(Place::Raw(n), Some(raw_piece(n)), &sheet.raw[part])));
+            return true;
+        }
+        for (block, of) in sheet.blocks.iter().enumerate() {
+            let open = self.open.contains_key(&block);
+            for (line, said) in of.lines.iter().enumerate() {
+                texts.extend(pieces(&said.text).into_iter().map(|part| {
+                    let key = open.then(|| piece([block, line, part.start]));
+                    Text::new(Place::Sent(block, line, part.start), key, &said.text[part])
+                }));
+            }
+        }
+        true
+    }
+
+    /// Unfolds the part this is in, and says where it is.
+    pub fn show(&mut self, block: usize, line: usize, from: usize) -> Way {
+        let of = self.sheet.as_ref()?.blocks.get(block)?;
+        let (history, count) = (of.history, of.lines.len());
+        let open = self.open.entry(block).or_default();
+        if history {
+            open.all |= line + NEWEST < count;
+            open.message = Some(line);
+        }
+        self.lay_out();
+        Some(("margin".into(), format!("text {block} {line} {from}")))
+    }
+
     /// Everything, for the clipboard.
     fn words(&self) -> String {
         let Some(sheet) = &self.sheet else { return String::new() };
@@ -229,12 +265,26 @@ fn unfold(n: usize, block: &Block, open: &Open, items: &mut Vec<Item>) {
     }
 }
 
+/// What a piece of a part is called, and one of all of it as it went off.
+fn piece([block, line, from]: [usize; 3]) -> String {
+    format!("piece {block} {line} {from}")
+}
+
+fn raw_piece(n: usize) -> String {
+    format!("raw piece {n}")
+}
+
 const fn said_by(role: Role) -> &'static str {
     match role {
         Role::System => "system",
         Role::User => "user",
         Role::Assistant => "assistant",
     }
+}
+
+/// A row of the request as it went off.
+pub fn raw_row(n: usize) -> String {
+    format!("raw {n}")
 }
 
 fn name(items: &[Item], n: usize) -> Cow<'static, str> {
@@ -314,10 +364,11 @@ fn raw(app: &App, sheet: &Arc<Sheet>, cx: &Cx<App>) -> El {
         .virtual_rows(
             parts.len(),
             200.0,
-            |_: &App, n| format!("raw {n}").into(),
-            move |_: &App, n| {
+            |_: &App, n| raw_row(n).into(),
+            move |app: &App, n| {
                 let part = parts.get(n).cloned().unwrap_or_default();
-                prose(&words[part], RAW, color).selectable(true)
+                let words = prose(&words[part], RAW, color).key(raw_piece(n)).selectable(true);
+                app.marks(HERE, col().w_full().child(words))
             },
         )
         .virtual_document_copy(0, move |range| {
@@ -384,7 +435,8 @@ fn build(app: &App, n: usize) -> El {
                 10.0
             };
             let words = prose(&line.text[piece.part.clone()], PROSE, theme.soft).selectable(true);
-            inside(piece.ends).child(words.mt(above))
+            let words = words.key(self::piece([piece.block, piece.line, piece.part.start]));
+            app.marks(HERE, inside(piece.ends).child(words.mt(above)))
         }
         Item::Before { block, count } => {
             let block = *block;
@@ -402,10 +454,12 @@ fn build(app: &App, n: usize) -> El {
         Item::Whole(piece) => {
             let said = &sheet.blocks[piece.block].lines[piece.line];
             let words = prose(&said.text[piece.part.clone()], PROSE, theme.soft);
+            let words = words.key(self::piece([piece.block, piece.line, piece.part.start]));
             let first = piece.part.start == 0;
             let last = piece.part.end == said.text.len();
             let all = message(piece.block, piece.line, first.then_some(said), words, theme);
-            inside(ends).child(all.pt(if first { 3.0 } else { 0.0 }).pb(if last { 4.0 } else { 0.0 }))
+            let all = all.pt(if first { 3.0 } else { 0.0 }).pb(if last { 4.0 } else { 0.0 });
+            app.marks(HERE, inside(ends).child(all))
         }
         Item::Gone(n) => {
             let gone = &sheet.gone[*n];

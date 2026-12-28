@@ -3,6 +3,7 @@
 
 mod book;
 mod entry;
+mod find;
 mod why;
 
 pub use self::book::{ENTRIES, in_studio};
@@ -95,6 +96,9 @@ const SCAN: [(&str, &str, &str, f64); 4] = [
     ("maxRecursionSteps", "Max recursion steps", "How many times entries may set off others", 1.0),
 ];
 const SCANNING: &str = "Scan settings";
+/// What is folded away about an entry, and has words in it.
+const MATCHING: &str = "Matching";
+const CHANCES: &str = "Chance and groups";
 
 /// This number, or as near to it as its field goes.
 fn nearest(field: &str, number: f64) -> f64 {
