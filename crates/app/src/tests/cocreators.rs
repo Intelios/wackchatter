@@ -428,14 +428,17 @@ fn a_changelog_is_written_by_both_of_them() {
 #[test]
 fn whatever_is_new_is_written_in_at_once() {
     let mut real = Real::about(Some(MIRA));
-    for (button, says) in [("another greeting", "Come in."), ("blank entries", "The gate")] {
+    let new = [("another greeting", "greetings", 2, "Come in."), ("blank entries", "entries", 1, "The gate")];
+    for (button, list, many, says) in new {
         real.bring(button);
         real.window.click(button);
         real.draw(20);
         if real.there("button", "Write it yourself") {
             real.window.click_by_role("button", "Write it yourself");
         }
-        real.draw(30);
+        // As soon as it is on the page, and not once everything typed before is in the draft as well.
+        real.until(|app| on_screen(app).is_some_and(|session| session.draft.list(list).len() == many));
+        real.draw(3);
         real.type_in(says);
     }
     let session = real.until_session(|session| session.draft.list("entries").len() == 1);
@@ -464,6 +467,29 @@ fn a_greeting_has_the_number_the_model_calls_it_by() {
     let edit = json!({ "field": "greeting", "number": 1, "text": "Oh." });
     let session = real.answers("write_field", &edit, "Greeting 1 is shorter.");
     assert_eq!((session.draft.text("first_mes"), first == "Oh."), ("Oh.", false));
+}
+
+#[test]
+fn the_name_of_a_part_stays_beside_a_text_of_thousands_of_characters() {
+    let mut real = Real::about(Some(MIRA));
+    real.writes("Tell me everything.");
+    let long = "She trims the wick, and says nothing about the sea. ".repeat(240);
+    real.answers("write_field", &json!({ "field": "description", "text": long }), "That is everything.");
+    let place = |real: &Real, ends: &str| {
+        let elements = real.window.elements();
+        elements
+            .iter()
+            .find(|one| one.path.contains("part description") && one.path.ends_with(ends))
+            .map(|one| one.rect)
+    };
+    let page = |real: &Real| real.window.elements().iter().find(|one| one.path.ends_with("the card")).unwrap().rect;
+    real.window.wheel_xy(1000.0, 500.0, 0.0, -2_000.0);
+    real.draw(60);
+    let (page, words) = (page(&real), place(&real, "field description").unwrap());
+    assert!(words[1] < page[1] - 1_000.0 && words[1] + words[3] > page[1] + page[3], "in the middle of it: {words:?}");
+    let name = place(&real, "its name").unwrap();
+    assert!((name[1] - page[1] - 22.0).abs() < 2.0, "{name:?} on {page:?}");
+    assert!(name[0] + name[2] < words[0], "beside it, not over it");
 }
 
 #[test]

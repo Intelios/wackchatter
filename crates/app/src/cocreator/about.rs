@@ -10,7 +10,7 @@ use wackchatter_engine::session::{DETAILS, FIELDS, Session};
 use wackchatter_story::draft::Update;
 
 use super::Armed;
-use super::field::{self, See, Sheet, Touched, bare, is_written, label, marks, new_tag, tool, writing};
+use super::field::{self, Page, Part, See, Touched, bare, is_written, marks, new_tag, tool, writing};
 use super::lore::fresh;
 use crate::app::App;
 use crate::controls::{act_again, disarms};
@@ -50,7 +50,7 @@ impl App {
 }
 
 /// The changelog, the newest on top.
-pub fn updates(app: &App, session: &Arc<Session>, width: f32) -> El {
+pub fn updates(app: &App, session: &Arc<Session>, page: &Page) -> El {
     let theme = &app.look.theme;
     let all: Vec<Update<'_>> = session.draft.updates().collect();
     let gone = gone(session);
@@ -58,11 +58,12 @@ pub fn updates(app: &App, session: &Arc<Session>, width: f32) -> El {
         if all.is_empty() { "Nothing is left of them." } else { "For whoever has the card. No model reads them." };
     let new = bare(&icons::PLUS, "New update", theme).key("new update");
     let new = new.on_press(|app: &mut App, tx: &mut Tx| app.add_card_update(tx));
-    let head = field::list_head("Updates", about, new, theme);
-    let rows = all.iter().enumerate().map(|(n, update)| one(app, session, *update, n == 0, width));
+    let rows = all.iter().enumerate().map(|(n, update)| one(app, session, *update, n == 0, page.words));
     let gone = gone.iter().map(|(id, was)| left(app, session, id, was));
     let inside = col().w_full().gap(4.0).children(rows).children(gone);
-    Sheet { key: "part updates".into(), head, inside, new: false, led: false }.draw(theme)
+    let (key, name) = ("part updates".into(), "Updates".into());
+    let part = Part { key, name, about: vec![about.into()], tools: Some(row().child(new)), ..Part::default() };
+    part.draw(inside, page, app.still.get(), theme)
 }
 
 fn one(app: &App, session: &Arc<Session>, update: Update<'_>, first: bool, width: f32) -> El {
@@ -151,9 +152,8 @@ pub fn has_details(app: &App, session: &Session) -> bool {
 }
 
 /// Who made the card, which one of it this is, and where it came from: a line each.
-pub fn details(app: &App, session: &Arc<Session>) -> El {
+pub fn details(app: &App, session: &Arc<Session>, page: &Page) -> El {
     let theme = &app.look.theme;
-    let head = row().w_full().min_h(30.0).items_center().child(label("Details", theme));
     let rows = DETAILS.iter().map(|place| {
         let name = FIELDS.iter().find(|(field, _)| field == place).map_or("", |(_, name)| name);
         let hint = match *place {
@@ -176,6 +176,6 @@ pub fn details(app: &App, session: &Arc<Session>) -> El {
             .child(el().grow(1.0).min_w(0.0).child(field))
             .children(marks(app, &touched, place, See::No))
     });
-    Sheet { key: "part details".into(), head, inside: col().w_full().children(rows), new: false, led: false }
-        .draw(theme)
+    let part = Part { key: "part details".into(), name: "Details".into(), ..Part::default() };
+    part.draw(col().w_full().children(rows), page, app.still.get(), theme)
 }

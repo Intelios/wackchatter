@@ -24,13 +24,17 @@ use crate::app::App;
 use crate::chat::{Voice, along_letters, selectable};
 use crate::controls::{QUICK, disarms, refill};
 use crate::icons::{self, icon};
-use crate::theme::{Theme, body, display};
+use crate::theme::{Theme, Tint, body, display, tint};
 
 /// What a card's texts are written in.
 pub const PROSE: TextStyle = TextStyle { line_height: 24.8, ..TextStyle::new(15.5, 400.0) };
-/// Around what is on a sheet, and how tall its heading is.
-pub const INSET: [f32; 2] = [22.0, 18.0];
-const HEADING: f32 = 48.0;
+/// Around a part of the card: at its sides, and over and under it.
+pub const PAD: [f32; 2] = [26.0, 22.0];
+/// The margin that the names of the parts stand in, and what is between it and the texts.
+const NAMES: f32 = 136.0;
+const BESIDE: f32 = 24.0;
+/// With less room than this for a text beside it, there is no margin, and the names stand over the texts.
+const LEAST: f32 = 340.0;
 /// With less room than this over a text, what can be done about a change in it has no words.
 const ROOMY: f32 = 520.0;
 /// A text longer than this is folded until somebody reads it, to this many lines.
@@ -572,7 +576,28 @@ impl See {
 }
 
 /// Takes a change back, brings it back again, and shows what was there before.
+pub struct Marks {
+    undo: El,
+    before: Option<El>,
+}
+
+impl Marks {
+    /// For the end of a line, where the eye finds the one that is always there down the whole card.
+    fn at_the_end(self) -> El {
+        row().key("marks").items_center().gap(6.0).children(self.before).child(self.undo)
+    }
+
+    fn at_the_start(self) -> El {
+        row().key("marks").items_center().gap(4.0).child(self.undo).children(self.before)
+    }
+}
+
+/// The same at the end of a line.
 pub fn marks(app: &App, touched: &Touched, place: &str, see: See) -> Option<El> {
+    marks_of(app, touched, place, see).map(Marks::at_the_end)
+}
+
+pub fn marks_of(app: &App, touched: &Touched, place: &str, see: See) -> Option<Marks> {
     if !touched.is_any() {
         return None;
     }
@@ -628,9 +653,7 @@ pub fn marks(app: &App, touched: &Touched, place: &str, see: See) -> Option<El> 
             }
         })
     });
-    // The one that is always there stands at the end, where the eye finds it down the whole card.
-    let both = row().key("marks").items_center().gap(if see == See::Words { 14.0 } else { 2.0 });
-    Some(both.children(shown).child(undo))
+    Some(Marks { undo, before: shown })
 }
 
 /// A sign and a word with nothing around them.
@@ -648,50 +671,121 @@ pub fn bare(sign: &'static rune::Icon, label: impl Into<std::borrow::Cow<'static
         .child(text(label).font(body(13.0, 400.0)).color(theme.muted).group_color(theme.text).nowrap())
 }
 
-/// The name of a part of the card.
-pub fn label(words: &str, theme: &Theme) -> El {
-    let font = TextStyle { line_height: 24.0, tracking: -0.3, ..display(18.0, 750.0) };
-    text(words).font(font).color(theme.text).nowrap()
+/// How a card is laid out: the names of its parts stand in a margin beside them, if there is room for one.
+#[derive(Clone, Copy)]
+pub struct Page {
+    /// How wide its texts are.
+    pub words: f32,
+    pub margin: bool,
+    /// The character's own colour. What the Co-Creator does to the card keeps the app's.
+    pub own: Tint,
 }
 
-/// A part of the card on a ground of its own, so that nobody has to look for where one ends and the next begins.
-/// Its heading stays in sight for as long as any of it is.
-pub struct Sheet {
-    pub key: String,
-    pub head: El,
-    pub inside: El,
-    /// Nothing of it was there before.
-    pub new: bool,
-    /// Somebody was led to it.
-    pub led: bool,
-}
+impl Page {
+    pub fn of(session: &Session, width: f32, theme: &Theme) -> Self {
+        let aura = &session.who.colors.aura;
+        let own = if aura.is_empty() { theme.character } else { tint(aura) };
+        let room = width - 2.0 * PAD[0];
+        let margin = room - NAMES - BESIDE >= LEAST;
+        Self { words: if margin { room - NAMES - BESIDE } else { room }, margin, own }
+    }
 
-impl Sheet {
-    pub fn draw(self, theme: &Theme) -> El {
-        const ROUND: f32 = 18.0;
-        // What scrolls under the heading must not be seen through it.
-        let ground = if self.new || self.led { [0.272, 0.05] } else { [0.232, 0.021] };
-        let ground = theme.character.at(ground[0], ground[1], 1.0);
-        let head = col().w_full().min_h(HEADING).justify_center().px(INSET[0]).py(8.0).child(self.head);
-        let head = head.radius(ROUND - 1.0).fill(ground).sticky_top(0.0);
-        col()
-            .key(self.key)
-            .w_full()
-            .padding(1.0)
-            .radius(ROUND)
-            .fill(ground)
-            .border(1.0, if self.new { theme.accent_line } else { theme.line })
-            .hover_group()
-            .child(head)
-            .child(col().w_full().px(INSET[0]).pt(2.0).pb(INSET[1]).child(self.inside))
+    /// Behind the card, and behind what is new on it or was gone to.
+    pub fn ground(&self, lit: bool, theme: &Theme) -> Color {
+        if lit { theme.character.at(0.232, 0.038, 1.0) } else { self.own.at(0.182, 0.018, 1.0) }
+    }
+
+    /// Between two parts.
+    pub fn line(&self) -> Color {
+        self.own.at(0.66, 0.05, 0.2)
+    }
+
+    /// What the names are written in.
+    pub fn ink(&self) -> Color {
+        self.own.at(0.82, 0.09, 1.0)
+    }
+
+    /// Something beside the parts, with a few words in the margin.
+    pub fn aside(&self, words: &'static str, inside: El, theme: &Theme) -> El {
+        let words = text(words).font(body(13.0, 500.0)).color(theme.muted);
+        if self.margin {
+            let words = el().w(NAMES).pt(4.0).child(words.wrap());
+            return row().w_full().items_start().gap(BESIDE).child(words).child(inside.grow(1.0).min_w(0.0));
+        }
+        col().w_full().gap(10.0).child(words.nowrap()).child(inside)
     }
 }
 
-/// The heading over a list of things, with what they are for and the way to another one.
-pub fn list_head(name: &str, about: &str, new: El, theme: &Theme) -> El {
-    let about = text(about.to_owned()).font(body(13.0, 400.0)).color(theme.muted).truncate().shrink().min_w(0.0);
-    let words = row().grow(1.0).min_w(0.0).items_baseline().gap(12.0).child(label(name, theme)).child(about);
-    row().w_full().min_h(30.0).items_center().gap(12.0).child(words).child(new)
+/// A part of the card: its name, what is good to know about it, and what it says.
+#[derive(Default)]
+pub struct Part {
+    pub key: String,
+    pub name: String,
+    /// Nothing of it was there before.
+    pub new: bool,
+    pub written: bool,
+    /// Somebody was led to it.
+    pub led: bool,
+    /// A line each.
+    pub about: Vec<String>,
+    /// Empties it.
+    pub empties: Option<El>,
+    /// What else can be done with it.
+    pub tools: Option<El>,
+    pub marks: Option<Marks>,
+}
+
+impl Part {
+    /// With what it says. Its name stays in sight for as long as any of that is, however long it is.
+    pub fn draw(self, inside: El, page: &Page, still: bool, theme: &Theme) -> El {
+        let ground = page.ground(self.new || self.led, theme);
+        let font = |size: f32| TextStyle { line_height: size * 1.16, tracking: -0.35, ..display(size, 750.0) };
+        let said = body(12.5, 400.0);
+        let states = [self.new.then(|| new_tag(theme)), self.written.then(|| writing(still, theme))];
+        let states = states.into_iter().flatten();
+        let inside = col().w_full().min_w(0.0).child(inside);
+        let whole = |head: El| {
+            let part = if page.margin { row().items_start().gap(BESIDE).py(PAD[1]) } else { col().pt(1.0).pb(PAD[1]) };
+            let part = part.key(self.key).w_full().px(PAD[0]).fill(ground).hover_group();
+            part.border_sides([1.0, 0.0, 0.0, 0.0], page.line()).child(head)
+        };
+        if page.margin {
+            let name = text(self.name).font(font(21.0)).color(page.ink()).wrap().w_full();
+            let last = self.about.len().saturating_sub(1);
+            let mut empties = self.empties;
+            let mut about: Vec<El> = Vec::new();
+            for (n, line) in self.about.into_iter().enumerate() {
+                let line = text(line).font(said).color(theme.muted).wrap().shrink().min_w(0.0);
+                let line = row().w_full().min_h(20.0).items_center().gap(4.0).child(line);
+                about.push(if n == last { line.children(empties.take()) } else { line });
+            }
+            let about = (!about.is_empty()).then(|| col().w_full().children(about));
+            let head = col()
+                .key("its name")
+                .w(NAMES)
+                .sticky_top(PAD[1])
+                .gap(7.0)
+                .child(name)
+                .children(states.map(|state| row().child(state)));
+            let head = head.children(about).children(self.tools).children(self.marks.map(Marks::at_the_start));
+            return whole(head).child(inside.grow(1.0).flex_basis(0.0));
+        }
+        let name = text(self.name).font(font(19.0)).color(page.ink()).nowrap();
+        // Beside what can be done there is only room for one of them.
+        let lines = if self.marks.is_some() { 1 } else { self.about.len() };
+        let about = self.about.into_iter().take(lines).collect::<Vec<_>>().join(" · ");
+        let about = text(about).font(said).color(theme.muted).truncate().shrink().min_w(0.0);
+        let head = row().w_full().min_h(30.0).items_center().gap(10.0).child(name).children(states).child(about);
+        let head = head.children(self.empties).child(el().grow(1.0)).children(self.marks.map(Marks::at_the_end));
+        // What scrolls under it must not be seen through it.
+        let head = col().w_full().pt(14.0).pb(8.0).gap(8.0).fill(ground).sticky_top(0.0).child(head);
+        whole(head.children(self.tools)).child(inside)
+    }
+}
+
+/// So many of them, as somebody says it.
+pub fn so_many(many: usize, one: &str, more: &str) -> String {
+    if many == 1 { format!("1 {one}") } else { format!("{} {more}", crate::inspect::grouped(many as u64)) }
 }
 
 /// A small button over a text that is only there under the pointer.
@@ -738,51 +832,24 @@ pub fn empties(app: &App, place: &str, what: &str, theme: &Theme) -> El {
     disarms(button.key("empties").cursor(Cursor::Pointer).on_press(press), App::disarm_creation)
 }
 
-/// A whole part of the card: its name, its text, and what can be done about a change in it.
-pub fn part(app: &App, session: &Session, place: &str, name: &str, hint: &'static str, width: f32) -> El {
-    under(label(name, &app.look.theme), None, app, session, (place, name), hint, width)
-}
-
-/// The same with something else than only its name over it, and `more` under that.
-pub fn under(
-    title: El,
-    more: Option<El>,
+/// A text of the card with its name. `first` is said about it before anything else is.
+pub fn part(
     app: &App,
     session: &Session,
     (place, name): (&str, &str),
     hint: &'static str,
-    width: f32,
+    (first, tools): (Option<String>, Option<El>),
+    page: &Page,
 ) -> El {
     let theme = &app.look.theme;
     let touched = Touched::of(session, place);
     let says = session.draft.text(place);
-    let is_written = is_written(session, place);
+    let written = is_written(session, place);
     let lit = session.marks.iter().find(|lit| *lit.place == *place);
     let shows = lit.is_some_and(|lit| !lit.is_new() && lit.bits.iter().any(|(bit, _)| *bit == Bit::Gone));
-    let marks = marks(app, &touched, place, See::of(shows, width));
-    // Where there is hardly any room, what can be done comes before what is good to know.
-    let weight = session.weight(place).filter(|_| width >= ROOMY || marks.is_none()).map(|tokens| {
-        let words =
-            if tokens == 1 { "1 token".into() } else { format!("{} tokens", crate::inspect::grouped(tokens as u64)) };
-        let words = text(words).font(body(12.0, 400.0)).color(theme.faint).nowrap();
-        // It isn't part of what can be done.
-        if marks.is_some() { words.mr(10.0) } else { words }
-    });
-    let head = row()
-        .w_full()
-        .min_h(30.0)
-        .items_center()
-        .gap(10.0)
-        .child(title)
-        .children(touched.new.then(|| new_tag(theme)))
-        .children(is_written.then(|| writing(app.still.get(), theme)))
-        .child(el().grow(1.0))
-        .children((!says.is_empty() && !is_written).then(|| empties(app, place, name, theme)))
-        .children(weight)
-        .children(marks);
+    let weight = session.weight(place).map(|tokens| so_many(tokens, "token", "tokens"));
     let words = words(app, session, place, name, PROSE, hint);
-    let folded =
-        says.len() > LONG && touched.edits.is_empty() && !is_written && !app.cocreator.opened_up.contains(place);
+    let folded = says.len() > LONG && touched.edits.is_empty() && !written && !app.cocreator.opened_up.contains(place);
     let words = if folded {
         let at: Arc<str> = place.into();
         let more = bare(&icons::CHEVRON_DOWN, "Read it all", theme).key("read it all");
@@ -792,7 +859,16 @@ pub fn under(
     } else {
         words
     };
-    let led = app.cocreator.led.as_deref() == Some(place);
-    let head = col().w_full().gap(8.0).child(head).children(more);
-    Sheet { key: format!("part {place}"), head, inside: words, new: touched.new, led }.draw(theme)
+    let part = Part {
+        key: format!("part {place}"),
+        name: name.to_owned(),
+        new: touched.new,
+        written,
+        led: app.cocreator.led.as_deref() == Some(place),
+        about: first.into_iter().chain(weight).collect(),
+        empties: (!says.is_empty() && !written).then(|| empties(app, place, name, theme)),
+        tools,
+        marks: marks_of(app, &touched, place, if shows { See::Sign } else { See::No }),
+    };
+    part.draw(words, page, app.still.get(), theme)
 }
