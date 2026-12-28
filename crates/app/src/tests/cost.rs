@@ -265,9 +265,7 @@ fn drag(window: &mut Window, up: bool) -> Stretch {
     window.step_frames(5).expect("frames");
     let rows = window.state().plan.len();
     let (first, last) = rows_in_view(window);
-    if !(if up { first == 0 } else { last + 1 == rows }) {
-        println!("  STOPPED SHORT, at rows {first} to {last} of {rows}");
-    }
+    assert!(if up { first == 0 } else { last + 1 == rows }, "it stopped short, at rows {first} to {last} of {rows}");
     dragged
 }
 

@@ -102,6 +102,8 @@ fn main() {
 
 /// How much of the window's top is its title bar, though nothing is drawn there.
 const BAR: f32 = 48.0;
+/// The strip a page's scroll bar is in. It begins at the very top of the window, where somebody has to get hold of it.
+const SCROLLS: f32 = 12.0;
 /// Where the Mac's own buttons begin: in the middle of that, and as far in as they are down.
 const LIGHTS: (f32, f32) = ((BAR - Chrome::TRAFFIC_LIGHT) / 2.0, (BAR - Chrome::TRAFFIC_LIGHT) / 2.0);
 
@@ -109,8 +111,13 @@ const LIGHTS: (f32, f32) = ((BAR - Chrome::TRAFFIC_LIGHT) / 2.0, (BAR - Chrome::
 /// fills the screen with it, as in every app on a Mac. Buttons in front of it are still buttons, also for VoiceOver,
 /// which would find this first if it knew of it.
 pub fn bar() -> El {
+    bar_between(0.0, 0.0)
+}
+
+/// The same, so far from the left and from the right.
+fn bar_between(left: f32, right: f32) -> El {
     el().key("title bar")
-        .pin(Some(0.0), Some(0.0), Some(0.0), None)
+        .pin(Some(left), Some(0.0), Some(right), None)
         .h(BAR)
         .window_drag()
         .cursor(Cursor::Default)
@@ -213,7 +220,8 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
         .on_spellcheck(app.view.desk.spells, |app: &mut App, on, _| app.set_to("spellcheck", on))
         .child(backdrop::view(app, cx).key("backdrop"))
         .children(backdrop::weather(app, false))
-        .child(bar().paint_order(1))
+        // Whatever stands beside the page has a bar of its own.
+        .child(bar_between(left, cx.window_width() - left - room + SCROLLS).paint_order(1))
         .children(ways::view(app))
         .children(arena::ways(app))
         .child(app.margin.lands(island::view(app, cx)).key("island").paint_order(above))

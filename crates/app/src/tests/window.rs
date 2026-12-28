@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use rune::Key;
 use serde_json::json;
 use wackchatter_library::Parcel;
-use wackchatter_library::sample::{self, LAMP_ROOM};
+use wackchatter_library::sample::{self, LAMP_ROOM, LONG};
 
 use super::replies::Real;
 use crate::app::App;
@@ -177,6 +177,40 @@ fn the_ways_out_stand_on_one_line_with_the_macs_buttons() {
         assert!(((y + tall / 2.0) * zoom - crate::BAR / 2.0).abs() < 0.6, "at {zoom}: {y}");
     }
     assert!(real.window.state.zoomed.get() > 1.0);
+}
+
+#[test]
+fn the_scroll_bar_can_be_taken_at_the_very_top_too() {
+    let mut real = Real::sized(LONG, &json!({}), (1680.0, 1050.0));
+    // Where the chat's own is, not the one of what stands beside it.
+    let bar = |real: &Real| {
+        let elements = real.window.elements();
+        let ours = elements.iter().find(|one| one.path.contains("/chat-") && one.path.ends_with("/thumb"));
+        ours.map(|one| one.rect).expect("a bar")
+    };
+    for tool in [None, Some(Tool::Settings), Some(Tool::Characters)] {
+        real.open(tool);
+        real.draw(60);
+        let (left, room) = real.window.state.margin.room(1680.0);
+        let middle = left + room / 2.0;
+        real.window.wheel(middle, 500.0, 1e8);
+        real.draw(5);
+        let x = left + room - 6.0;
+        real.window.pointer_move(x, 14.0);
+        real.draw(20);
+        assert!(bar(&real)[1] < 14.0, "at the top: {:?}", bar(&real));
+        real.window.pointer_down(x, 14.0);
+        for step in 1..=20 {
+            real.window.pointer_move(x, 14.0 + 20.0 * step as f32);
+            real.draw(1);
+        }
+        real.window.pointer_up(x, 414.0);
+        real.draw(5);
+        assert!(bar(&real)[1] > 300.0, "beside {tool:?}: {:?}", bar(&real));
+        assert_eq!(real.window.take_titlebar_action(), None, "the window stays where it is");
+        real.window.pointer_move(middle, 500.0);
+        real.draw(5);
+    }
 }
 
 #[test]
