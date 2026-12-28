@@ -115,16 +115,62 @@ pub enum Ink {
     Speech,
 }
 
-/// Reads a message.
-pub fn read(text: &str) -> Vec<Block> {
+fn options() -> Options<'static> {
     let mut options = Options::default();
     options.extension.strikethrough = true;
     options.extension.table = true;
     options.extension.autolink = true;
     options.extension.tasklist = true;
+    options
+}
+
+/// Where something in a text is made special, with the marks that say so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    Emphasis,
+    Strong,
+    Heading,
+    Code,
+}
+
+/// What a message would make of a text, laid over it as it is written. Something inside another comes
+/// after that.
+pub fn marks(text: &str) -> Vec<(Range<usize>, Mark)> {
+    let mut starts = vec![0];
+    for (at, letter) in text.bytes().enumerate() {
+        let is_end = letter == b'\n' || letter == b'\r' && text.as_bytes().get(at + 1) != Some(&b'\n');
+        if is_end {
+            starts.push(at + 1);
+        }
+    }
+    let at = |line: usize, column: usize| Some(starts.get(line.checked_sub(1)?)? + column);
+    let arena = Arena::new();
+    let mut marks = Vec::new();
+    for node in parse_document(&arena, text, &options()).descendants() {
+        let data = node.data();
+        let mark = match &data.value {
+            NodeValue::Emph => Mark::Emphasis,
+            NodeValue::Strong => Mark::Strong,
+            NodeValue::Heading(_) => Mark::Heading,
+            NodeValue::Code(_) | NodeValue::CodeBlock(_) => Mark::Code,
+            _ => continue,
+        };
+        // Columns are counted from 1, and the last one is still a part of it.
+        let (from, to) = (data.sourcepos.start, data.sourcepos.end);
+        let range = at(from.line, from.column.saturating_sub(1)).zip(at(to.line, to.column));
+        let range = range.map(|(from, to)| from..to.min(text.len()));
+        marks.extend(
+            range.filter(|range| text.get(range.clone()).is_some_and(|it| !it.is_empty())).map(|at| (at, mark)),
+        );
+    }
+    marks
+}
+
+/// Reads a message.
+pub fn read(text: &str) -> Vec<Block> {
     let arena = Arena::new();
     // Code would keep half of a Windows line ending.
-    blocks(parse_document(&arena, &text.replace("\r\n", "\n"), &options), false, 0)
+    blocks(parse_document(&arena, &text.replace("\r\n", "\n"), &options()), false, 0)
 }
 
 /// What is in a node. `close` is for an item of a list whose items stand close together: its words

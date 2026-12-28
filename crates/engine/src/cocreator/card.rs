@@ -1,8 +1,9 @@
 //! What a Co-Creator can do to a character card.
 
+use jiff::civil::Date;
 use serde_json::{Value, json};
 use wackchatter_story::draft::lore::place as part_of;
-use wackchatter_story::draft::{Change, Draft};
+use wackchatter_story::draft::{Change, Draft, Update};
 use wackchatter_story::lore::{join, split};
 use wackcore::ToolDef;
 
@@ -12,34 +13,45 @@ use super::tools::{
 
 /// A card's fields by the names the model uses, where each is in a draft, and what models that
 /// know other formats call them.
-const FIELDS: [(&str, &str, &[&str]); 12] = [
+const FIELDS: [(&str, &str, &[&str]); 16] = [
     ("name", "name", &[]),
     ("description", "description", &[]),
     ("personality", "personality", &[]),
     ("scenario", "scenario", &[]),
-    ("first_message", "first_mes", &["first_mes", "first_msg", "greeting", "opening", "opening_message"]),
-    (GREETING, "greetings", &["alternate_greetings", "alt_greeting", "alt_greetings"]),
+    (GREETING, "greetings", &["greetings"]),
     ("example_dialogue", "mes_example", &["mes_example", "example_dialog", "message_example", "examples"]),
     ("tags", TAGS, &["tag"]),
     ("creator_notes", "creator_notes", &["creator_note", "notes"]),
     ("system_prompt", "system_prompt", &[]),
     ("post_history_instructions", "post_history_instructions", &["post_history", "jailbreak"]),
     (ENTRY, "entries", &["entry", "lorebook", "lorebook_entries", "character_book", "world_info"]),
+    (UPDATE, "updates", &["updates", "changelog", "change_log"]),
+    ("creator", "creator", &["author"]),
+    ("version", "character_version", &["character_version"]),
+    ("nickname", "nickname", &[]),
+    ("source", "source", &["sources"]),
 ];
 
-const GREETING: &str = "alternate_greeting";
+/// What a chat can begin with. They are counted as the person sees them: the first message is the first.
+const GREETING: &str = "greeting";
+/// What other formats call the first message, and all the others.
+const FIRST: [&str; 5] = ["first_message", "first_mes", "first_msg", "opening", "opening_message"];
+const OTHERS: [&str; 4] = ["alternate_greeting", "alternate_greetings", "alt_greeting", "alt_greetings"];
+/// An entry of the card's changelog. The newest is the first.
+const UPDATE: &str = "update";
 /// An entry of the card's own lorebook. They go by their names.
 const ENTRY: &str = "lorebook_entry";
 const TAGS: &str = "tags";
+const SOURCE: &str = "source";
 
 pub(super) fn tools() -> Vec<ToolDef> {
     let names: Vec<&str> = FIELDS.iter().map(|(name, ..)| *name).collect();
     let field = json!({ "type": "string", "enum": names });
     // An entry is more than a text, so it has a tool of its own to be written with.
     let written: Vec<&str> = names.iter().copied().filter(|name| *name != ENTRY).collect();
-    let number = json!({ "type": "integer", "description": "Which alternate greeting, from 1. Leave it out for any other field." });
+    let number = json!({ "type": "integer", "description": "Which greeting, from 1, or which update. Greeting 1 is the first message. Leave it out for any other field." });
     let entry = json!({ "type": "string", "description": "Which lorebook entry, by its name. Leave it out for any other field." });
-    let greeting = json!({ "type": "integer", "description": "Which alternate greeting, from 1." });
+    let greeting = json!({ "type": "integer", "description": "Which greeting. Greeting 1 is the first message." });
     vec![
         tool(
             "read_field",
@@ -62,15 +74,20 @@ pub(super) fn tools() -> Vec<ToolDef> {
         ),
         tool(
             "write_field",
-            "Write a whole field, in place of anything that is in it. For alternate_greeting, leave out the number to add a new one.",
+            "Write a whole field, in place of anything that is in it. For a greeting, leave out the number to add another one.",
             json!({ "field": { "type": "string", "enum": written }, "number": number, "text": { "type": "string", "description": "All of what the field should say." } }),
             &["field", "text"],
         ),
-        tool("remove_greeting", "Take out an alternate greeting.", json!({ "number": greeting }), &["number"]),
+        tool(
+            "remove_greeting",
+            "Take out a greeting. The first message can't be, only another one put in its place.",
+            json!({ "number": greeting }),
+            &["number"],
+        ),
         tool(
             "move_greeting",
-            "Put an alternate greeting somewhere else among the others.",
-            json!({ "number": greeting, "to": { "type": "integer", "description": "The number it should have." } }),
+            "Put a greeting somewhere else among them.",
+            json!({ "number": greeting, "to": { "type": "integer", "description": "The number it should have. At 1 it is the first message, and the one that was comes after it." } }),
             &["number", "to"],
         ),
         tool(
@@ -92,12 +109,28 @@ pub(super) fn tools() -> Vec<ToolDef> {
             json!({ "entry": { "type": "string", "description": "Its name." } }),
             &["entry"],
         ),
+        tool(
+            "write_update",
+            "Write an entry of the card's changelog. Leave out the number to add one on top, where the newest is. Of one that is there, only what you give changes.",
+            json!({
+                "number": { "type": "integer", "description": "Which update, from 1 for the newest." },
+                "label": { "type": "string", "description": "A version, a date or a title. A new one has today's date when this is left out." },
+                "text": { "type": "string", "description": "All of what it should say." },
+            }),
+            &[],
+        ),
+        tool(
+            "remove_update",
+            "Take an entry out of the card's changelog.",
+            json!({ "number": { "type": "integer", "description": "Which update, from 1 for the newest." } }),
+            &["number"],
+        ),
     ]
 }
 
 fn text(draft: &Draft, what: &str, place: &str) -> Text {
     let says = match place {
-        TAGS => tags_shown(&draft.list(TAGS)),
+        TAGS | SOURCE => tags_shown(&draft.list(place)),
         place if is_keys(place) => join(&draft.list(place)),
         _ => draft.text(place).to_owned(),
     };
@@ -113,8 +146,11 @@ fn is_keys(place: &str) -> bool {
 fn texts(draft: &Draft, everywhere: bool) -> Vec<Text> {
     let each = FIELDS.iter().flat_map(|(name, place, _)| match *name {
         GREETING => {
-            let greetings = draft.list("greetings").into_iter().enumerate();
-            greetings.map(|(index, id)| text(draft, &called(index + 1), &format!("greeting/{id}"))).collect()
+            (1..=count(draft)).filter_map(|n| Some(text(draft, &called(n), &greeting_place(draft, n)?))).collect()
+        }
+        UPDATE => {
+            let updates = draft.list("updates").into_iter().enumerate();
+            updates.map(|(index, id)| text(draft, &update_called(index + 1), &format!("update/{id}/text"))).collect()
         }
         ENTRY => {
             let parts: &[&str] = if everywhere { &["name", "keys", "text"] } else { &["text"] };
@@ -131,34 +167,52 @@ fn texts(draft: &Draft, everywhere: bool) -> Vec<Text> {
 
 /// The text a model means, if it said.
 fn named(draft: &Draft, args: &Args) -> Result<Option<Text>, String> {
-    // Only greetings have numbers, and only the lorebook has entries.
+    // Without a name for it, a number is a greeting's, and only the lorebook has entries.
     let field = match args.get("field") {
         None if args.text("entry").is_some() => (ENTRY, "entries"),
         None if args.number("number").is_none() => return Ok(None),
         None => (GREETING, "greetings"),
         Some(_) => field(args)?,
     };
-    if field.0 == ENTRY {
-        let ids = draft.list("entries");
-        let id = match (args.text("entry"), &ids[..]) {
-            (None, [only]) => only,
-            (asked, _) => entry(draft, asked)?,
-        };
-        return Ok(Some(text(draft, &entry_called(draft, id), &part_of(id, "text"))));
+    Ok(Some(match field.0 {
+        ENTRY => {
+            let ids = draft.list("entries");
+            let id = match (args.text("entry"), &ids[..]) {
+                (None, [only]) => only,
+                (asked, _) => entry(draft, asked)?,
+            };
+            text(draft, &entry_called(draft, id), &part_of(id, "text"))
+        }
+        GREETING => {
+            let (number, place) = greeting(draft, meant_greeting(draft, args))?;
+            text(draft, &called(number), &place)
+        }
+        UPDATE => {
+            let (number, id) = update(draft, args.number("number"))?;
+            text(draft, &update_called(number), &format!("update/{id}/text"))
+        }
+        _ => text(draft, field.0, field.1),
+    }))
+}
+
+/// Which greeting a model means. The first message can go by its own name, and the only one by none.
+fn meant_greeting(draft: &Draft, args: &Args) -> Option<i64> {
+    if is_called(args, &FIRST) {
+        return Some(1);
     }
-    if field.0 != GREETING {
-        return Ok(Some(text(draft, field.0, field.1)));
-    }
-    let number = args.number("number").or((draft.list("greetings").len() == 1).then_some(1));
-    let (number, id) = greeting(draft, number)?;
-    Ok(Some(text(draft, &called(number), &format!("greeting/{id}"))))
+    args.number("number").or((count(draft) == 1).then_some(1))
+}
+
+/// Whether the field goes by one of these names.
+fn is_called(args: &Args, names: &[&str]) -> bool {
+    args.text("field").is_some_and(|asked| names.iter().any(|name| plain(name) == plain(asked)))
 }
 
 /// What it takes for the text in `place` to say something else.
 fn write(draft: &Draft, place: &str, text: &str) -> Option<Change> {
     let text = text.trim();
     let value = match place {
-        TAGS => tags_read(text).into(),
+        TAGS | SOURCE => tags_read(text).into(),
         place if is_keys(place) => match split(text) {
             none if none.is_empty() => Value::Null,
             keys => keys.into(),
@@ -174,24 +228,53 @@ fn field(args: &Args) -> Result<(&'static str, &'static str), String> {
     let asked = args.needed("field")?;
     let same = |name: &str| plain(name) == plain(asked);
     let found = FIELDS.iter().find(|(name, _, others)| same(name) || others.iter().any(|other| same(other)));
+    let found = found.or_else(|| {
+        FIELDS.iter().find(|(name, ..)| *name == GREETING && FIRST.iter().chain(&OTHERS).any(|other| same(other)))
+    });
     found.map(|(name, place, _)| (*name, *place)).ok_or_else(|| {
         let names: Vec<&str> = FIELDS.iter().map(|(name, ..)| *name).collect();
         format!("A card has no field called {asked}. It has {}.", names.join(", "))
     })
 }
 
+/// How many greetings there are. A card always has the first message, even when that says nothing yet.
+fn count(draft: &Draft) -> usize {
+    draft.list("greetings").len() + 1
+}
+
+/// Where in a draft the greeting with this number is.
+fn greeting_place(draft: &Draft, number: usize) -> Option<String> {
+    match number {
+        0 => None,
+        1 => Some("first_mes".into()),
+        _ => draft.list("greetings").get(number - 2).map(|id| format!("greeting/{id}")),
+    }
+}
+
 /// A greeting by the number it has now: that, and its place in the draft.
-fn greeting(draft: &Draft, number: Option<i64>) -> Result<(usize, &str), String> {
-    let greetings = draft.list("greetings");
-    let count = match greetings.len() {
-        0 => return Err("The card has no alternate greetings yet. write_field adds one.".into()),
-        1 => "one alternate greeting".to_owned(),
-        several => format!("{several} alternate greetings"),
+fn greeting(draft: &Draft, number: Option<i64>) -> Result<(usize, String), String> {
+    let has = match count(draft) {
+        1 => "only the first message, which is greeting 1".to_owned(),
+        several => format!("{several} greetings, and greeting 1 is the first message"),
     };
-    let Some(number) = number else { return Err(format!("The card has {count}. Say which with number.")) };
-    let index = usize::try_from(number - 1).ok().filter(|index| *index < greetings.len());
-    let index = index.ok_or_else(|| format!("There is no alternate greeting {number}. The card has {count}."))?;
-    Ok((index + 1, greetings[index]))
+    let Some(number) = number else { return Err(format!("The card has {has}. Say which with number.")) };
+    let place = usize::try_from(number).ok().and_then(|number| Some((number, greeting_place(draft, number)?)));
+    place.ok_or_else(|| format!("There is no greeting {number}. The card has {has}."))
+}
+
+/// The same for an update, and its id.
+fn update(draft: &Draft, number: Option<i64>) -> Result<(usize, &str), String> {
+    let updates = draft.list("updates");
+    let has = match updates.len() {
+        0 => return Err("The card has no updates yet. write_update adds one.".into()),
+        1 => "one update".to_owned(),
+        several => format!("{several} updates"),
+    };
+    let number = number.or((updates.len() == 1).then_some(1));
+    let Some(number) = number else { return Err(format!("The card has {has}. Say which with number.")) };
+    let index = usize::try_from(number - 1).ok().filter(|index| *index < updates.len());
+    let index = index.ok_or_else(|| format!("There is no update {number}. The card has {has}."))?;
+    Ok((index + 1, updates[index]))
 }
 
 /// The entry of the lorebook a model means, by its id.
@@ -241,20 +324,21 @@ fn entry_called(draft: &Draft, id: &str) -> String {
 }
 
 fn called(number: usize) -> String {
-    format!("alternate greeting {number}")
+    if number == 1 { "greeting 1, the first message".into() } else { format!("greeting {number}") }
+}
+
+fn update_called(number: usize) -> String {
+    format!("update {number}")
 }
 
 /// What each greeting is numbered, for after that changed.
 fn numbers(draft: &Draft) -> String {
-    let greetings = draft.list("greetings");
-    if greetings.is_empty() {
-        return "There are no alternate greetings now.".into();
-    }
-    let each = greetings.iter().enumerate().map(|(index, id)| {
-        let text = draft.text(&format!("greeting/{id}"));
-        format!("{} {}", index + 1, if text.is_empty() { "(empty)".into() } else { beginning(text) })
+    let each = (1..=count(draft)).filter_map(|number| {
+        let place = greeting_place(draft, number)?;
+        let text = draft.text(&place);
+        Some(format!("{number} {}", if text.is_empty() { "(empty)".into() } else { beginning(text) }))
     });
-    format!("The alternate greetings are now: {}.", each.collect::<Vec<_>>().join(", "))
+    format!("The greetings are now: {}.", each.collect::<Vec<_>>().join(", "))
 }
 
 fn tags_shown(tags: &[&str]) -> String {
@@ -283,17 +367,22 @@ pub(super) fn run(name: &str, args: &Args, bench: &Bench<'_>) -> Outcome {
         "edit_field" => {
             let everywhere = args.flag("everywhere").unwrap_or_default();
             let mut among = Among { whole: "the card", which: "field", texts: texts(draft, everywhere) };
-            let among_several = |name: &str, which: &str, list: &str| {
+            let among_several = |name: &str, which: &str, list: &str, several: usize| {
                 args.get("field").is_some()
                     && args.get(which).is_none()
-                    && draft.list(list).len() > 1
+                    && !is_called(args, &FIRST)
+                    && draft.list(list).len() >= several
                     && field(args).is_ok_and(|field| field.0 == name)
             };
-            let named = if among_several(GREETING, "number", "greetings") {
-                among.texts.retain(|text| text.place.starts_with("greeting/"));
-                among = Among { whole: "any alternate greeting", which: "number", ..among };
+            let named = if among_several(GREETING, "number", "greetings", 1) {
+                among.texts.retain(|text| text.place == "first_mes" || text.place.starts_with("greeting/"));
+                among = Among { whole: "any greeting", which: "number", ..among };
                 None
-            } else if among_several(ENTRY, "entry", "entries") {
+            } else if among_several(UPDATE, "number", "updates", 2) {
+                among.texts.retain(|text| text.place.starts_with("update/"));
+                among = Among { whole: "any update", which: "number", ..among };
+                None
+            } else if among_several(ENTRY, "entry", "entries", 2) {
                 among.texts.retain(|text| text.place.starts_with("entry/"));
                 among = Among { whole: "any lorebook entry", which: "entry", ..among };
                 None
@@ -313,28 +402,44 @@ pub(super) fn run(name: &str, args: &Args, bench: &Bench<'_>) -> Outcome {
         }
         "write_field" => {
             let words = meant(args.needed("text")?);
-            let greetings = draft.list("greetings");
-            let another = args.number("number").is_none_or(|number| number == greetings.len() as i64 + 1);
-            if another && field(args)?.0 == GREETING {
-                return Ok(add_greeting(draft, &words, bench.edit));
+            let field = field(args)?.0;
+            if field == GREETING && !is_called(args, &FIRST) {
+                let next = count(draft) + 1;
+                match args.number("number") {
+                    // Until there is a first message, that is what anybody means.
+                    None if !draft.get("first_mes").is_null() => return Ok(add_greeting(draft, &words, bench.edit)),
+                    None => {}
+                    Some(number) if number == next as i64 => return Ok(add_greeting(draft, &words, bench.edit)),
+                    Some(1) if is_called(args, &OTHERS) => {
+                        return Err("Greeting 1 is the first message. The others are counted from 2.".into());
+                    }
+                    Some(_) => {}
+                }
             }
-            let Some(Text { what, place, .. }) = named(draft, args)? else { return Err(left_out("field")) };
+            let first = || text(draft, &called(1), "first_mes");
+            let whole =
+                if field == GREETING && args.number("number").is_none() { Some(first()) } else { named(draft, args)? };
+            let Some(Text { what, place, .. }) = whole else { return Err(left_out("field")) };
             unseen(bench, &what, &place)?;
             Ok(Done::edit(&what, write(draft, &place, &words), format!("{what} written.")))
         }
         "remove_greeting" => {
-            let (number, id) = greeting(draft, args.number("number"))?;
+            let (number, place) = greeting(draft, args.number("number"))?;
+            let Some(id) = place.strip_prefix("greeting/") else {
+                return Err(
+                    "Greeting 1 is the first message, and a card always has one. Move another greeting to 1, or \
+                            write it again."
+                        .into(),
+                );
+            };
             let left: Vec<&str> = draft.list("greetings").into_iter().filter(|other| *other != id).collect();
-            let changes = [draft.changing("greetings", left), draft.changing(format!("greeting/{id}"), Value::Null)];
+            let changes = [draft.changing("greetings", left), draft.changing(place.as_str(), Value::Null)];
             Ok(arranged(draft, format!("removing {}", called(number)), changes))
         }
         "move_greeting" => {
-            let (number, id) = greeting(draft, args.number("number"))?;
+            let (number, _) = greeting(draft, args.number("number"))?;
             let (to, _) = greeting(draft, args.number("to"))?;
-            let mut greetings = draft.list("greetings");
-            greetings.retain(|other| *other != id);
-            greetings.insert(to - 1, id);
-            Ok(arranged(draft, format!("moving {}", called(number)), [draft.changing("greetings", greetings)]))
+            Ok(arranged(draft, format!("moving greeting {number}"), moving(draft, number, to)))
         }
         "write_entry" => write_entry(args, bench),
         "remove_entry" => {
@@ -345,8 +450,80 @@ pub(super) fn run(name: &str, args: &Args, bench: &Bench<'_>) -> Outcome {
             let changes = std::iter::once(draft.changing("entries", left)).chain(parts).flatten();
             Ok(Done::edit(format!("removing {what}"), changes, format!("{what} removed.")))
         }
+        "write_update" => write_update(args, bench),
+        "remove_update" => {
+            let (number, id) = update(draft, args.number("number"))?;
+            let left: Vec<&str> = draft.list("updates").into_iter().filter(|other| *other != id).collect();
+            let parts = ["label", "text"].map(|part| draft.changing(format!("update/{id}/{part}"), Value::Null));
+            let changes = std::iter::once(draft.changing("updates", left)).chain(parts).flatten();
+            let what = update_called(number);
+            Ok(Done::edit(format!("removing {what}"), changes, format!("{what} removed.")))
+        }
         _ => Err(format!("{name} can't be used on a card.")),
     }
+}
+
+/// What it takes to put a greeting somewhere else. The first message has no name of its own in a draft, so
+/// whoever comes to it or leaves it changes what stands there.
+fn moving(draft: &Draft, number: usize, to: usize) -> Vec<Option<Change>> {
+    let ids = draft.list("greetings");
+    let mut order: Vec<Option<&str>> = std::iter::once(None).chain(ids.iter().copied().map(Some)).collect();
+    let moved = order.remove(number - 1);
+    order.insert(to - 1, moved);
+    let Some(first) = order.remove(0) else {
+        // It is still the first.
+        let ids: Vec<&str> = order.into_iter().flatten().collect();
+        return vec![draft.changing("greetings", ids)];
+    };
+    // The one that was the first goes on under the name of the one that is now.
+    let ids: Vec<&str> = order.into_iter().map(|id| id.unwrap_or(first)).collect();
+    let place = format!("greeting/{first}");
+    let (was, is) = (draft.text("first_mes").to_owned(), draft.get(&place).clone());
+    vec![draft.changing("first_mes", is), draft.changing(place, was), draft.changing("greetings", ids)]
+}
+
+/// Writes an update, or as much of one as was asked for.
+fn write_update(args: &Args, bench: &Bench<'_>) -> Outcome {
+    let draft = bench.draft;
+    let text = args.text("text").map(|text| meant(text).trim().to_owned());
+    let label = args.text("label").map(|label| label.trim().to_owned());
+    let there = args.number("number").map(|number| update(draft, Some(number))).transpose()?;
+    let worth = |says: String| if says.is_empty() { Value::Null } else { says.into() };
+    let Some((number, id)) = there else {
+        let Some(text) = text.filter(|text| !text.is_empty()) else { return Err(left_out("text")) };
+        let id = format!("new-{}", bench.edit);
+        let label = label.unwrap_or_else(|| stamp(draft, bench.today));
+        let mut ids = draft.list("updates");
+        ids.insert(0, &id);
+        let changes = [
+            draft.changing(format!("update/{id}/text"), text),
+            draft.changing(format!("update/{id}/label"), worth(label)),
+            draft.changing("updates", ids),
+        ];
+        return Ok(Done::edit(
+            update_called(1),
+            changes.into_iter().flatten(),
+            "update 1 added, on top of the others.",
+        ));
+    };
+    let what = update_called(number);
+    if text.is_none() && label.is_none() {
+        return Err(left_out("text"));
+    }
+    if text.is_some() {
+        unseen(bench, &what, &format!("update/{id}/text"))?;
+    }
+    let text = text.and_then(|text| draft.changing(format!("update/{id}/text"), worth(text)));
+    let label = label.and_then(|label| draft.changing(format!("update/{id}/label"), worth(label)));
+    Ok(Done::edit(&what, text.into_iter().chain(label), format!("{what} written.")))
+}
+
+/// Today, as the other updates have it: the month comes first where it does there.
+fn stamp(draft: &Draft, today: Date) -> String {
+    const DAY: &str = "%-d %b %Y";
+    const MONTH: &str = "%b %-d, %Y";
+    let month_first = draft.updates().any(|update| Date::strptime(MONTH, update.label).is_ok());
+    today.strftime(if month_first { MONTH } else { DAY }).to_string()
 }
 
 /// Writing over words the model has never seen would undo somebody's work.
@@ -441,7 +618,7 @@ fn add_greeting(draft: &Draft, text: &str, edit: u32) -> Done {
     let id = format!("new-{edit}");
     let mut greetings = draft.list("greetings");
     greetings.push(&id);
-    let number = greetings.len();
+    let number = greetings.len() + 1;
     let changes = [draft.changing(format!("greeting/{id}"), text.trim()), draft.changing("greetings", greetings)];
     Done::edit(called(number), changes.into_iter().flatten(), format!("{} added.", called(number)))
 }
@@ -455,18 +632,38 @@ fn arranged(draft: &Draft, what: String, changes: impl IntoIterator<Item = Optio
 
 /// All of a card, field by field.
 pub(super) fn show(draft: &Draft) -> String {
+    let (mut shown, empty) = fields(draft);
+    if !empty.is_empty() {
+        shown.push(format!("Empty: {}.", empty.join(", ")));
+    }
+    shown.join("\n")
+}
+
+/// Only what says something.
+pub(super) fn show_only(draft: &Draft) -> String {
+    fields(draft).0.join("\n")
+}
+
+/// The fields of a card as a model reads them, and which are empty.
+fn fields(draft: &Draft) -> (Vec<String>, Vec<&'static str>) {
     let mut shown: Vec<String> = Vec::new();
     let mut empty: Vec<&str> = Vec::new();
     for (name, place, _) in FIELDS {
         if name == GREETING {
-            let greetings = draft.list("greetings");
-            if greetings.is_empty() {
+            for number in 1..=count(draft) {
+                let place = greeting_place(draft, number).unwrap_or_default();
+                match draft.text(&place) {
+                    "" if number == 1 => empty.push("greeting 1 (the first message)"),
+                    text => shown.push(format!("<field name=\"{name}\" number=\"{number}\">\n{text}\n</field>")),
+                }
+            }
+            continue;
+        }
+        if name == UPDATE {
+            if draft.list("updates").is_empty() {
                 empty.push(name);
             }
-            shown.extend(greetings.into_iter().enumerate().map(|(index, id)| {
-                let text = draft.text(&format!("greeting/{id}"));
-                format!("<field name=\"{name}\" number=\"{}\">\n{text}\n</field>", index + 1)
-            }));
+            shown.extend(draft.updates().enumerate().map(|(index, update)| update_shown(index + 1, update)));
             continue;
         }
         if name == ENTRY {
@@ -482,10 +679,12 @@ pub(super) fn show(draft: &Draft) -> String {
             says => shown.push(format!("<field name=\"{name}\">\n{says}\n</field>")),
         }
     }
-    if !empty.is_empty() {
-        shown.push(format!("Empty: {}.", empty.join(", ")));
-    }
-    shown.join("\n")
+    (shown, empty)
+}
+
+fn update_shown(number: usize, update: Update<'_>) -> String {
+    let label = if update.label.is_empty() { String::new() } else { format!(" label=\"{}\"", update.label) };
+    format!("<{UPDATE} number=\"{number}\"{label}>\n{}\n</{UPDATE}>", update.text)
 }
 
 /// What an entry is, without what it says.
@@ -512,7 +711,7 @@ fn entry_shown(draft: &Draft, id: &str) -> String {
 /// What somebody else changed, a sentence or more for each.
 pub(super) fn news(seen: &Draft, now: &Draft) -> Vec<String> {
     let mut news = Vec::new();
-    for (name, place, _) in FIELDS.iter().filter(|(name, ..)| ![GREETING, ENTRY].contains(name)) {
+    for (name, place, _) in FIELDS.iter().filter(|(name, ..)| ![GREETING, ENTRY, UPDATE].contains(name)) {
         let (before, after) = (text(seen, name, place).says, text(now, name, place).says);
         if before == after {
             continue;
@@ -524,24 +723,38 @@ pub(super) fn news(seen: &Draft, now: &Draft) -> Vec<String> {
             _ => text_news(name, &before, &after),
         });
     }
+    let (was, is) = (seen.text("first_mes"), now.text("first_mes"));
+    if was != is {
+        news.push(text_news(&called(1), was, is));
+    }
     let (before, after) = (seen.list("greetings"), now.list("greetings"));
     for (index, id) in after.iter().enumerate() {
         let place = format!("greeting/{id}");
         let (was, is) = (seen.text(&place), now.text(&place));
         if !before.contains(id) {
-            news.push(format!("The user added {}:\n<text>\n{is}\n</text>", called(index + 1)));
+            news.push(format!("The user added {}:\n<text>\n{is}\n</text>", called(index + 2)));
         } else if was != is {
-            news.push(text_news(&called(index + 1), was, is));
+            news.push(text_news(&called(index + 2), was, is));
         }
     }
     if before != after {
         let gone = before.iter().filter(|id| !after.contains(id)).count();
         let took = match gone {
             0 => String::new(),
-            1 => "The user took out an alternate greeting. ".into(),
-            several => format!("The user took out {several} alternate greetings. "),
+            1 => "The user took out a greeting. ".into(),
+            several => format!("The user took out {several} greetings. "),
         };
         news.push(took + &numbers(now));
+    }
+    let changelog = |draft: &Draft| -> Vec<String> {
+        draft.updates().enumerate().map(|(index, update)| update_shown(index + 1, update)).collect()
+    };
+    if changelog(seen) != changelog(now) {
+        // There is never much of it, and which of them has which number says itself.
+        news.push(match changelog(now) {
+            none if none.is_empty() => "The user took out all of the updates.".into(),
+            all => format!("The user changed the updates. They are now:\n{}", all.join("\n")),
+        });
     }
     let (before, after) = (seen.list("entries"), now.list("entries"));
     news.extend(

@@ -1,5 +1,5 @@
-//! Cards written by hand in the window: what somebody types is on the card, in its file, and can be
-//! put back, and they find their way there and out again.
+//! Cards written by hand in the window: what somebody types is on the card once they save it, and can be
+//! put back until then, and they find their way there and out again.
 
 use std::sync::Arc;
 
@@ -45,9 +45,11 @@ impl Real {
         self.draw(30);
     }
 
-    /// Goes on until everything that was done is in the card's file.
+    /// Saves, and goes on until everything that was done is in the card's file.
     #[track_caller]
     fn saved_card(&mut self) -> Card {
+        self.until(App::follows_card);
+        self.key(Key::Command('s'), true);
         self.until(|app| app.follows_card() && app.crafted().is_some_and(|open| open.saving == Saving::Done));
         self.draw(20);
         self.stored(&self.crafts()).expect("a card")
@@ -90,50 +92,61 @@ fn a_card_is_written_by_hand_and_put_back() {
 
     real.section(Section::Definition);
     real.retype("studio Text(\"scenario\")", "The lamp is out, {{user}}.");
-    let card = real.saved_card();
-    assert_eq!(card.text("scenario"), "The lamp is out, {{user}}.");
-    assert_eq!(card.text("description"), before.text("description"));
+    real.until(|app| app.crafted().is_some_and(|open| open.saving == Saving::Waits));
+    real.draw(20);
+    assert!(real.says("Not saved yet") && real.says("1 change to save"));
+    assert_eq!(real.stored(MIRA).unwrap(), before);
 
     // The island counts it, says what it was, and puts it back after two presses.
-    real.button("Changes since you opened the card: 1");
+    real.button("Changes that aren’t saved yet: 1");
     real.draw(30);
     assert!(real.says("Scenario"));
     real.button("Put back Scenario");
     assert_eq!(real.window.state.crafted().unwrap().since.len(), 1, "the first press only asks");
     real.button("Put back Scenario");
     real.until(|app| app.crafted().is_some_and(|open| open.since.is_empty()));
-    assert_eq!(real.saved_card().text("scenario"), before.text("scenario"));
+    real.draw(10);
     assert_eq!(real.reads("studio Text(\"scenario\")"), before.text("scenario"));
+    real.key(Key::Escape, false);
+    real.draw(30);
+    assert!(real.says("Everything is in your library.") && !real.there("button", "Save to Mira Vale"));
+
+    real.retype("studio Text(\"scenario\")", "The lamp is out, {{user}}.");
+    real.until(|app| app.crafted().is_some_and(|open| open.saving == Saving::Waits));
+    real.draw(10);
+    real.button("Save to Mira Vale");
+    real.until(|app| app.crafted().is_some_and(|open| open.saving == Saving::Done));
+    let card = real.stored(MIRA).unwrap();
+    assert_eq!(card.text("scenario"), "The lamp is out, {{user}}.");
+    assert_eq!(card.text("description"), before.text("description"));
 }
 
 #[test]
-fn a_card_is_renamed_once_somebody_leaves_the_field() {
+fn a_card_is_renamed_when_it_is_saved() {
     let mut real = Real::crafting(Some(MIRA));
-    real.retype("studio Name", "Mira of the Light");
+    real.retype("studio Name", "Mira of the Light ");
+    real.until(|app| app.crafted().is_some_and(|open| open.work.name() == "Mira of the Light"));
     real.draw(20);
-    assert_eq!(real.crafts(), MIRA, "nothing has another name while it is typed");
-    // Escape gives it the one it has.
+    assert_eq!((real.crafts().as_str(), real.reads("studio Name").as_str()), (MIRA, "Mira of the Light "));
+    // Escape gives it the one it had when somebody got there.
     real.key(Key::Escape, false);
     assert_eq!(real.reads("studio Name"), "Mira Vale");
+    real.until(|app| app.crafted().is_some_and(|open| open.saving == Saving::Done));
 
-    real.retype("studio Name", "Mira of the Light");
-    real.key(Key::Enter, false);
-    real.until(|app| app.crafted().is_some_and(|open| *open.card != *MIRA));
+    // Nobody has to leave the field for it to be saved, and it says what it is called once they do.
+    real.retype("studio Name", "Mira of the Light ");
     real.saved_card();
     assert_eq!((real.crafts().as_str(), real.stored(MIRA).is_none()), ("Mira of the Light.png", true));
+    real.key(Key::Enter, false);
     assert_eq!(real.reads("studio Name"), "Mira of the Light");
 
-    // So does going to another part of the card, and one without a name keeps the last.
-    real.retype("studio Name", "Mira");
-    real.section(Section::Prompts);
-    real.until(|app| app.crafted().is_some_and(|open| *open.card == *"Mira.png"));
-    real.section(Section::Identity);
+    // One without a name keeps the last.
     real.window.click("studio Name");
     real.key(Key::Command('a'), true);
     real.key(Key::Backspace, false);
     real.section(Section::Definition);
     real.saved_card();
-    assert_eq!(real.crafts(), "Mira.png");
+    assert_eq!(real.crafts(), "Mira of the Light.png");
 }
 
 #[test]
@@ -149,12 +162,36 @@ fn somebody_comes_from_a_chat_and_goes_back_to_it() {
     real.section(Section::Definition);
     real.retype("studio Text(\"personality\")", "Dry.");
 
-    // Nothing waits for the file: it is written on the way out.
+    // Nobody saved it, which they are told on the way out, and it is there when they come back.
     real.button("Back to chat");
     real.until(|app| app.view.chat.as_ref().is_some_and(|chat| *chat.chat == *sample::LAMP_ROOM));
     real.draw(10);
     assert!(!real.window.state.is_crafting() && real.window.state.view.studio.open.is_none());
-    assert_eq!(real.stored(MIRA).unwrap().text("personality"), "Dry.");
+    assert!(real.says("Not saved yet"));
+    assert_ne!(real.stored(MIRA).unwrap().text("personality"), "Dry.");
+    real.does(|app, tx| app.come_to_studio(None, tx));
+    real.until(|app| app.is_crafting() && !app.view.studio.waiting.is_empty());
+    real.draw(30);
+    assert!(real.says("ON YOUR DESK · NOT SAVED YET"));
+    real.button("Keep working on Mira Vale");
+    real.until(|app| app.crafted().is_some());
+    real.draw(30);
+    assert_eq!(real.saved_card().text("personality"), "Dry.");
+}
+
+#[test]
+fn whoever_saves_and_is_gone_in_the_same_moment_has_saved() {
+    let mut real = Real::crafting(Some(MIRA));
+    real.section(Section::Definition);
+    real.retype("studio Text(\"personality\")", "Dry. Tired.");
+    real.does(|app, tx| {
+        app.save_what_is_open();
+        app.go_home(tx);
+    });
+    real.until(|app| app.is_home() && app.follows_card());
+    real.draw(20);
+    assert!(!real.says("Not saved yet"));
+    assert_eq!(real.stored(MIRA).unwrap().text("personality"), "Dry. Tired.");
 }
 
 #[test]
@@ -219,7 +256,8 @@ fn tags_are_typed_one_after_the_other() {
     let mut real = Real::crafting(Some(ARCHIVIST));
     real.section(Section::Metadata);
     real.window.click("studio Adding(\"tags\")");
-    real.type_in("night,archive,");
+    // The last of them without anything after it, which counts all the same.
+    real.type_in("archive,night");
     let tags = |card: &Card| card.texts("tags").map(str::to_owned).collect::<Vec<_>>();
     assert_eq!(tags(&real.saved_card()), ["made up", "archive", "night"], "and none of them twice");
     real.key(Key::Backspace, false);
@@ -316,6 +354,23 @@ fn the_co_creator_takes_a_card_over() {
     real.draw(30);
     let state = &real.window.state;
     assert!(state.is_creating() && !state.is_crafting() && state.view.studio.open.is_none());
+    // Straight back to the same card.
+    real.button("Open in Studio");
+    real.until(|app| app.crafted().is_some_and(|open| *open.card == *MIRA));
+    real.draw(30);
+
+    // With something that isn't saved it asks first.
+    real.section(Section::Definition);
+    real.retype("studio Text(\"personality\")", "Dry.");
+    real.until(|app| app.crafted().is_some_and(|open| open.saving == Saving::Waits));
+    real.draw(10);
+    real.button("Co-Creator");
+    real.draw(20);
+    assert!(real.window.state.is_crafting() && real.there("button", "Open without them"));
+    real.button("Save and open");
+    real.until(|app| app.session().is_some_and(|session| session.draft.text("personality") == "Dry."));
+    real.draw(30);
+    assert_eq!(real.stored(MIRA).unwrap().text("personality"), "Dry.");
 
     // And back, by another way.
     real.does(|app, tx| app.come_to_studio(None, tx));

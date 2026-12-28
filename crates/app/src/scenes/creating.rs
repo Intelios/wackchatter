@@ -97,6 +97,43 @@ fn with(app: &mut App, change: impl FnOnce(&mut Session)) {
     app.show(view);
 }
 
+/// A card with a changelog that has just got another entry, and with everything a text can have in it.
+pub fn changelog(app: &mut App) {
+    show(app, Some(sessions::LETTERS));
+    with(app, |session| {
+        let mut draft = (*session.draft).clone();
+        let mut put =
+            |place: &str, after: Value| draft.make(&Change { place: place.into(), before: Value::Null, after });
+        for place in ["personality", "scenario", "entries", "tags", "greetings"] {
+            put(place, Value::Null);
+        }
+        put(
+            "description",
+            json!(
+                "## Appearance\n**Age:** 51. Ink to the second knuckle.\n* a grey shawl\n* *three* pairs of glasses, \
+                 one of them hers\n\n## Voice\nDry, and never loud. “You’ll want that in blue ink,” she says, *as if \
+                 {{user}} had asked*, and `INK` stays as it is."
+            ),
+        );
+        put("updates", json!(["new-9", "1"]));
+        put("update/new-9/label", json!("1.1"));
+        put("update/new-9/text", json!("She is less polite, and the chat starts in her shop."));
+        put("update/1/label", json!("3 Dec 2026"));
+        put("update/1/text", json!("First version."));
+        put("creator", json!("Sam"));
+        put("character_version", json!("1.1"));
+        let new = |place: &str| wackchatter_engine::session::Lit {
+            place: place.into(),
+            before: Value::Null,
+            bits: Vec::new().into(),
+            edits: vec![9],
+            undone: Vec::new(),
+        };
+        session.marks = ["update/new-9/label", "update/new-9/text"].map(new).to_vec().into();
+        session.draft = Arc::new(draft);
+    });
+}
+
 /// While the first message is written anew.
 pub fn writing(app: &mut App) {
     const SO_FAR: &str = "“I’ve signed it for you already. You have a lovely hand.” Hester blows on the ink and turns \

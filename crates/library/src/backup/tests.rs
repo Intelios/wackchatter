@@ -333,6 +333,7 @@ fn a_renewed_copy_keeps_the_files_that_changed_here() {
     write(here, preset, "here");
     write(here, "lorebooks/Ours.json", "{}");
     write(here, "cocreator/sessions/2f6c-1/session.jsonl", "{}");
+    write(here, "studio/Mira Vale.png.json", "{}");
     write(there, "personas/wren.json", r#"{"name":"Wren there","avatar":"wren.png"}"#);
     write(here, "personas/wren.json", r#"{"name":"Wren here","avatar":"wren.png"}"#);
     write(here, "personas/sam.json", r#"{"name":"Sam here","avatar":"sam.png"}"#);
@@ -347,7 +348,7 @@ fn a_renewed_copy_keeps_the_files_that_changed_here() {
 
     for round in 0..3 {
         let (_, brought) = renew(there, here, |_| ()).unwrap();
-        assert_eq!((brought.files, brought.files_twice), (8, 2 * usize::from(round == 0)), "round {round}");
+        assert_eq!((brought.files, brought.files_twice), (9, 2 * usize::from(round == 0)), "round {round}");
         let names = kept();
         assert!(has("presets/Made here.json") && has("presets/Made there.json") && has("lorebooks/Ours.json"));
         assert_eq!((&*says(preset), &*says("presets/Long Evenings (from WackChatter 4).json")), ("there", "here"));
@@ -360,8 +361,9 @@ fn a_renewed_copy_keeps_the_files_that_changed_here() {
         assert!(!has("characters/Mira Vale.png") && has("characters/The Archivist.png"));
         assert!(!has("characters/Small hours/The Archivist.png") && here.join("characters/Empty shelf").is_dir());
         assert!(has("cocreator/sessions/2f6c-1/session.jsonl"), "round {round}");
-        // Four are new, two are there twice, one of those with its face, and two are gone.
-        assert_eq!(names.len(), before.len() + 4 + 3 - 2, "round {round}: {names:?}");
+        assert!(has("studio/Mira Vale.png.json"), "round {round}: nobody has saved it yet");
+        // Five are new, two are there twice, one of those with its face, and two are gone.
+        assert_eq!(names.len(), before.len() + 5 + 3 - 2, "round {round}: {names:?}");
     }
 }
 

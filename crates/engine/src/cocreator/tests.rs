@@ -1,5 +1,6 @@
 use std::sync::Mutex;
 
+use jiff::Zoned;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use wackchatter_library::Connection;
@@ -115,7 +116,7 @@ fn part_of_a_field_is_changed_by_quoting_it() {
     assert_eq!(desk.draft().text("personality"), "Dry.", "nothing in place of nothing is a way to write it");
     let miss =
         refused(&mut desk, "edit_field", json!({ "field": "scenario", "old_text": "You’re late", "new_text": "y" }));
-    assert!(miss.contains("They are in first_message."), "{miss}");
+    assert!(miss.contains("They are in greeting 1, the first message."), "{miss}");
     let miss = refused(&mut desk, "edit_field", json!({ "field": "description", "old_text": "e", "new_text": "y" }));
     assert!(miss.contains(" times, so nothing was changed"), "{miss}");
 
@@ -129,20 +130,20 @@ fn an_edit_finds_its_own_field() {
     let (_folder, mut desk) = begun(Kind::Card, wren());
     let told = done(&mut desk, "edit_field", json!({ "old_text": "and tired", "new_text": "and awake" }));
     assert_eq!(told, "Edit 1: description changed.");
-    let told = done(&mut desk, "edit_field", json!({ "number": 2, "old_text": "glass", "new_text": "roof" }));
-    assert_eq!(told, "Edit 2: alternate greeting 2 changed.");
+    let told = done(&mut desk, "edit_field", json!({ "number": 3, "old_text": "glass", "new_text": "roof" }));
+    assert_eq!(told, "Edit 2: greeting 3 changed.");
 
-    let input = json!({ "field": "alternate_greeting", "old_text": "Rain", "new_text": "Hail" });
-    assert_eq!(done(&mut desk, "edit_field", input), "Edit 3: alternate greeting 2 changed.");
+    let input = json!({ "field": "greeting", "old_text": "Rain", "new_text": "Hail" });
+    assert_eq!(done(&mut desk, "edit_field", input), "Edit 3: greeting 3 changed.");
     let input = json!({ "field": "alternate_greeting", "old_text": "lamp", "new_text": "light" });
     let miss = refused(&mut desk, "edit_field", input);
-    assert_eq!(miss, "Nothing like these words is in any alternate greeting, so nothing was changed.");
+    assert_eq!(miss, "Nothing like these words is in any greeting, so nothing was changed.");
 
     let lamp = json!({ "old_text": "lamp", "new_text": "light" });
     let several = refused(&mut desk, "edit_field", lamp);
     assert!(several.starts_with("These words are in description and scenario, so nothing was changed."), "{several}");
     let miss = refused(&mut desk, "edit_field", json!({ "old_text": "The harbour is quite empty", "new_text": "x" }));
-    assert!(miss.contains("nearest passage is in alternate greeting 1:\n<text>\nThe harbour is empty.\n"), "{miss}");
+    assert!(miss.contains("nearest passage is in greeting 2:\n<text>\nThe harbour is empty.\n"), "{miss}");
     let miss = refused(&mut desk, "edit_field", json!({ "old_text": "a dragon asleep", "new_text": "x" }));
     assert_eq!(miss, "Nothing like these words is in the card, so nothing was changed.");
     let miss = refused(&mut desk, "write_field", json!({ "text": "Dry." }));
@@ -202,20 +203,15 @@ fn greetings_are_numbered_as_the_person_sees_them() {
         let draft = desk.draft();
         draft.list("greetings").iter().map(|id| draft.text(&format!("greeting/{id}")).to_owned()).collect()
     };
-    let told = done(&mut desk, "write_field", json!({ "field": "alternate_greeting", "text": "Fog." }));
-    assert_eq!(told, "Edit 1: alternate greeting 3 added.");
-    let told = done(&mut desk, "move_greeting", json!({ "number": 3, "to": "1" }));
-    assert_eq!(
-        told,
-        "Edit 2: The alternate greetings are now: 1 “Fog.”, 2 “The harbour is empty.”, 3 “Rain on the glass.”."
-    );
-    done(
-        &mut desk,
-        "edit_field",
-        json!({ "field": "alternate_greeting", "number": 1, "old_text": "Fog", "new_text": "Snow" }),
-    );
-    let told = done(&mut desk, "remove_greeting", json!({ "number": 2 }));
-    assert!(told.ends_with("1 “Snow.”, 2 “Rain on the glass.”."), "{told}");
+    // What a chat begins with is the first, and the others follow from 2, as on the page.
+    let told = done(&mut desk, "write_field", json!({ "field": "greeting", "text": "Fog." }));
+    assert_eq!(told, "Edit 1: greeting 4 added.");
+    let told = done(&mut desk, "move_greeting", json!({ "number": 4, "to": "2" }));
+    assert!(told.starts_with("Edit 2: The greetings are now: 1 “"), "{told}");
+    assert!(told.ends_with(", 2 “Fog.”, 3 “The harbour is empty.”, 4 “Rain on the glass.”."), "{told}");
+    done(&mut desk, "edit_field", json!({ "field": "greeting", "number": 2, "old_text": "Fog", "new_text": "Snow" }));
+    let told = done(&mut desk, "remove_greeting", json!({ "number": 3 }));
+    assert!(told.ends_with("2 “Snow.”, 3 “Rain on the glass.”."), "{told}");
     assert_eq!(texts(&desk), ["Snow.", "Rain on the glass."]);
 
     // Undone in another order than they were made.
@@ -232,14 +228,125 @@ fn greetings_are_numbered_as_the_person_sees_them() {
     desk.undo(1).unwrap();
     assert_eq!(texts(&desk), ["Rain on the glass.", "The harbour is empty."]);
 
-    let which = refused(&mut desk, "read_field", json!({ "field": "alternate_greeting" }));
-    assert_eq!(which, "The card has 2 alternate greetings. Say which with number.");
-    let input = json!({ "field": "alternate_greeting", "old_text": "s", "new_text": "x" });
+    let which = refused(&mut desk, "read_field", json!({ "field": "greeting" }));
+    assert_eq!(which, "The card has 3 greetings, and greeting 1 is the first message. Say which with number.");
+    let input = json!({ "field": "greeting", "old_text": "s", "new_text": "x" });
     let which = refused(&mut desk, "edit_field", input);
-    assert!(which.contains("are in alternate greeting 1 and alternate greeting 2,"), "{which}");
+    assert!(which.contains("are in greeting 1, the first message, greeting 2 and greeting 3,"), "{which}");
     assert!(which.contains("Say which number, or set everywhere"), "{which}");
     let none = refused(&mut desk, "remove_greeting", json!({ "number": 7 }));
-    assert!(none.contains("There is no alternate greeting 7"), "{none}");
+    assert!(none.contains("There is no greeting 7"), "{none}");
+}
+
+#[test]
+fn the_first_message_is_a_greeting_like_the_others() {
+    let (_folder, mut desk) = begun(Kind::Card, wren());
+    let all = |desk: &Desk| -> Vec<String> {
+        let draft = desk.draft();
+        let places = draft.list("greetings").into_iter().map(|id| format!("greeting/{id}"));
+        std::iter::once("first_mes".to_owned()).chain(places).map(|place| draft.text(&place).to_owned()).collect()
+    };
+    let (late, harbour, rain) = ("“You’re late,” she says.", "The harbour is empty.", "Rain on the glass.");
+    done(&mut desk, "move_greeting", json!({ "number": 3, "to": 1 }));
+    assert_eq!(all(&desk), [rain, late, harbour]);
+    done(&mut desk, "move_greeting", json!({ "number": 1, "to": 3 }));
+    assert_eq!(all(&desk), [late, harbour, rain]);
+    desk.undo(2).unwrap();
+    desk.undo(1).unwrap();
+    assert_eq!(all(&desk), [late, harbour, rain]);
+
+    let kept = refused(&mut desk, "remove_greeting", json!({ "number": 1 }));
+    assert!(kept.starts_with("Greeting 1 is the first message, and a card always has one."), "{kept}");
+    // A model that calls it what the format does means the same one, and never writes over it by the way.
+    let told = done(&mut desk, "write_field", json!({ "field": "first_message", "text": "“Oh.”" }));
+    assert_eq!(
+        (told.as_str(), desk.draft().text("first_mes")),
+        ("Edit 5: greeting 1, the first message written.", "“Oh.”")
+    );
+    let wrong = refused(&mut desk, "write_field", json!({ "field": "alternate_greeting", "number": 1, "text": "x" }));
+    assert_eq!(wrong, "Greeting 1 is the first message. The others are counted from 2.");
+    done(&mut desk, "write_field", json!({ "field": "greeting", "number": 1, "text": "“Well.”" }));
+    assert_eq!(all(&desk), ["“Well.”", harbour, rain]);
+
+    // On a new card, the first one that is written is the one a chat begins with.
+    let (_folder, mut desk) = begun(Kind::Card, Draft::default());
+    done(&mut desk, "write_field", json!({ "field": "greeting", "text": "Hello." }));
+    done(&mut desk, "write_field", json!({ "field": "greeting", "text": "Good evening." }));
+    assert_eq!(all(&desk), ["Hello.", "Good evening."]);
+}
+
+#[test]
+fn a_cards_changelog_is_written_the_newest_on_top() {
+    let (_folder, mut desk) = begun(Kind::Card, wren());
+    let none = refused(&mut desk, "remove_update", json!({ "number": 1 }));
+    assert_eq!(none, "The card has no updates yet. write_update adds one.");
+    let told = done(&mut desk, "write_update", json!({ "label": "1.1", "text": "She has a dog." }));
+    assert_eq!(told, "Edit 1: update 1 added, on top of the others.");
+    done(&mut desk, "write_update", json!({ "text": "Two new greetings.\n" }));
+    let seen = |desk: &Desk| -> Vec<(String, String)> {
+        desk.draft().updates().map(|update| (update.label.to_owned(), update.text.to_owned())).collect()
+    };
+    let now = seen(&desk);
+    assert_eq!((now[0].1.as_str(), now[1].0.as_str(), now.len()), ("Two new greetings.", "1.1", 2));
+    assert!(now[0].0.contains(&Zoned::now().year().to_string()), "it has today's date: {}", now[0].0);
+
+    done(
+        &mut desk,
+        "edit_field",
+        json!({ "field": "update", "number": 2, "old_text": "a dog", "new_text": "two dogs" }),
+    );
+    done(&mut desk, "write_update", json!({ "number": 1, "label": "1.2" }));
+    assert_eq!(seen(&desk), [("1.2".into(), "Two new greetings.".into()), ("1.1".into(), "She has two dogs.".into())]);
+    let shown = done(&mut desk, "read_field", json!({}));
+    assert!(shown.contains("<update number=\"1\" label=\"1.2\">\nTwo new greetings.\n</update>"), "{shown}");
+    done(&mut desk, "write_field", json!({ "field": "version", "text": "1.2" }));
+    done(&mut desk, "remove_update", json!({ "number": 2 }));
+    assert_eq!((seen(&desk).len(), desk.draft().text("character_version")), (1, "1.2"));
+    desk.undo(6).unwrap();
+    assert_eq!(seen(&desk).len(), 2);
+
+    // What somebody types there is news to it.
+    let change =
+        desk.draft().changing("creator", "Sam").into_iter().chain(desk.draft().changing("updates", json!(["new-1"])));
+    let change: Vec<_> = change.collect();
+    desk.change("Updates", change).unwrap();
+    desk.say("Go on.").unwrap();
+    let heard = desk.now.messages.last().unwrap().text();
+    assert!(heard.contains("They are now:\n<update number=\"1\" label=\"1.1\">"), "{heard}");
+}
+
+#[test]
+fn a_session_from_before_learns_what_a_card_has_and_how_greetings_are_counted() {
+    let (folder, mut desk) = begun(Kind::Card, wren());
+    assert!(desk.is_whole());
+    desk.reply(Message::assistant("Hello."), "m", None, false).unwrap();
+    drop(desk);
+    let path = folder.path().join("session.jsonl");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, text.replacen("\"version\":2", "\"version\":1", 1)).unwrap();
+
+    let mut desk = reopened(&folder);
+    assert!(!desk.is_whole());
+    let card = json!({ "spec": "chara_card_v2", "data": {
+        "name": "Somebody else", "creator": "Sam", "updates": [{ "label": "1.1", "text": "A dog." }],
+    }});
+    desk.grow(&Draft::of_card(&Card::read(card).unwrap())).unwrap();
+    assert_eq!((desk.draft().text("name"), desk.draft().text("creator")), ("Wren", "Sam"));
+    assert_eq!(desk.draft(), desk.base(), "nothing of it is a change");
+    assert!(desk.undoable().is_none());
+    desk.say("Go on.").unwrap();
+    let heard = desk.now.messages.last().unwrap().text();
+    assert!(heard.contains("what was alternate greeting 1 up to here is greeting 2"), "{heard}");
+    assert!(
+        heard.contains("<update number=\"1\" label=\"1.1\">\nA dog.\n</update>") && !heard.contains("The user changed")
+    );
+    desk.reply(Message::assistant("Yes."), "m", None, false).unwrap();
+
+    // Once is enough, also when it is opened again.
+    let mut desk = reopened(&folder);
+    assert!(desk.is_whole());
+    desk.say("And now?").unwrap();
+    assert!(!desk.now.messages.last().unwrap().text().contains("The app was updated"));
 }
 
 #[test]
@@ -581,8 +688,8 @@ fn either_of_two_new_things_can_be_undone() {
     let before = desk.draft().clone();
     done(&mut desk, "write_entry", json!({ "entry": "The lamp", "keys": ["lamp"], "text": "Older than the point." }));
     done(&mut desk, "write_entry", json!({ "entry": "The dog", "keys": ["dog"], "text": "Afraid of gulls." }));
-    done(&mut desk, "write_field", json!({ "field": "alternate_greeting", "text": "Fog." }));
-    done(&mut desk, "write_field", json!({ "field": "alternate_greeting", "text": "Rain." }));
+    done(&mut desk, "write_field", json!({ "field": "greeting", "text": "Fog." }));
+    done(&mut desk, "write_field", json!({ "field": "greeting", "text": "Rain." }));
     desk.undo(1).unwrap();
     desk.undo(3).unwrap();
     let entries: Vec<_> = desk.draft().entries().map(|entry| entry.label().to_owned()).collect();
@@ -653,11 +760,11 @@ fn a_card_is_shown_field_by_field() {
         shown.starts_with("<field name=\"name\">\nWren\n</field>\n<field name=\"description\">\nWren keeps"),
         "{shown}"
     );
-    assert!(shown.contains("<field name=\"alternate_greeting\" number=\"2\">\nRain on the glass.\n</field>"));
+    assert!(shown.contains("<field name=\"greeting\" number=\"3\">\nRain on the glass.\n</field>"));
     assert!(shown.contains("<field name=\"tags\">\nsea, slow burn\n</field>"));
     assert!(
         shown.ends_with(
-            "Empty: personality, example_dialogue, creator_notes, system_prompt, post_history_instructions, lorebook_entry."
+            "Empty: personality, example_dialogue, creator_notes, system_prompt, post_history_instructions, lorebook_entry, update, creator, version, nickname, source."
         ),
         "{shown}"
     );
@@ -1132,7 +1239,8 @@ fn a_session_from_another_version_is_told_apart() {
     assert!(!desk.messages_sent().contains("Hm.") && desk.messages_sent().contains("Hi."));
     assert!(matches!(desk.entries().last(), Some(Entry::Setup { .. })));
 
-    let newer = std::fs::read_to_string(&path).unwrap().replacen("\"version\":1", "\"version\":2", 1);
+    let [this, next] = [desk::VERSION, desk::VERSION + 1].map(|version| format!("\"version\":{version}"));
+    let newer = std::fs::read_to_string(&path).unwrap().replacen(&this, &next, 1);
     std::fs::write(&path, newer).unwrap();
     let error = Desk::open(&path, Vec::new()).unwrap_err();
     assert_eq!(error, "This session can't be opened: a newer WackChatter wrote it.");
@@ -1157,13 +1265,13 @@ fn what_is_being_written_can_be_read_already() {
     );
     let half = r#"{"field":"scenario","old_text":"gone out","new_text":"gone b"#;
     assert_eq!(pen(&desk, "edit_field", half), ("scenario".into(), Some("The lamp has gone b.".into()), false));
-    let greeting = r#"{"field":"alternate_greeting","text":"Fog"#;
+    let greeting = r#"{"field":"greeting","text":"Fog"#;
     assert_eq!(pen(&desk, "write_field", greeting), ("greeting/new-1".into(), Some("Fog".into()), true));
     let entry = r#"{"entry":"The mill","keys":["mill"],"text":"It tur"#;
     assert_eq!(pen(&desk, "write_entry", entry), ("entry/new-1/text".into(), Some("It tur".into()), true));
-    assert_eq!(pen(&desk, "remove_greeting", r#"{"number": 1}"#).1, None, "there is nothing to read of it");
+    assert_eq!(pen(&desk, "remove_greeting", r#"{"number": 2}"#).1, None, "there is nothing to read of it");
     assert_eq!(*desk.draft(), wren(), "nothing of it is kept");
-    done(&mut desk, "write_field", json!({ "field": "alternate_greeting", "text": "Fog." }));
+    done(&mut desk, "write_field", json!({ "field": "greeting", "text": "Fog." }));
     assert_eq!(desk.draft().text("greeting/new-1"), "Fog.", "it has the name it had while it was written");
 
     let (_folder, desk) = begun(Kind::Preset, preset());

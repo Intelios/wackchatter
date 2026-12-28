@@ -7,6 +7,7 @@
 mod since;
 mod worth;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::Card;
@@ -71,7 +72,7 @@ pub const LINES: [(&str, &str); 3] =
 pub const LISTS: [(&str, &str, &str); 2] = [("tags", "Tags", "tags"), ("source", "Source", "sources")];
 
 /// An entry of a card's changelog.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Update {
     pub label: String,
     pub text: String,
@@ -99,11 +100,12 @@ pub enum Edit {
     AddUpdate(Update),
     DropUpdate(u32),
     OrderUpdates(Vec<u32>),
-    /// Have it as it was when it was opened, in this one thing.
+    /// Have it as it was before, in this one thing.
     PutBack(Part),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+/// It can be put away as it is, for whoever comes back to it before they save it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Work {
     /// All of it but what is below.
     card: Card,
@@ -191,8 +193,8 @@ impl Work {
         self.next
     }
 
-    /// Does something to it. `opened` is what it was when somebody opened it.
-    pub fn edit(&mut self, edit: Edit, opened: &Self) {
+    /// Does something to it. `before` is what somebody may want back of it.
+    pub fn edit(&mut self, edit: Edit, before: &Self) {
         fn order<T>(list: &mut [(u32, T)], by: &[u32]) {
             let place = |id: &u32| by.iter().position(|other| other == id).unwrap_or(usize::MAX);
             list.sort_by_key(|(id, _)| place(id));
@@ -234,7 +236,7 @@ impl Work {
             }
             Edit::DropUpdate(id) => self.updates.retain(|(own, _)| *own != id),
             Edit::OrderUpdates(by) => order(&mut self.updates, &by),
-            Edit::PutBack(part) => self.put_back(&part, opened),
+            Edit::PutBack(part) => self.put_back(&part, before),
         }
     }
 

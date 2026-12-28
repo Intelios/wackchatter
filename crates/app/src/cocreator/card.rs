@@ -5,12 +5,12 @@ use std::sync::Arc;
 use rune::{Color, Cursor, El, SurfaceFit, TextStyle, Tx, col, el, oklcha, row, text};
 use serde_json::{Value, json};
 use wackchatter_engine::cocreator::Kind;
-use wackchatter_engine::session::{FIELDS, Session};
+use wackchatter_engine::session::{DETAILS, FIELDS, Session};
 use wackchatter_engine::{Cut, Work};
 use wackchatter_library::PICTURES;
 
-use super::field::{self, See, Touched, bare, is_written, label, marks, new_tag, part, tool, with_marks, writing};
-use super::{Armed, Front, lore};
+use super::field::{self, INSET, See, Sheet, Touched, bare, is_written, label, marks, new_tag, part, tool, writing};
+use super::{Armed, Front, about, lore};
 use crate::app::App;
 use crate::controls::{QUICK, disarms, scrolls};
 use crate::icons::{self, icon};
@@ -18,9 +18,9 @@ use crate::inspect::grouped;
 use crate::theme::{Theme, body, display};
 
 /// Around what is on it.
-const PAD: f32 = 34.0;
+const PAD: f32 = 20.0;
 /// Between two parts of it.
-const GAP: f32 = 18.0;
+const GAP: f32 = 14.0;
 /// The portrait.
 const FACE: [f32; 2] = [128.0, 151.0];
 /// Its name, unless that is long.
@@ -57,7 +57,7 @@ impl App {
                 self.cocreator.greeting = None;
                 "greetings".to_owned()
             }
-            "entry" => place.splitn(3, '/').take(2).collect::<Vec<_>>().join("/"),
+            "entry" | "update" => place.splitn(3, '/').take(2).collect::<Vec<_>>().join("/"),
             _ => place.to_owned(),
         };
         self.cocreator.front = Front::Draft;
@@ -126,8 +126,9 @@ impl App {
 
 pub fn view(app: &App, session: &Arc<Session>, width: f32) -> El {
     let theme = &app.look.theme;
-    let inner = width - 2.0 * PAD;
-    let mut parts = vec![head(app, session, inner)];
+    // As wide as the words on a sheet are.
+    let inner = width - 2.0 * (PAD + INSET[0]);
+    let mut parts = vec![head(app, session)];
     let draft = &session.draft;
     let state = &app.cocreator;
     // It is there while it says something, or did until a moment ago, or somebody means to write there.
@@ -149,9 +150,24 @@ pub fn view(app: &App, session: &Arc<Session>, width: f32) -> El {
                 }
             }
             "greetings" => {}
+            "updates" => {
+                if about::has_updates(session) {
+                    parts.push(about::updates(app, session, inner));
+                } else {
+                    blank.push((*place, *name));
+                }
+            }
+            "creator" => {
+                if about::has_details(app, session) {
+                    parts.push(about::details(app, session));
+                } else {
+                    blank.push(("creator", "Details"));
+                }
+            }
+            place if DETAILS.contains(&place) => {}
             "tags" => {
                 if there("tags") {
-                    parts.push(tags(app, session, inner));
+                    parts.push(tags(app, session));
                 } else {
                     blank.push((*place, *name));
                 }
@@ -166,7 +182,7 @@ pub fn view(app: &App, session: &Arc<Session>, width: f32) -> El {
     }
     let lore = lore::is_there(session);
     parts.extend((!blank.is_empty() || !lore).then(|| blanks(&blank, !lore, theme)));
-    let page = col().w_full().gap(GAP).pt(30.0).px(PAD).pb(PAD).children(parts);
+    let page = col().w_full().gap(GAP).pt(PAD).px(PAD).pb(PAD).children(parts);
     let panel = col()
         .w_full()
         .grow(1.0)
@@ -175,7 +191,7 @@ pub fn view(app: &App, session: &Arc<Session>, width: f32) -> El {
         .clip_rounded(22.0)
         .fill(theme.character.at(0.19, 0.018, 0.82))
         .border(1.0, theme.character.at(0.8, 0.14, 0.16));
-    let clashes = super::keep::clashes(app, session, inner);
+    let clashes = super::keep::clashes(app, session, width);
     panel.child(scrolls(col().key(PAGE).w_full().h_full().child(clashes.unwrap_or(page)), theme))
 }
 
@@ -191,7 +207,7 @@ fn hint(place: &str) -> &'static str {
 }
 
 /// Their portrait, their name, and what the card comes to.
-fn head(app: &App, session: &Arc<Session>, width: f32) -> El {
+fn head(app: &App, session: &Arc<Session>) -> El {
     let theme = &app.look.theme;
     let place = "name";
     let touched = Touched::of(session, place);
@@ -200,13 +216,14 @@ fn head(app: &App, session: &Arc<Session>, width: f32) -> El {
     let font = TextStyle { line_height: font.size * 1.08, ..font };
     let shows = session.marks.iter().any(|lit| *lit.place == *place && !lit.is_new());
     let words = field::words(app, session, place, "Name", font, "Name").return_inserts_newline(false);
-    let who = col().grow(1.0).min_w(0.0).pb(2.0).gap(9.0).child(words).child(about(session, theme));
-    let top = row().w_full().items_end().gap(22.0).child(portrait(app, session)).child(who);
-    with_marks(top, marks(app, &touched, place, See::of(shows, name), width), width).key("part name")
+    let who = col().grow(1.0).min_w(0.0).pb(2.0).gap(9.0).child(words).child(comes_to(session, theme));
+    let see = if shows { See::Sign } else { See::No };
+    let top = row().w_full().items_end().gap(22.0).pb(8.0).pr(INSET[0]).child(portrait(app, session)).child(who);
+    top.children(marks(app, &touched, place, see)).key("part name")
 }
 
 /// Where the card is from, and how much of it goes with every message.
-fn about(session: &Session, theme: &Theme) -> El {
+fn comes_to(session: &Session, theme: &Theme) -> El {
     let font = TextStyle { line_height: 18.2, ..body(13.0, 400.0) };
     let from = match (&session.file, session.gone) {
         (Some(_), _) => "From your library",
@@ -309,7 +326,7 @@ fn greetings(app: &App, session: &Arc<Session>, width: f32) -> El {
         let more = bare(&icons::PLUS, "Another greeting", theme).key("another greeting");
         let more = more.on_press(|app: &mut App, tx: &mut Tx| app.add_greeting(tx));
         let first = part(app, session, "first_mes", "First message", "What they do first.", width);
-        return col().key("part greetings").w_full().child(first).child(row().child(more));
+        return col().key("part greetings").w_full().child(first).child(row().pl(INSET[0]).pt(4.0).child(more));
     }
     let tab = |id: Option<&str>, words: String| {
         let here = id == shown;
@@ -329,12 +346,13 @@ fn greetings(app: &App, session: &Arc<Session>, width: f32) -> El {
             .cursor(Cursor::Pointer)
             .role("tab")
             .a11y_selected(here)
-            .label(words.clone())
+            .label(if id.is_none() { "First message".to_owned() } else { format!("Greeting {words}") })
             .on_press(move |app: &mut App, _: &mut Tx| app.cocreator.greeting.clone_from(&id))
             .child(text(words).font(body(12.5, 500.0)).color(ink).nowrap())
             .children((!touched.edits.is_empty()).then_some(dot))
     };
-    let first = tab(None, "First message".into());
+    // They are counted as everybody counts them, a Co-Creator too: what a chat usually begins with is the first.
+    let first = tab(None, "1".into());
     let others = ids.iter().enumerate().map(|(n, id)| tab(Some(id), (n + 2).to_string()));
     let tabs = row().padding(3.0).radius(11.0).fill(theme.raised).flex_wrap().role("tablist").label_static("Greetings");
     let tabs = tabs.child(first).children(others);
@@ -371,17 +389,21 @@ fn greetings(app: &App, session: &Arc<Session>, width: f32) -> El {
             .child(step(&icons::CHEVRON_RIGHT, "Move it later", 1, at + 1 < ids.len()))
             .child(disarms(removes, App::disarm_creation))
     });
-    let name = match shown {
-        None => "First message".to_owned(),
-        Some(id) => format!("Greeting {}", ids.iter().position(|other| *other == id).unwrap_or_default() + 2),
+    let at = shown.map(|id| ids.iter().position(|other| *other == id).unwrap_or_default() + 2);
+    let name = at.map_or_else(|| "First message".to_owned(), |at| format!("Greeting {at}"));
+    let of = match at {
+        None => format!("Greeting 1 of {}", ids.len() + 1),
+        Some(_) => format!("of {}", ids.len() + 1),
     };
-    let bar = row().items_center().gap(6.0).child(tabs).child(add).children(moves);
-    let text = field::under(bar, app, session, (&place, &name), "What they do first.", width);
+    let of = text(of).font(body(13.0, 400.0)).color(theme.muted).truncate().shrink().min_w(0.0);
+    let title = row().items_baseline().shrink().min_w(0.0).gap(8.0).child(label(&name, theme)).child(of);
+    let bar = row().w_full().items_center().gap(6.0).child(tabs).child(add).children(moves);
+    let text = field::under(title, Some(bar), app, session, (&place, &name), "What they do first.", width);
     col().key("part greetings").w_full().child(text)
 }
 
 /// The words somebody finds it by.
-fn tags(app: &App, session: &Arc<Session>, width: f32) -> El {
+fn tags(app: &App, session: &Arc<Session>) -> El {
     let theme = &app.look.theme;
     let place = "tags";
     let touched = Touched::of(session, place);
@@ -439,16 +461,17 @@ fn tags(app: &App, session: &Arc<Session>, width: f32) -> El {
         });
     let written = is_written(session, place);
     let head = row()
-        .h(20.0)
+        .w_full()
+        .min_h(30.0)
         .items_center()
         .gap(10.0)
-        .mb(8.0)
         .child(label("Tags", theme))
         .children(touched.new.then(|| new_tag(theme)))
-        .children(written.then(|| writing(app.still.get(), theme)));
+        .children(written.then(|| writing(app.still.get(), theme)))
+        .child(el().grow(1.0))
+        .children(marks(app, &touched, place, See::No));
     let all = row().w_full().flex_wrap().gap(6.0).children(chips.collect::<Vec<_>>()).children(gone).child(add);
-    let all = if touched.new { field::on_new_ground(all, theme) } else { all };
-    with_marks(col().child(head).child(all), marks(app, &touched, place, See::No, width), width).key("part tags")
+    Sheet { key: "part tags".into(), head, inside: all, new: touched.new, led: false }.draw(theme)
 }
 
 /// What isn't on the card yet. Pressing one asks how it should get there.
@@ -479,10 +502,10 @@ fn blanks(blank: &[(&'static str, &'static str)], lore: bool, theme: &Theme) -> 
     col()
         .key("not written yet")
         .w_full()
-        .gap(8.0)
-        .pt(14.0)
-        .border_sides([1.0, 0.0, 0.0, 0.0], theme.line)
-        .child(label("Not written yet", theme))
+        .gap(10.0)
+        .pt(8.0)
+        .px(INSET[0])
+        .child(text("Not written yet").font(body(13.0, 600.0)).color(theme.muted).nowrap())
         .child(row().w_full().flex_wrap().gap(6.0).children(chips).children(lore))
 }
 

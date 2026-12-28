@@ -280,6 +280,8 @@ impl App {
         changed |= self.follow_find(tx);
         changed |= self.follow_inspect(tx);
         changed |= self.follow_change(tx);
+        changed |= self.follow_to_studio(tx);
+        changed |= self.follow_to_cocreator(tx);
         changed |= self.look_for_pictures();
         self.show_new_folder(tx);
         self.follow_entry(tx);
@@ -488,6 +490,7 @@ impl App {
         match event.key {
             Key::Command('k') => self.turn_search(tx),
             Key::Command('f') => self.find_in_chat(tx),
+            Key::Command('s') => self.save_what_is_open(),
             Key::Command('H') => self.go_home(tx),
             Key::Command('g' | 'G') => self.find_next(!event.mods.shift, tx),
             Key::Command('=' | '+') => self.zoom_by(1, tx),
@@ -496,6 +499,15 @@ impl App {
             _ => return self.arena_key(event, tx) || self.session_key(event, tx) || self.home_key(event, tx),
         }
         true
+    }
+
+    /// Saves the card or the draft somebody works on.
+    pub fn save_what_is_open(&mut self) {
+        if self.is_crafting() {
+            self.save_card();
+        } else {
+            self.save_draft();
+        }
     }
 
     /// Whether something is still being made for the window on another thread.

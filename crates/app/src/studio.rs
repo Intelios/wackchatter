@@ -2,7 +2,7 @@
 //!
 //! It is a place of its own, in the colours of the card on it. [`desk`] is every card there is, and
 //! [`bench`] the one that is worked on, a section at a time. What somebody does to it shows at once,
-//! and is with the engine at the same time, which writes it down.
+//! and is with the engine at the same time, which keeps it until they save.
 
 mod bench;
 mod book;
@@ -18,13 +18,13 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use rune::{Color, Cursor, Cx, El, FileDialogOptions, Icon, TextEdit, Tx, col, el, row, text};
+use rune::{Align, Color, Cursor, Cx, El, FileDialogOptions, Icon, Pixels, Side, TextEdit, Tx, col, el, row, text};
 use rune_kit::SortableState;
 use wackchatter_engine::studio::{Crafted, Greeting, Saving};
-use wackchatter_engine::{Command, Craft, Library, Person};
+use wackchatter_engine::{Command, Craft, Cut, Library, Person};
 use wackchatter_library::PICTURES;
 use wackchatter_story::card::talk::{self, Line};
-use wackchatter_story::card::work::{Edit, Section, Work};
+use wackchatter_story::card::work::{Edit, LISTS, Section, Work};
 
 use self::field::Spot;
 use crate::app::App;
@@ -32,6 +32,7 @@ use crate::controls::{QUICK, refill};
 use crate::icons::{self, icon};
 use crate::island::Notice;
 use crate::lorebooks::Bookmark;
+use crate::popup::{self, Popup};
 use crate::theme::{Theme, body};
 
 #[cfg(any(debug_assertions, test))]
@@ -62,8 +63,8 @@ pub struct Studio {
     /// The part the next card is opened at.
     first: Section,
     fields: HashMap<Spot, TextEdit>,
-    /// Somebody is in the field of its name, which counts once they leave it.
-    names: bool,
+    /// Somebody is in the field of its name, and it had this one when they got there.
+    names: Option<String>,
     /// Texts that say nothing and are there all the same, because somebody means to write them.
     opened: HashSet<&'static str>,
     greeting: Greeting,
@@ -77,6 +78,8 @@ pub struct Studio {
     armed: Option<Armed>,
     /// What another card is about to be told of.
     tells: Option<(u64, Told)>,
+    /// The card is being saved, and opened in the Co-Creator after that.
+    hands: Option<u64>,
     desk: desk::State,
 }
 
@@ -86,7 +89,7 @@ pub enum Armed {
     Card,
     Greeting(u32),
     Update(u32),
-    /// Puts something back as it was when the card was opened, by its place in the list.
+    /// Puts something back as it is in the library, by its place in the list.
     Back(String),
     /// The same for all of it.
     AllBack,
@@ -98,6 +101,8 @@ enum Told {
     Duplicated,
     Imported(usize),
     Deleted(String),
+    /// Somebody went away from this card, which has this name, and may not have saved it.
+    Left(Arc<str>, String),
 }
 
 impl Studio {
@@ -177,7 +182,7 @@ impl App {
         self.take_card(card);
     }
 
-    /// Opens another card, or goes back to all of them. One that can't be saved stays where it is.
+    /// Opens another card, or goes back to all of them.
     pub fn take_card(&mut self, card: Option<String>) {
         self.leave_section();
         self.studio.came = self.order(Command::Studio(Craft::Open(card)));
@@ -198,16 +203,29 @@ impl App {
         self.view.chats.iter().any(|line| line.chat.id == *from).then(|| from.clone())
     }
 
-    /// Goes away from here, wherever that is. A card that can't be saved stays with the engine, and is
-    /// here the next time.
+    /// Goes away from here, wherever that is. What isn't saved is here the next time.
     pub fn leave_studio(&mut self) {
         if !self.studio.here && self.view.studio.open.is_none() {
             return;
         }
         self.leave_section();
         self.studio.here = false;
+        let left = self.crafted().map(|open| Told::Left(Arc::clone(&open.card), open.work.name().to_owned()));
         self.send(Command::Studio(Craft::Open(None)));
         self.studio.came = self.order(Command::Studio(Craft::Look(false)));
+        self.studio.tells = left.map(|left| (self.studio.came, left));
+    }
+
+    /// Has the library say everything that was done to the card.
+    pub fn save_card(&mut self) {
+        if self.crafted().is_none() {
+            return;
+        }
+        // Nor is a word lost that somebody didn't press Return after.
+        for (list, ..) in LISTS {
+            self.add_word(list);
+        }
+        self.craft(Craft::Save);
     }
 
     /// Goes to another part of the card.
@@ -263,7 +281,7 @@ impl App {
         self.studio.sent = self.order(Command::Studio(what));
     }
 
-    /// Puts something back as it was when the card was opened.
+    /// Puts something back as it is in the library.
     pub fn put_back(&mut self, edit: Edit) {
         self.recraft(edit);
     }
@@ -328,7 +346,7 @@ impl App {
         for spot in spots {
             let Some(says) = spot.says(work, talks) else { continue };
             match fields.get_mut(&spot) {
-                Some(edit) if *edit.text != *says && !(spot == Spot::Name && *names) => refill(edit, says),
+                Some(edit) if *edit.text != *says && !(spot == Spot::Name && names.is_some()) => refill(edit, says),
                 Some(_) => {}
                 None => _ = fields.insert(spot, TextEdit::new(says)),
             }
@@ -349,6 +367,10 @@ impl App {
                 Some(_) => Notice::new(&icons::UPLOAD, "Imported", crate::island::count(many, "card")),
                 None => return,
             },
+            Told::Left(card, name) if self.view.studio.waiting.iter().any(|(waits, _)| *waits == card) => {
+                let notice = Notice::new(&icons::STUDIO, "Not saved yet", name);
+                notice.leads(Some(|app, tx| app.come_to_studio(None, tx)))
+            }
             _ => return,
         };
         self.tell(notice, now);
@@ -373,7 +395,7 @@ impl App {
         };
         if self.sure_to_craft(Armed::Card) {
             // Whatever is written there goes with it.
-            self.studio.names = false;
+            self.studio.names = None;
             if let Some(mark) = self.studio.marked.take() {
                 self.leave_card_book(mark);
             }
@@ -383,7 +405,6 @@ impl App {
     }
 
     pub fn export_craft(&mut self, card: &str, name: &str, kind: &'static str, tx: &mut Tx) {
-        self.finish_name();
         let file = name.replace(['/', ':', '\\'], "_");
         let file = if file.trim().is_empty() { "Character".to_owned() } else { file };
         let options = FileDialogOptions {
@@ -429,10 +450,37 @@ impl App {
         self.craft(Craft::Face(picture));
     }
 
-    /// Goes on with this card in the Co-Creator.
+    /// Goes on with this card in the Co-Creator, once it is clear what becomes of the changes here.
     fn hand_to_cocreator(&mut self, tx: &mut Tx) {
-        if let Some(card) = self.crafted().map(|open| open.card.to_string()) {
-            self.create_card(Some(card), tx);
+        match self.crafted() {
+            Some(open) if open.saving == Saving::Done => {
+                let card = open.card.to_string();
+                self.create_card(Some(card), tx);
+            }
+            Some(_) => self.popup = Some(Popup::SaveFirst),
+            None => {}
+        }
+    }
+
+    /// Goes there after all, now that the card is saved. One that couldn't be stays where it says why.
+    pub fn follow_to_cocreator(&mut self, tx: &mut Tx) -> bool {
+        if !self.studio.hands.is_some_and(|sent| self.heard(sent)) {
+            return false;
+        }
+        self.studio.hands = None;
+        let there = self.crafted().filter(|open| open.saving == Saving::Done).map(|open| open.card.to_string());
+        let saved = there.is_some();
+        if saved {
+            self.create_card(there, tx);
+        }
+        saved
+    }
+
+    /// The part of the card's picture that fills a place: the one it gets, or the one it has.
+    pub fn crafted_picture(&self, open: &Crafted, cut: Cut) -> Option<Pixels> {
+        match &open.face {
+            Some(face) => self.pictures.as_ref()?.get(&face.path, face.changed, cut),
+            None => self.picture(self.person(&open.card)?, cut),
         }
     }
 
@@ -441,6 +489,29 @@ impl App {
     pub fn follows_card(&self) -> bool {
         self.heard(self.studio.sent) && self.heard(self.studio.came)
     }
+}
+
+/// What to do with the changes before somebody goes on in the Co-Creator.
+pub fn over(app: &App) -> Vec<El> {
+    if app.popup != Some(Popup::SaveFirst) || !app.is_crafting() {
+        return Vec::new();
+    }
+    let Some(open) = app.crafted() else { return Vec::new() };
+    let theme = &app.look.theme;
+    let card = open.card.to_string();
+    let saves = popup::choice(&icons::CHECK, "Save and open", "Your changes come along", theme, |app: &mut App, _| {
+        app.save_card();
+        app.studio.hands = Some(app.studio.sent);
+    });
+    let about = "The card as it is in your library. Your changes wait here";
+    let without = popup::choice(&icons::SPARK, "Open without them", about, theme, move |app: &mut App, tx| {
+        app.create_card(Some(card.clone()), tx);
+        // They have just read that.
+        app.studio.tells = None;
+    });
+    let menu = popup::menu(theme, [saves, without]).w(250.0).fill(theme.solid.alpha(1.0));
+    let menu = popup::beside(menu, bench::TO_COCREATOR, Side::Top, Align::Start, 8.0);
+    popup::beneath(app).into_iter().chain([menu]).collect()
 }
 
 pub fn view(app: &App, cx: &Cx<App>) -> El {
@@ -539,12 +610,12 @@ fn round(sign: &'static Icon, label: impl Into<String>, theme: &Theme) -> El {
         .child(icon(sign, icons::TINY, theme.faint).group_color(theme.text))
 }
 
-/// How a card's file stands, with the light for it.
+/// How a card stands, with the light for it.
 pub fn stands(saving: &Saving, theme: &Theme) -> (&'static str, Color) {
     match saving {
         Saving::Done => ("Saved", rune::oklcha(0.8, 0.14, 150.0, 1.0)),
-        Saving::Soon => ("Saving", rune::oklcha(0.85, 0.13, 85.0, 1.0)),
-        Saving::Failed(_) => ("Not saved", theme.danger),
+        Saving::Waits => ("Not saved yet", rune::oklcha(0.85, 0.13, 85.0, 1.0)),
+        Saving::Failed(_) => ("Couldn’t be saved", theme.danger),
     }
 }
 

@@ -29,9 +29,11 @@ mod sessions;
 mod settings;
 mod tavern;
 mod vault;
+mod waiting;
 mod zip;
 
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 pub use arena::Arena;
 pub use backgrounds::{BackgroundFile, PICTURES};
@@ -59,6 +61,7 @@ use wackchatter_story::card::Card;
 use wackchatter_story::js;
 use wackchatter_story::lore::Book;
 use wackchatter_story::preset::Preset;
+use waiting::Waiting;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -416,11 +419,43 @@ impl Library {
         self.characters().remove(avatar)
     }
 
-    /// Writes a character's card to a file for somebody else: as a picture, or as JSON.
-    pub fn export_character(&self, avatar: &str, to: &Path) -> Result<()> {
-        let Some(character) = self.character(avatar)? else { return Ok(()) };
-        let card = character.card.for_others();
-        let path = &character.file.path;
+    /// The cards somebody did something to in the Studio that isn't saved, and when.
+    pub fn waiting_cards(&self) -> Result<Vec<(String, Option<SystemTime>)>> {
+        self.all_waiting().all()
+    }
+
+    /// What isn't saved of this card, as it was handed to [`Self::keep_waiting`].
+    pub fn waiting(&self, avatar: &str) -> Result<Option<serde_json::Value>> {
+        self.all_waiting().read(avatar)
+    }
+
+    /// Keeps something for this card until it is saved, or nothing any more, and no picture either.
+    pub fn keep_waiting(&self, avatar: &str, waits: Option<&serde_json::Value>) -> Result<()> {
+        self.all_waiting().keep(avatar, waits)
+    }
+
+    /// The picture this card gets when it is saved.
+    pub fn waiting_face(&self, avatar: &str) -> Option<PathBuf> {
+        self.all_waiting().face(avatar)
+    }
+
+    /// Keeps a PNG for that, or takes it away.
+    pub fn set_waiting_face(&self, avatar: &str, picture: Option<&[u8]>) -> Result<()> {
+        self.all_waiting().set_face(avatar, picture)
+    }
+
+    /// Has what waits go with a card whose file is called something else now, or with one that is gone.
+    pub fn follow_waiting(&self, from: &str, to: Option<&str>) -> Result<()> {
+        self.all_waiting().follow(from, to)
+    }
+
+    fn all_waiting(&self) -> Waiting {
+        Waiting(self.root.join("studio"))
+    }
+
+    /// Writes a card to a file for somebody else: as JSON, or on the picture at this path.
+    pub fn export_card(&self, card: &Card, path: &Path, to: &Path) -> Result<()> {
+        let card = card.for_others();
         if to.extension().is_some_and(|end| end.eq_ignore_ascii_case("json")) {
             return files::write(to, card.to_file().as_bytes());
         }

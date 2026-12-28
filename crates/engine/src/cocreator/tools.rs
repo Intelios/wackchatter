@@ -1,6 +1,7 @@
 //! What both Co-Creators' tools have in common: making out what a model asks for, changing a text
 //! it quotes from, and telling it what went wrong in a way that its next try gets right.
 
+use jiff::civil::Date;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use wackchatter_story::draft::{Change, Draft};
@@ -20,6 +21,7 @@ pub(super) struct Bench<'a> {
     pub references: &'a [Reference],
     /// The number the edit will have, if this makes one.
     pub edit: u32,
+    pub today: Date,
 }
 
 /// An example card, or a preset kept to learn from. It can be read and never changed.
@@ -90,13 +92,14 @@ pub(super) fn tool(name: &str, about: &str, properties: Value, required: &[&str]
 pub(super) struct Args(Map<String, Value>);
 
 /// Models that learnt on other apps' tools use their names for things now and then.
-pub(super) const OTHER_NAMES: [(&str, &[&str]); 12] = [
+pub(super) const OTHER_NAMES: [(&str, &[&str]); 13] = [
     ("old_text", &["old_string", "old_str", "old", "find", "search"]),
     ("new_text", &["new_string", "new_str", "new", "replace", "replacement"]),
     ("text", &["content", "new_text", "new_content", "value"]),
     ("everywhere", &["replace_all", "all"]),
     ("field", &["name", "slot"]),
     ("number", &["index"]),
+    ("label", &["title", "version", "date", "name"]),
     ("entry", &["name", "title", "comment", "lorebook_entry"]),
     ("keys", &["key", "keywords", "triggers"]),
     ("block", &["name", "identifier", "id"]),

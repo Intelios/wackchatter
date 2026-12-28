@@ -16,6 +16,7 @@ mod typed;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::js;
@@ -24,7 +25,7 @@ pub use active::{Fired, Lore, Owner, Placement, Reason, Search, Settings, Skippe
 pub use typed::{join, split};
 
 /// A book with every gap in its entries filled.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Book {
     /// Everything but the entries, which leave an empty place here to go back to.
     fields: Map<String, Value>,
@@ -36,7 +37,7 @@ pub struct Book {
 }
 
 /// One entry, by the names a file of its own has for the fields.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry(Map<String, Value>);
 
 /// Where an entry goes. These numbers are the format's.

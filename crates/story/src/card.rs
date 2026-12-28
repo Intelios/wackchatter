@@ -16,6 +16,7 @@ pub mod work;
 use std::sync::LazyLock;
 
 use regress::Regex;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::js;
@@ -24,7 +25,7 @@ use crate::js;
 const MIRRORED: [&str; 6] = ["name", "description", "personality", "scenario", "first_mes", "mes_example"];
 
 /// A card, always with a full `data` block and its older copy in step.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Card(Map<String, Value>);
 
 impl Card {

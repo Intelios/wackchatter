@@ -196,6 +196,7 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
     let menus = menus.chain(reader::over(app, size[1])).chain(chat::notes::over(app, size));
     let menus = menus
         .chain(cocreator::over(app, size[1]))
+        .chain(studio::over(app))
         .chain(characters::over(app))
         .chain(personas::over(app))
         .chain(colors::over(app))

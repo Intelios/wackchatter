@@ -34,14 +34,13 @@ impl Desk {
             // Which place it is about can be known before the first word is there.
             args.extend(TEXTS.map(|text| (text.to_owned(), json!("…"))));
         }
-        let (draft, seen) = (self.draft(), &self.now.told.draft);
-        let bench = Bench { draft, seen, references: &[], edit: self.now.next_edit() };
+        let bench = Bench { references: &[], ..self.bench() };
         let Ok(Done::Edit { changes, .. }) = tools::run(self.kind(), tool, &Value::Object(args), &bench) else {
             return Pen::default();
         };
         let mut changes = changes;
         rename(&mut changes);
-        let is_text = |place: &str| !["/name", "/role", "/keys"].iter().any(|part| place.ends_with(part));
+        let is_text = |place: &str| !["/name", "/role", "/keys", "/label"].iter().any(|part| place.ends_with(part));
         let place = changes.iter().find(|change| change.after.is_string() && is_text(&change.place));
         let place = place.or_else(|| changes.first()).map(|change| change.place.clone());
         Pen { place, changes: if begun { changes } else { Vec::new() }, afresh: !plain(tool).contains("edit") }

@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use rune::{Cursor, El, Icon, Shadow, SurfaceFit, TextStyle, Tx, col, el, oklcha, row, text};
+use rune::{Align, Cursor, El, Icon, Shadow, Side as Below, SurfaceFit, TextStyle, Tx, col, el, oklcha, row, text};
 use serde_json::Value;
 use wackchatter_engine::cocreator::Kind;
 use wackchatter_engine::session::{Face, Session, called};
@@ -15,19 +15,94 @@ use super::Ground;
 use crate::app::App;
 use crate::controls::{QUICK, off};
 use crate::icons::{self, icon};
+use crate::popup::{self, Popup};
 use crate::theme::{Theme, body, display};
 
 const TALL: f32 = 44.0;
 /// With less room than this it says less.
 const ROOMY: f32 = 560.0;
 const ROOMY_PRESET: f32 = 470.0;
+/// Next to a card there is the way to the Studio as well. With less than the first of these that is only a sign,
+/// and with less than the second the button beside it says less.
+const WORDY: [f32; 2] = [600.0, 780.0];
+
+/// The way to the Studio, which has the card as it is in the library.
+const TO_STUDIO: &str = "to the studio";
 
 impl App {
     /// Puts the draft into the library, over what it came from or as something new.
-    fn save_session(&mut self, new: Option<String>) {
+    fn save_session(&mut self, new: Option<String>) -> u64 {
         let choices = std::mem::take(&mut self.cocreator.choices);
-        self.work(Work::Save { choices, new });
+        self.work(Work::Save { choices, new })
     }
+
+    /// Saves what is open here, if there is anything to save.
+    pub fn save_draft(&mut self) {
+        let Some(session) = self.session() else { return };
+        if session.changes > 0 && session.live.is_none() && session.clashes.is_empty() {
+            self.save_session(None);
+        }
+    }
+
+    /// Goes on with this card in the Studio, once it is clear what becomes of the changes here.
+    fn take_to_studio(&mut self, tx: &mut Tx) {
+        let Some(session) = self.session() else { return };
+        match &session.file {
+            Some(file) if session.changes == 0 => {
+                let file = file.to_string();
+                self.come_to_studio(Some(file), tx);
+            }
+            _ => self.popup = Some(Popup::SaveFirst),
+        }
+    }
+
+    /// Goes there after all, now that the card is saved. One that couldn't be stays where it says why.
+    pub fn follow_to_studio(&mut self, tx: &mut Tx) -> bool {
+        if !self.cocreator.leaves.is_some_and(|sent| self.heard(sent)) {
+            return false;
+        }
+        self.cocreator.leaves = None;
+        let there = self.session().filter(|session| session.changes == 0).and_then(|session| session.file.clone());
+        let Some(file) = there else { return false };
+        self.come_to_studio(Some(file.to_string()), tx);
+        true
+    }
+}
+
+/// The button for that, with words where there is room for them.
+fn to_studio(session: &Session, width: f32, theme: &Theme) -> Option<El> {
+    const LABEL: &str = "Open in Studio";
+    if session.kind != Kind::Card || session.file.is_none() && session.changes == 0 {
+        return None;
+    }
+    let button = if width >= WORDY[0] {
+        quiet(LABEL, theme).border(0.0, theme.line).px(12.0)
+    } else {
+        let sign = icon(&icons::STUDIO, 19.0, theme.soft);
+        let round = el().size(TALL, TALL).center().radius(TALL / 2.0).cursor(Cursor::Pointer);
+        round.hover_fill(theme.hover).hover_motion(QUICK, QUICK).label_static(LABEL).help(LABEL).child(sign)
+    };
+    Some(button.key(TO_STUDIO).on_press(|app: &mut App, tx: &mut Tx| app.take_to_studio(tx)))
+}
+
+/// What to do with the changes first.
+pub fn save_first(session: &Session, theme: &Theme) -> El {
+    let about = "Your changes come along";
+    let saves = if session.live.is_some() {
+        popup::no_choice(&icons::CHECK, "Save and open", "Once it is done writing", theme)
+    } else {
+        popup::choice(&icons::CHECK, "Save and open", about, theme, |app: &mut App, _| {
+            app.cocreator.leaves = Some(app.save_session(None));
+        })
+    };
+    let without = session.file.clone().map(|file| {
+        let about = "The card as it is in your library. Your changes wait here";
+        popup::choice(&icons::STUDIO, "Open without them", about, theme, move |app: &mut App, tx| {
+            app.come_to_studio(Some(file.to_string()), tx);
+        })
+    });
+    let menu = popup::menu(theme, std::iter::once(saves).chain(without)).w(250.0).fill(theme.solid.alpha(1.0));
+    popup::beside(menu, TO_STUDIO, Below::Top, Align::End, 8.0)
 }
 
 #[cfg(any(debug_assertions, test))]
@@ -38,7 +113,7 @@ impl super::Cocreator {
     }
 }
 
-pub fn view(app: &App, session: &Arc<Session>, ground: Ground) -> El {
+pub(super) fn view(app: &App, session: &Arc<Session>, ground: Ground) -> El {
     let theme = &app.look.theme;
     let is_preset = session.kind == Kind::Preset;
     let foot = row().key("foot").w_full().h(TALL).mt(if is_preset { 8.0 } else { 16.0 }).items_center().gap(8.0);
@@ -54,14 +129,17 @@ pub fn view(app: &App, session: &Arc<Session>, ground: Ground) -> El {
         theme,
     ));
     let wide = ground.card >= if is_preset { ROOMY_PRESET } else { ROOMY };
-    let note = text(note(app, session, wide)).font(TextStyle { line_height: 18.0, ..body(13.0, 400.0) });
-    let note = note.color(theme.muted).wrap().shrink().min_w(0.0).grow(1.0).px(6.0);
+    // The buttons need the room of a few of the words.
+    let note = text(note(app, session, wide && (is_preset || ground.card >= 680.0)))
+        .font(TextStyle { line_height: 18.0, ..body(13.0, 400.0) });
+    let note = note.color(theme.muted).wrap().shrink().min_w(76.0).grow(1.0).px(6.0);
     // Beside a preset the bench has some of the room, so what there is to say stands over the buttons.
     let (above, foot) = if is_preset { (Some(note), foot.child(el().grow(1.0))) } else { (None, foot.child(note)) };
     let whole = |foot: El| match above {
         Some(note) => col().w_full().mt(12.0).child(row().w_full().min_h(18.0).child(note)).child(foot),
         None => foot,
     };
+    let foot = foot.children(to_studio(session, ground.card, theme));
     let has_file = session.file.is_some();
     let done = has_file && session.changes == 0;
     if done {
@@ -70,10 +148,11 @@ pub fn view(app: &App, session: &Arc<Session>, ground: Ground) -> El {
     }
     let nothing = !has_file && session.changes == 0;
     let copy = (has_file && wide).then(|| {
-        let label = if session.kind == Kind::Card { "Save as a new character" } else { "Save as new" };
+        let long = session.kind == Kind::Card && ground.card >= WORDY[1];
+        let label = if long { "Save as a new character" } else { "Save as new" };
         let button = quiet(label, theme);
         let button = if is_preset { button } else { button.border(0.0, theme.line).px(12.0) };
-        button.on_press(|app: &mut App, _: &mut Tx| app.save_session(Some(String::new())))
+        button.on_press(|app: &mut App, _: &mut Tx| _ = app.save_session(Some(String::new())))
     });
     let label = match (&session.file, session.kind) {
         (Some(_), _) if wide => format!("Save to {}", session.who.name),
@@ -82,12 +161,12 @@ pub fn view(app: &App, session: &Arc<Session>, ground: Ground) -> El {
         (None, Kind::Preset) if wide => "Save as a new preset".into(),
         (None, _) => "Save".into(),
     };
-    let save = pill(&icons::CHECK, label, theme);
+    let save = pill(&icons::CHECK, label, theme).shrink().min_w(96.0);
     let save = if busy || nothing {
         let empty = if is_preset { "Nothing is written yet" } else { "There is nothing on the card yet" };
         off(save).help(if busy { "Once it is done writing" } else { empty })
     } else {
-        save.on_press(|app: &mut App, _: &mut Tx| app.save_session(None))
+        save.on_press(|app: &mut App, _: &mut Tx| _ = app.save_session(None))
     };
     whole(foot.children(copy.map(|copy| if busy { off(copy) } else { copy })).child(save))
 }
@@ -109,11 +188,10 @@ fn note(app: &App, session: &Session, wide: bool) -> String {
         (Some(_), 0) if session.saved => "Everything is in your library.".into(),
         (Some(_), 0) => "No changes yet.".into(),
         _ if session.live.is_some() && many > 0 && wide => {
-            format!("{count} so far. You can undo one while it writes.")
+            format!("{count} so far")
         }
         (Some(_), _) if !wide => count,
-        (Some(_), 1) => format!("{count}. Your library doesn’t have it until you save."),
-        (Some(_), _) => format!("{count}. Your library has none of them until you save."),
+        (Some(_), _) => format!("{count} to save"),
         (None, _) if session.gone && is_card => "This character isn’t in your library any more.".into(),
         (None, _) if session.gone => "This preset isn’t in your library any more.".into(),
         (None, _) if is_card => "Nobody has this card until you save it.".into(),
@@ -158,7 +236,7 @@ pub fn pill(sign: &'static Icon, label: impl Into<String>, theme: &Theme) -> El 
         .cursor(Cursor::Pointer)
         .label(label.clone())
         .child(icon(sign, 17.0, theme.accent_ink))
-        .child(text(label).font(body(15.0, 600.0)).color(theme.accent_ink).truncate().max_w(280.0))
+        .child(text(label).font(body(15.0, 600.0)).color(theme.accent_ink).truncate().shrink().min_w(0.0).max_w(280.0))
 }
 
 /// One beside it, with only a line around it.
@@ -177,7 +255,8 @@ fn quiet(label: &'static str, theme: &Theme) -> El {
         .child(text(label).font(body(14.0, 500.0)).color(theme.soft).nowrap())
 }
 
-fn saved(theme: &Theme) -> El {
+/// What stands there once there is nothing to save.
+pub fn saved(theme: &Theme) -> El {
     row()
         .key("saved")
         .h(TALL)

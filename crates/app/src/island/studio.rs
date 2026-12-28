@@ -1,7 +1,8 @@
 //! The island in the Studio: the card and whether it is saved, what was changed about it, and the way
 //! to another one.
 
-use rune::{Beat, Cursor, El, LoopSpec, Sequence, Span, TextStyle, Tx, col, el, oklcha, rich, row, text};
+use rune::{Cursor, El, Span, SurfaceFit, TextStyle, Tx, col, el, oklcha, rich, row, text};
+use wackchatter_engine::Cut;
 use wackchatter_engine::studio::{Crafted, Saving};
 use wackchatter_story::card::work::{Edit, How, Since};
 
@@ -29,21 +30,22 @@ pub fn rest(app: &App, snug: bool) -> El {
     whole.child(who).child(apart()).child(changes_button(open, theme)).child(find(None, theme))
 }
 
-/// The card, and whether its file says the same.
+/// The card, and whether the library says the same.
 fn who(app: &App, open: &Crafted, snug: bool, theme: &Theme) -> El {
-    const BREATHES: &[Beat] = &[Beat::new(0.0).opacity(1.0), Beat::new(0.8).opacity(0.3), Beat::new(1.6).opacity(1.0)];
     let name = open.work.name().trim();
     let name = if name.is_empty() { "Untitled" } else { name };
-    let portrait = app.person(&open.card).and_then(|person| person.who.portrait.clone());
-    let round = face(theme, portrait.as_deref(), name, false, Size::SMALL);
+    let across = Size::SMALL.across;
+    let round = match open.face.as_ref().map(|_| app.crafted_picture(open, Cut::of([across, across], 15.0))) {
+        // The one it gets.
+        Some(Some(picture)) => el().size(across, across).radius(across / 2.0).pixels_fit(&picture, SurfaceFit::Fill),
+        _ => {
+            let portrait = app.person(&open.card).and_then(|person| person.who.portrait.clone());
+            face(theme, portrait.as_deref(), name, false, Size::SMALL)
+        }
+    };
     let (words, light) = stands(&open.saving, theme);
     let is_bad = matches!(open.saving, Saving::Failed(_));
     let dot = el().key(words).size(6.0, 6.0).radius(3.0).fill(light);
-    let dot = if open.saving == Saving::Soon && !app.still.get() {
-        dot.looping(LoopSpec::sequence(Sequence::new(BREATHES).repeating()))
-    } else {
-        dot
-    };
     let second = TextStyle { line_height: 13.2, ..body(11.5, 400.0) };
     let words = text(words).font(second).color(if is_bad { theme.danger } else { theme.muted }).nowrap();
     let state = row().items_center().gap(6.0).child(dot).child(words);
@@ -72,7 +74,7 @@ fn changes_button(open: &Crafted, theme: &Theme) -> El {
     let count = count.child(text(many.to_string()).font(body(11.0, 700.0)).color(ink).nowrap());
     let words = text("Changes").font(body(13.0, 400.0)).color(theme.muted).group_color(theme.text).nowrap();
     opener("changes", Pane::Changes)
-        .label(format!("Changes since you opened the card: {many}"))
+        .label(format!("Changes that aren’t saved yet: {many}"))
         .hover_group()
         .px(10.0)
         .child(icon(&icons::RESTORE, icons::SMALL, theme.muted).group_color(theme.text))
@@ -122,18 +124,13 @@ impl App {
     }
 }
 
-/// Everything about the card that is another than when it was opened.
+/// Everything about the card that is another than in the library.
 pub fn changes(app: &App, open: &Crafted, window: f32) -> El {
     let theme = &app.look.theme;
-    let was = open.since.iter().find(|since| since.part == wackchatter_story::card::work::Part::Name);
-    let name = match was.map(|since| &since.how) {
-        Some(How::From { before, .. }) => before.clone(),
-        _ => open.work.name().to_owned(),
-    };
-    let title = format!("Since you opened {}", if name.is_empty() { "the card" } else { &name });
-    let pane = pane(460.0).gap(6.0).child(head(&title, Some(note(open.since.len().to_string(), theme)), theme));
+    let pane = pane(460.0).gap(6.0);
+    let pane = pane.child(head("Not saved yet", Some(note(open.since.len().to_string(), theme)), theme));
     if open.since.is_empty() {
-        let nothing = text("No changes yet.").font(body(13.0, 400.0)).color(theme.muted);
+        let nothing = text("Everything is in your library.").font(body(13.0, 400.0)).color(theme.muted);
         return pane.child(nothing.px(8.0).pt(6.0).pb(8.0));
     }
     let rows = open.since.iter().map(|since| one(app, since, theme));

@@ -1,4 +1,4 @@
-//! What is another on a card than when it was opened, one thing at a time, and putting that back.
+//! What is another on a card than in the library, one thing at a time, and putting that back.
 
 use std::collections::HashMap;
 
@@ -12,6 +12,8 @@ pub enum Part {
     Name,
     /// The folder it is in, which is nothing of the card's own.
     Folder,
+    /// Its picture, which isn't either.
+    Portrait,
     /// One of its texts, by its key.
     Text(&'static str),
     /// One of its lists of words.
@@ -112,29 +114,29 @@ fn same(a: &Entry, b: &Entry) -> bool {
 }
 
 impl Work {
-    /// Everything that is another than in `opened`, which was in the first of these folders and is in the
-    /// other one now.
-    pub fn since(&self, opened: &Self, folders: [&str; 2]) -> Vec<Since> {
+    /// Everything that is another than in `before`, which is in the first of these folders and goes into
+    /// the other one.
+    pub fn since(&self, before: &Self, folders: [&str; 2]) -> Vec<Since> {
         let mut all = Vec::new();
         let mut add = |part, label: &str, how| all.push(Since { part, label: label.to_owned(), how });
-        if self.name() != opened.name() {
-            let (before, after) = (opened.name().to_owned(), self.name().to_owned());
-            add(Part::Name, "Name", How::From { before, after });
+        if self.name() != before.name() {
+            let (was, after) = (before.name().to_owned(), self.name().to_owned());
+            add(Part::Name, "Name", How::From { before: was, after });
         }
         if folders[0] != folders[1] {
             let [before, after] = folders.map(|folder| if folder.is_empty() { "Top level" } else { folder }.to_owned());
             add(Part::Folder, "Folder", How::From { before, after });
         }
         let texts = TEXTS.map(|(key, _, label)| (key, label)).into_iter().chain(LINES);
-        for (key, label) in texts.filter(|(key, _)| self.text(key) != opened.text(key)) {
-            add(Part::Text(key), label, How::Words(Diff::of(opened.text(key), self.text(key))));
+        for (key, label) in texts.filter(|(key, _)| self.text(key) != before.text(key)) {
+            add(Part::Text(key), label, How::Words(Diff::of(before.text(key), self.text(key))));
         }
         let greetings = |work: &Self| work.greetings.iter().map(|(_, text)| text.clone()).collect::<Vec<_>>();
-        if let Some(how) = listed(&greetings(opened), &greetings(self), "greetings") {
+        if let Some(how) = listed(&greetings(before), &greetings(self), "greetings") {
             add(Part::Greetings, "Alternate greetings", how);
         }
         for (key, label, noun) in LISTS {
-            if let Some(how) = listed(&opened.list(key), &self.list(key), noun) {
+            if let Some(how) = listed(&before.list(key), &self.list(key), noun) {
                 add(Part::List(key), label, how);
             }
         }
@@ -142,14 +144,14 @@ impl Work {
         let updates = |work: &Self| -> Vec<(String, String)> {
             work.updates.iter().map(|(_, update)| (update.label.clone(), update.text.clone())).collect()
         };
-        if let Some(how) = listed(&updates(opened), &updates(self), "updates") {
+        if let Some(how) = listed(&updates(before), &updates(self), "updates") {
             add(Part::Updates, "Updates", how);
         }
-        if self.link() != opened.link() {
-            let [before, after] = [opened.link(), self.link()].map(|link| link.unwrap_or("None").to_owned());
-            add(Part::Link, "Linked lorebook", How::From { before, after });
+        if self.link() != before.link() {
+            let [was, after] = [before.link(), self.link()].map(|link| link.unwrap_or("None").to_owned());
+            add(Part::Link, "Linked lorebook", How::From { before: was, after });
         }
-        let was: HashMap<u64, _> = opened.book.entries().into_iter().map(|entry| (entry.uid(), entry)).collect();
+        let was: HashMap<u64, _> = before.book.entries().into_iter().map(|entry| (entry.uid(), entry)).collect();
         for entry in self.book.entries() {
             let how = match was.get(&entry.uid()) {
                 None => How::Plain("New entry"),
@@ -160,23 +162,23 @@ impl Work {
             let label = was.get(&entry.uid()).map_or_else(|| entry.label(), |old| old.label());
             add(Part::Entry(entry.uid()), &format!("Lore: {label}"), how);
         }
-        for gone in opened.book.entries().into_iter().filter(|entry| self.book.entry(entry.uid()).is_none()) {
+        for gone in before.book.entries().into_iter().filter(|entry| self.book.entry(entry.uid()).is_none()) {
             add(Part::Entry(gone.uid()), &format!("Lore: {}", gone.label()), How::Plain("Deleted"));
         }
         all
     }
 
-    /// Has one thing be as it was. The folder is somebody else's to see to.
-    pub(super) fn put_back(&mut self, part: &Part, opened: &Self) {
+    /// Has one thing be as it was. The folder and the picture are somebody else's to see to.
+    pub(super) fn put_back(&mut self, part: &Part, before: &Self) {
         match part {
-            Part::Name => self.rename(opened.name()),
-            Part::Folder => {}
-            Part::Text(key) => self.put(key, opened.text(key).into()),
-            Part::List(key) => self.put(key, opened.list(key).into()),
-            Part::Greetings => self.greetings.clone_from(&opened.greetings),
-            Part::Updates => self.updates.clone_from(&opened.updates),
-            Part::Link => self.card = self.card.linked_to(opened.link()),
-            Part::Entry(uid) => self.book.restore(*uid, &opened.book),
+            Part::Name => self.rename(before.name()),
+            Part::Folder | Part::Portrait => {}
+            Part::Text(key) => self.put(key, before.text(key).into()),
+            Part::List(key) => self.put(key, before.list(key).into()),
+            Part::Greetings => self.greetings.clone_from(&before.greetings),
+            Part::Updates => self.updates.clone_from(&before.updates),
+            Part::Link => self.card = self.card.linked_to(before.link()),
+            Part::Entry(uid) => self.book.restore(*uid, &before.book),
         }
     }
 }

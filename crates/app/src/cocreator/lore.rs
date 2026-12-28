@@ -9,13 +9,13 @@ use wackchatter_engine::session::Session;
 use wackchatter_story::draft::Entry;
 
 use super::Armed;
-use super::field::{self, See, Touched, bare, is_written, marks, new_ink, new_tag, tool, with_marks, writing};
+use super::field::{self, See, Sheet, Touched, bare, is_written, marks, new_ink, new_tag, tool, writing};
 use crate::app::App;
 use crate::controls::{QUICK, act_again, disarms, hint};
 use crate::icons;
-use crate::theme::{Theme, body, display};
+use crate::theme::{Theme, body};
 
-const PAD: [f32; 2] = [18.0, 14.0];
+const PAD: [f32; 2] = [16.0, 12.0];
 const TEXT: TextStyle = TextStyle { line_height: 23.2, ..TextStyle::new(14.5, 400.0) };
 
 /// A name in the draft for something that has none in a file yet.
@@ -70,16 +70,13 @@ pub fn view(app: &App, session: &Arc<Session>, width: f32) -> Option<El> {
         1 => "1 entry. It goes in only when one of its words comes up.".to_owned(),
         many => format!("{many} entries. Each goes in only when one of its words comes up."),
     };
-    let title = TextStyle { line_height: 27.0, tracking: -0.4, ..display(22.0, 750.0) };
-    let title = text("Lorebook").font(title).color(theme.text).nowrap();
-    let about = text(about).font(body(13.0, 400.0)).color(theme.muted).wrap().shrink().min_w(0.0);
-    let head = row().w_full().items_baseline().flex_wrap().gap(12.0).child(title).child(about);
     let new = bare(&icons::PLUS, "New entry", theme).key("new entry");
     let new = new.on_press(|app: &mut App, tx: &mut Tx| app.add_lore(tx));
+    let head = field::list_head("Lorebook", &about, new, theme);
     let all = entries.iter().map(|entry| one(app, session, entry, width));
-    let gone = gone.into_iter().map(|(id, name)| left(app, session, &id, &name, width));
-    let whole = col().key("part entries").w_full().gap(12.0).pt(10.0).child(head).children(all).children(gone);
-    Some(whole.child(row().child(new)))
+    let gone = gone.into_iter().map(|(id, name)| left(app, session, &id, &name));
+    let inside = col().w_full().gap(10.0).children(all).children(gone);
+    Some(Sheet { key: "part entries".into(), head, inside, new: false, led: false }.draw(theme))
 }
 
 /// Entries the last reply took out, by their id and what they were called.
@@ -102,13 +99,14 @@ fn gone(session: &Session) -> Vec<(String, String)> {
 }
 
 /// What is left of one that was taken out: its name, and the way back.
-fn left(app: &App, session: &Session, id: &str, name: &str, width: f32) -> El {
+fn left(app: &App, session: &Session, id: &str, name: &str) -> El {
     let theme = &app.look.theme;
     let touched = Touched::of(session, &format!("entry/{id}/"));
     let words =
         text(name.to_owned()).font(body(14.5, 600.0)).color(theme.faint).strike(0, name.len(), Some(theme.danger));
-    let card = row().w_full().px(PAD[0]).py(PAD[1]).radius(16.0).border(1.0, theme.line).border_dash(3.0, 3.0);
-    with_marks(card.child(words), marks(app, &touched, id, See::No, width), width).key(format!("part entry/{id}"))
+    let card = row().w_full().items_center().px(PAD[0]).py(8.0).radius(14.0).border(1.0, theme.line);
+    let card = card.border_dash(3.0, 3.0).key(format!("part entry/{id}"));
+    card.child(words.truncate().grow(1.0).min_w(0.0)).children(marks(app, &touched, id, See::No))
 }
 
 fn one(app: &App, session: &Arc<Session>, entry: &Entry<'_>, width: f32) -> El {
@@ -176,31 +174,31 @@ fn one(app: &App, session: &Arc<Session>, entry: &Entry<'_>, width: f32) -> El {
         .child(removes)
         // At the edge, as the buttons before them are only seen under the pointer.
         .children(touched.new.then(|| new_tag(theme)))
-        .children(written.then(|| writing(app.still.get(), theme)));
+        .children(written.then(|| writing(app.still.get(), theme)))
+        .children(marks(app, &touched, &place("text"), if shows { See::of(true, width) } else { See::No }));
 
     let hinted = "What the model should know then.";
     let words = field::words(app, session, &place("text"), &format!("What {label} says"), TEXT, hinted);
     let (fill, line) = if touched.new {
         (theme.character.at(0.8, 0.14, 0.08), theme.accent_line)
     } else {
-        (theme.raised.alpha(0.4), theme.line)
+        (theme.background.alpha(0.42), theme.line)
     };
     let quiet = if entry.off { 0.6 } else { 1.0 };
-    let card = col()
+    col()
+        .key(format!("part entry/{id}"))
         .w_full()
         .gap(6.0)
         .pt(PAD[1])
         .px(PAD[0])
         .pb(PAD[1] + 2.0)
-        .radius(16.0)
+        .radius(14.0)
         .fill(fill)
         .border(1.0, line)
         .hover_group()
         .child(head)
         .child(words.opacity(quiet))
-        .child(keys(app, session, entry, theme).opacity(quiet));
-    with_marks(card, marks(app, &touched, &place("text"), if shows { See::Under } else { See::No }, width), width)
-        .key(format!("part entry/{id}"))
+        .child(keys(app, session, entry, theme).opacity(quiet))
 }
 
 /// The words that bring it in, as one line with commas.

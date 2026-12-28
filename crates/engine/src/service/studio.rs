@@ -1,17 +1,19 @@
 //! What becomes of a card in the Studio.
 //!
-//! It is worked on in memory and written down once somebody stops typing. Whatever something else wrote
-//! to it meanwhile stays, as with a lorebook. A card is known by its file and its file is called after
-//! it, so another name has more to it: everything that knows somebody by the file is told.
+//! It is worked on in memory, and the library has none of it until somebody saves: neither what they
+//! wrote nor another name, folder or picture. Until then all of it lies beside the library's cards, so
+//! that somebody can go away from it or quit. Whatever something else writes to the card meanwhile
+//! stays, as with a lorebook. A card is known by its file and its file is called after it, so another
+//! name has more to it: everything that knows somebody by the file is told.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use wackchatter_library::{self as library, Character, Error, Job};
 use wackchatter_story::card::Card;
-use wackchatter_story::card::work::{Edit, Part, Work};
+use wackchatter_story::card::work::{Edit, How, Part, Since, Work};
 use wackchatter_story::chat::Chat;
 use wackchatter_story::js;
 use wackchatter_story::lore::Book;
@@ -21,23 +23,21 @@ use wackchatter_story::scene::Scene;
 
 use super::characters::called;
 use super::saving::{DRAFTS, cut};
-use super::sessions::NAMELESS;
+use super::sessions::{NAMELESS, changed};
 use super::{Service, now};
 use crate::cocreator::{Desk, Kind};
 use crate::pictures::Pictures;
 use crate::portrait::Portraits;
 use crate::reply::End;
+use crate::session::Face;
 use crate::studio::{Crafted, Greeting, Saving, Studio};
-
-/// How long somebody stops typing before a card is written. Its picture goes with it every time.
-const CALM: Duration = Duration::from_millis(700);
 
 /// What can be done in the Studio. Each card goes by the name of its file.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Craft {
     /// Somebody comes in, or goes.
     Look(bool),
-    /// Work on this card, or put it away. One that can't be written down stays.
+    /// Work on this card, or put it away. What isn't saved of it waits until it is opened again.
     Open(Option<String>),
     /// Make a new one, and work on that. So do the next two.
     New,
@@ -58,7 +58,9 @@ pub enum Craft {
     Place(String),
     /// Give it the picture in this file.
     Face(PathBuf),
-    /// Have it as it was when it was opened.
+    /// Have the library say all of it.
+    Save,
+    /// Have it as it is in the library.
     PutBack,
     /// Read one of its greetings as a chat would show it.
     Read(Option<Greeting>),
@@ -71,14 +73,27 @@ pub(super) struct Held {
     turn: u64,
     /// As its file last was.
     character: Character,
-    opened: Work,
-    opened_in: String,
-    /// What of it is on the disk.
+    /// The same, to compare and to put back.
     saved: Work,
     now: Work,
-    touched: Instant,
+    /// The folder it goes into, if that is another one.
+    folder: Option<String>,
+    /// The picture it gets.
+    face: Option<Face>,
+    /// What isn't saved is on the disk as well, or nothing waits there because all of it is.
+    is_kept: bool,
     refused: Option<Arc<str>>,
     reads: Option<Greeting>,
+}
+
+/// What waits for somebody to come back to a card.
+#[derive(Serialize, Deserialize)]
+struct Kept {
+    /// As its file was then.
+    card: Card,
+    saved: Work,
+    now: Work,
+    folder: Option<String>,
 }
 
 /// What this thread knows of the Studio.
@@ -94,40 +109,74 @@ pub(super) struct Crafting {
 
 impl Held {
     fn new(character: Character, turn: u64) -> Self {
-        let opened = Work::new(character.card.clone());
+        let saved = Work::new(character.card.clone());
         Self {
             turn,
-            opened_in: character.file.folder.clone(),
-            saved: opened.clone(),
-            now: opened.clone(),
-            opened,
+            now: saved.clone(),
+            saved,
             character,
-            touched: Instant::now(),
+            folder: None,
+            face: None,
+            is_kept: true,
             refused: None,
             reads: None,
         }
+    }
+
+    /// Goes on where somebody left off, whatever became of the card in between.
+    fn go_on(&mut self, kept: Kept, face: Option<Face>) {
+        let there = std::mem::replace(&mut self.character.card, kept.card);
+        (self.saved, self.now, self.face) = (kept.saved, kept.now, face);
+        self.goes_into(kept.folder);
+        self.take_in(Character { card: there, ..self.character.clone() });
     }
 
     fn card(&self) -> &str {
         &self.character.file.avatar
     }
 
+    fn folder(&self) -> &str {
+        self.folder.as_deref().unwrap_or(&self.character.file.folder)
+    }
+
+    fn goes_into(&mut self, folder: Option<String>) {
+        self.folder = folder.filter(|folder| *folder != self.character.file.folder);
+    }
+
     fn is_saved(&self) -> bool {
-        self.now == self.saved
+        self.now == self.saved && self.folder.is_none() && self.face.is_none()
+    }
+
+    /// The card with everything on it, as it would be written.
+    fn whole(&self) -> Card {
+        self.now.onto(&self.saved, &self.character.card)
+    }
+
+    /// What is another than in the library.
+    fn since(&self) -> Vec<Since> {
+        let mut all = self.now.since(&self.saved, [&self.character.file.folder, self.folder()]);
+        if self.face.is_some() {
+            let at = all.iter().take_while(|since| matches!(since.part, Part::Name | Part::Folder)).count();
+            let how = How::Plain("Another picture");
+            all.insert(at, Since { part: Part::Portrait, label: "Portrait".into(), how });
+        }
+        all
     }
 
     /// Takes in its file as it is now. What isn't in there yet stays on top of it.
     fn take_in(&mut self, character: Character) {
         if character.card != self.character.card {
             let theirs = Work::new(character.card.clone());
-            if self.is_saved() {
+            if self.now == self.saved {
                 self.now = theirs.clone();
             } else {
                 self.now = Work::new(self.now.onto(&self.saved, &character.card));
             }
-            self.saved = theirs;
+            (self.saved, self.is_kept) = (theirs, false);
         }
         self.character = character;
+        let folder = self.folder.take();
+        self.goes_into(folder);
     }
 }
 
@@ -154,7 +203,7 @@ impl Crafting {
         change(held.now.book_mut());
         let changed = *held.now.book() != before;
         if changed {
-            (held.touched, self.stale) = (Instant::now(), true);
+            (held.is_kept, self.stale) = (false, true);
         }
         changed
     }
@@ -189,50 +238,50 @@ impl Service {
                 }
             }
             Craft::Duplicate(card) => {
-                self.save_craft(true);
-                self.take_in_card(|library| {
-                    let Some(of) = library.character(&card)? else { return Err(Error::NoName(card)) };
-                    let picture = std::fs::read(&of.file.path)
-                        .map_err(|error| Error::File { path: of.file.path.clone(), error })?;
-                    library.add_character(&of.card, Some(&picture), &of.file.folder)
-                })?;
+                let Some((of, folder, picture)) = self.as_it_is_here(&card)? else { return Err(Error::Gone) };
+                let picture = std::fs::read(&picture).map_err(|error| Error::File { path: picture, error })?;
+                self.take_in_card(|library| library.add_character(&of, Some(&picture), &folder))?;
             }
             Craft::Export { card, to } => {
-                self.save_craft(true);
+                let Some((card, _, picture)) = self.as_it_is_here(&card)? else { return Ok(()) };
                 let Some(stock) = &self.stock else { return Ok(()) };
-                stock.shelf.library.export_character(&card, &to)?;
+                stock.shelf.library.export_card(&card, &picture, &to)?;
             }
-            Craft::Edit(Edit::PutBack(Part::Name)) => {
-                let name = self.crafting.held.as_ref().map(|held| held.opened.name().to_owned());
-                self.call_card(&name.unwrap_or_default())?;
-            }
-            Craft::Edit(Edit::PutBack(Part::Folder)) => {
-                let folder = self.crafting.held.as_ref().map(|held| held.opened_in.clone());
-                self.place_card(&folder.unwrap_or_default())?;
+            Craft::Edit(Edit::PutBack(Part::Portrait)) => {
+                self.give_card_a_face(None)?;
+                self.recrafted();
             }
             Craft::Edit(edit) => {
                 let Some(held) = &mut self.crafting.held else { return Ok(()) };
-                held.now.edit(edit, &held.opened);
-                held.touched = Instant::now();
-                self.lectern.stale = true;
-                self.later();
-            }
-            Craft::Rename(name) => self.call_card(&name)?,
-            Craft::Place(folder) => self.place_card(&folder)?,
-            Craft::Face(path) => self.give_card_a_face(&path)?,
-            Craft::PutBack => {
-                let Some(held) = &mut self.crafting.held else { return Ok(()) };
-                let (name, folder) = (held.opened.name().to_owned(), held.opened_in.clone());
-                for since in held.now.since(&held.opened, ["", ""]) {
-                    if since.part != Part::Name {
-                        held.now.edit(Edit::PutBack(since.part), &held.opened);
-                    }
+                if matches!(edit, Edit::PutBack(Part::Folder)) {
+                    held.folder = None;
                 }
-                self.lectern.stale = true;
-                self.save_craft(true);
-                self.place_card(&folder)?;
-                // The file goes by the name, so it comes last.
-                self.call_card(&name)?;
+                held.now.edit(edit, &held.saved);
+                self.recrafted();
+            }
+            Craft::Rename(name) => {
+                let name = js::trim(&name);
+                if let Some(held) = self.crafting.held.as_mut().filter(|_| !name.is_empty()) {
+                    held.now.rename(name);
+                    self.recrafted();
+                }
+            }
+            Craft::Place(folder) => {
+                if let Some(held) = &mut self.crafting.held {
+                    held.goes_into(Some(folder));
+                    self.recrafted();
+                }
+            }
+            Craft::Face(path) => {
+                self.give_card_a_face(Some(&path))?;
+                self.recrafted();
+            }
+            Craft::Save => self.save_craft()?,
+            Craft::PutBack => {
+                self.give_card_a_face(None)?;
+                let Some(held) = &mut self.crafting.held else { return Ok(()) };
+                (held.now, held.folder) = (held.saved.clone(), None);
+                self.recrafted();
             }
             Craft::Read(greeting) => {
                 if let Some(held) = &mut self.crafting.held {
@@ -244,31 +293,62 @@ impl Service {
         Ok(())
     }
 
-    /// Works on another card, once this one is on the disk.
+    /// Something about the card is another than before.
+    fn recrafted(&mut self) {
+        if let Some(held) = &mut self.crafting.held {
+            (held.is_kept, held.refused) = (false, None);
+        }
+        self.lectern.stale = true;
+        self.later();
+    }
+
+    /// A card with what somebody only just did to it, the folder it is in or goes into, and the file with
+    /// its picture.
+    fn as_it_is_here(&self, card: &str) -> library::Result<Option<(Card, String, PathBuf)>> {
+        if let Some(held) = self.crafting.held.as_ref().filter(|held| held.card() == card) {
+            let picture = held.face.as_ref().map_or(&held.character.file.path, |face| &face.path);
+            return Ok(Some((held.whole(), held.folder().to_owned(), picture.clone())));
+        }
+        let Some(stock) = &self.stock else { return Ok(None) };
+        let there = stock.shelf.library.character(card)?;
+        Ok(there.map(|there| (there.card, there.file.folder, there.file.path)))
+    }
+
+    /// Works on another card. What isn't saved of this one has to be on the disk before that.
     fn take_up(&mut self, card: Option<&str>) -> library::Result<()> {
         if card.is_some() && self.crafting.held.as_ref().map(Held::card) == card {
             return Ok(());
         }
-        self.save_craft(true);
-        if let Some(why) = self.crafting.held.as_ref().and_then(|held| held.refused.clone()) {
-            self.refuse(&why);
+        self.keep_craft();
+        if self.crafting.held.as_ref().is_some_and(|held| !held.is_kept) {
             return Ok(());
         }
         let Some(stock) = &self.stock else { return Ok(()) };
-        let character = match card {
+        let library = &stock.shelf.library;
+        self.crafting.turns += 1;
+        let held = match card {
+            None => None,
             Some(card) => {
-                let character = stock.shelf.library.character(card)?;
-                if character.is_none() {
+                let Some(character) = library.character(card)? else {
                     self.refuse("This character's card isn't in your library any more.");
                     return Ok(());
+                };
+                let mut held = Held::new(character, self.crafting.turns);
+                match library.waiting(card).map(|kept| kept.map(serde_json::from_value::<Kept>)) {
+                    Ok(None) => {}
+                    Ok(Some(Ok(kept))) => held.go_on(kept, library.waiting_face(card).map(face)),
+                    // The card itself is all right. Nothing takes the file away before there is another.
+                    Ok(Some(Err(_))) | Err(_) => {
+                        self.refuse("The changes you hadn’t saved can’t be read. This is the card as it was before.");
+                    }
                 }
-                character
+                Some(held)
             }
-            None => None,
         };
-        self.crafting.turns += 1;
-        self.crafting.held = character.map(|character| Held::new(character, self.crafting.turns));
+        self.crafting.held = held;
         self.lectern.stale = true;
+        // It may be on top of something newer now.
+        self.later();
         Ok(())
     }
 
@@ -310,48 +390,75 @@ impl Service {
         Ok(())
     }
 
-    /// Writes the card down, unless somebody is in the middle of a word. `all` for one that has to be on
-    /// the disk now.
-    pub(super) fn save_craft(&mut self, all: bool) {
-        let Some(held) = self.crafting.held.as_mut().filter(|held| !held.is_saved()) else { return };
-        let due = held.touched + CALM;
-        if !all && due > Instant::now() {
-            self.due = Some(self.due.map_or(due, |before| before.min(due)));
+    /// Writes down what isn't saved, for whoever comes back to it.
+    pub(super) fn keep_craft(&mut self) {
+        let (Some(stock), Some(held)) = (&self.stock, &mut self.crafting.held) else { return };
+        if held.is_kept {
             return;
         }
-        let Some(stock) = &self.stock else { return };
-        let library = &stock.shelf.library;
-        let (portraits, pictures) = (&self.portraits, &self.pictures);
-        let written = || {
-            let Some(there) = library.character(held.card())? else { return Ok(None) };
-            let card = held.now.onto(&held.saved, &there.card);
-            // What only this page knows of, such as an update that says nothing yet, is nothing to write.
-            let written =
-                if card == there.card { there.clone() } else { library.save_character(&there, &card, None)? };
-            same_picture(portraits, pictures, &there, &written);
-            Ok::<_, Error>(Some((there, written)))
-        };
-        match written() {
-            Ok(Some((there, written))) => {
-                if there.card == held.character.card {
-                    held.saved = held.now.clone();
-                } else {
-                    // Somebody else wrote to it.
-                    held.now = Work::new(written.card.clone());
-                    held.saved = held.now.clone();
-                    self.lectern.stale = true;
-                }
-                let changed = written.card != there.card;
-                (held.character, held.refused) = (written, None);
-                let card = held.card().to_owned();
-                if changed && let Err(error) = self.card_changed(&card) {
-                    self.refuse(&error.to_string());
-                }
-            }
-            Ok(None) => held.refused = Some("This card isn't in your library any more.".into()),
-            Err(error) => held.refused = Some(error.to_string().into()),
+        let waits = (!held.is_saved()).then(|| {
+            let (card, folder) = (held.character.card.clone(), held.folder.clone());
+            json!(Kept { card, saved: held.saved.clone(), now: held.now.clone(), folder })
+        });
+        match stock.shelf.library.keep_waiting(held.card(), waits.as_ref()) {
+            Ok(()) => held.is_kept = true,
+            Err(error) => self.refuse(&error.to_string()),
         }
-        self.crafting.stale = true;
+    }
+
+    /// Has the library say everything somebody did to the card.
+    fn save_craft(&mut self) -> library::Result<()> {
+        let Some(held) = self.crafting.held.as_ref().filter(|held| !held.is_saved()) else { return Ok(()) };
+        let from = held.card().to_owned();
+        let refused = self.write_craft().err().map(|error| error.to_string().into());
+        let Some(held) = &mut self.crafting.held else { return Ok(()) };
+        // Some of it may be there, though the rest couldn't be.
+        (held.refused, held.is_kept) = (refused, false);
+        let to = held.card().to_owned();
+        self.lectern.stale = true;
+        if to != from {
+            self.follow_card(&from, Some(&to))?;
+        }
+        self.card_changed(&to)?;
+        self.keep_craft();
+        Ok(())
+    }
+
+    /// Writes the card, its picture and where it is, one after another. Each is done with once it is there.
+    fn write_craft(&mut self) -> library::Result<()> {
+        let (Some(stock), Some(held)) = (&self.stock, &mut self.crafting.held) else { return Ok(()) };
+        let library = &stock.shelf.library;
+        let Some(there) = library.character(held.card())? else { return Err(Error::Gone) };
+        let alone = there.card == held.character.card;
+        let card = held.now.onto(&held.saved, &there.card);
+        let written = if held.now.name() != held.saved.name() {
+            library.rename_character(&there, &card)?
+        } else if card != there.card {
+            library.save_character(&there, &card, None)?
+        } else {
+            // What only this page knows of, such as an update that says nothing yet, is nothing to write.
+            there.clone()
+        };
+        same_picture(&self.portraits, &self.pictures, &there, &written);
+        if !alone {
+            // Somebody else wrote to it.
+            held.now = Work::new(written.card.clone());
+        }
+        (held.saved, held.character) = (held.now.clone(), written);
+        if let Some(face) = &held.face {
+            let picture = std::fs::read(&face.path).map_err(|error| Error::File { path: face.path.clone(), error })?;
+            held.character = library.save_character(&held.character, &held.character.card, Some(&picture))?;
+            held.face = None;
+        }
+        if let Some(folder) = &held.folder {
+            library.place_character(held.card(), folder)?;
+            if let Some(placed) = library.character(held.card())? {
+                same_picture(&self.portraits, &self.pictures, &held.character, &placed);
+                held.character = placed;
+            }
+            held.folder = None;
+        }
+        Ok(())
     }
 
     /// Takes in what something else did to the card: a Co-Creator, another folder, a book with another
@@ -366,67 +473,30 @@ impl Service {
         if let Ok(Some(character)) = stock.shelf.library.character(held.card()) {
             held.take_in(character);
             (self.crafting.stale, self.lectern.stale) = (true, true);
+            self.later();
         }
     }
 
-    /// Gives the card another name, and its file with it.
-    fn call_card(&mut self, name: &str) -> library::Result<()> {
-        let name = js::trim(name);
-        let same = self.crafting.held.as_ref().is_none_or(|held| held.now.name() == name);
-        if name.is_empty() || same {
-            return Ok(());
-        }
-        self.save_craft(true);
-        let (Some(stock), Some(held)) = (&mut self.stock, &mut self.crafting.held) else { return Ok(()) };
-        if let Some(why) = held.refused.clone() {
-            self.refuse(&why);
-            return Ok(());
-        }
-        let library = &stock.shelf.library;
-        let from = held.card().to_owned();
-        let mut called = held.now.clone();
-        called.rename(name);
-        let renamed = library.rename_character(&held.character, &called.onto(&held.saved, &held.character.card))?;
-        let to = renamed.file.avatar.clone();
-        same_picture(&self.portraits, &self.pictures, &held.character, &renamed);
-        (held.now, held.saved, held.character) = (called.clone(), called, renamed);
-        if to != from {
-            self.follow_card(&from, Some(&to))?;
-        }
-        self.lectern.stale = true;
-        self.card_changed(&to)
-    }
-
-    fn place_card(&mut self, folder: &str) -> library::Result<()> {
-        let (Some(stock), Some(held)) = (&self.stock, &self.crafting.held) else { return Ok(()) };
-        if held.character.file.folder == folder {
-            return Ok(());
-        }
-        let card = held.card().to_owned();
-        stock.shelf.library.place_character(&card, folder)?;
-        if let Some(placed) = stock.shelf.library.character(&card)? {
-            same_picture(&self.portraits, &self.pictures, &held.character, &placed);
-        }
-        self.card_changed(&card)
-    }
-
-    fn give_card_a_face(&mut self, path: &Path) -> library::Result<()> {
-        self.save_craft(true);
-        let bytes = std::fs::read(path).map_err(|error| Error::File { path: path.to_owned(), error })?;
-        let picture = match cut(&bytes) {
-            Ok(picture) => picture,
-            Err(why) => {
-                self.refuse(&format!("This picture can't be used: {}.", why.0));
-                return Ok(());
+    /// Has the card get this picture when it is saved, or keep the one it has.
+    fn give_card_a_face(&mut self, path: Option<&Path>) -> library::Result<()> {
+        let picture = match path {
+            Some(path) => {
+                let bytes = std::fs::read(path).map_err(|error| Error::File { path: path.to_owned(), error })?;
+                match cut(&bytes) {
+                    Ok(picture) => Some(picture),
+                    Err(why) => {
+                        self.refuse(&format!("This picture can't be used: {}.", why.0));
+                        return Ok(());
+                    }
+                }
             }
+            None => None,
         };
         let (Some(stock), Some(held)) = (&self.stock, &mut self.crafting.held) else { return Ok(()) };
         let library = &stock.shelf.library;
-        let Some(there) = library.character(held.card())? else { return Ok(()) };
-        let given = library.save_character(&there, &there.card, Some(&picture))?;
-        held.take_in(given);
-        let card = held.card().to_owned();
-        self.card_changed(&card)
+        library.set_waiting_face(held.card(), picture.as_deref())?;
+        held.face = library.waiting_face(held.card()).map(face);
+        Ok(())
     }
 
     /// Deletes a card. Its chats go where deleted chats go, and can be taken out again.
@@ -477,6 +547,10 @@ impl Service {
                 self.studied = Some(to.to_owned());
             }
         }
+        stock.shelf.library.follow_waiting(from, to)?;
+        if let Some(held) = self.crafting.held.as_mut().filter(|held| held.face.is_some()) {
+            held.face = stock.shelf.library.waiting_face(held.card()).map(face);
+        }
         if stock.shelf.settings.follow_character(from, to) {
             stock.settled = false;
             self.soon();
@@ -515,35 +589,48 @@ impl Service {
         let model = self.stock.as_ref().and_then(|stock| stock.shelf.settings.pick(Job::Chat));
         let counter = self.counter(model.as_ref().map_or("", |pick| &pick.model));
         let reads = self.read_greeting();
-        let Some(stock) = self.stock.as_ref().filter(|_| self.crafting.looks || self.crafting.held.is_some()) else {
+        let Some(stock) = &self.stock else {
             return self.shared.show(|view| view.studio = Studio::default());
         };
+        let since = crate::people::since;
+        let waiting = if self.crafting.held.is_none() { stock.shelf.library.waiting_cards() } else { Ok(Vec::new()) };
+        let waiting = waiting.unwrap_or_default().into_iter();
+        let waiting: Arc<[(Arc<str>, i64)]> =
+            waiting.map(|(card, at)| (card.into(), at.and_then(since).unwrap_or_default())).collect();
+        if !self.crafting.looks && self.crafting.held.is_none() {
+            // Whoever has just left is told whether something waits for them.
+            return self.shared.show(|view| view.studio = Studio { waiting, ..Studio::default() });
+        }
         // The first of several, as they are listed: a library that was copied has many from the same moment.
-        let last = stock.people.iter().rev().max_by_key(|person| person.facts.modified);
+        let changed = |person: &&Arc<crate::people::Person>| {
+            let waits = waiting.iter().find(|(card, _)| *card == person.card).map(|(_, at)| *at);
+            waits.or(person.facts.modified)
+        };
+        let last = stock.people.iter().rev().max_by_key(changed);
         let last = last.map(|person| {
             let card = stock.shelf.library.character(&person.card).ok().flatten();
             let tokens = card.map_or(0, |character| counter.text(character.card.text("description")));
             (Arc::clone(&person.card), tokens)
         });
         let open = self.crafting.held.as_ref().map(|held| {
-            let folder = &held.character.file.folder;
             Arc::new(Crafted {
                 turn: held.turn,
                 card: held.card().into(),
-                folder: folder.as_str().into(),
+                folder: held.folder().into(),
+                face: held.face.clone(),
                 cost: Arc::new(held.now.cost(|text| counter.text(text))),
                 problems: held.now.problems().into(),
-                since: held.now.since(&held.opened, [&held.opened_in, folder]).into(),
+                since: held.since().into(),
                 work: Arc::new(held.now.clone()),
                 saving: match &held.refused {
                     Some(why) => Saving::Failed(Arc::clone(why)),
                     None if held.is_saved() => Saving::Done,
-                    None => Saving::Soon,
+                    None => Saving::Waits,
                 },
                 reads,
             })
         });
-        self.shared.show(|view| view.studio = Studio { last, open });
+        self.shared.show(|view| view.studio = Studio { last, waiting, open });
     }
 
     /// The greeting somebody reads, as a chat that begins with it would show it.
@@ -575,6 +662,11 @@ impl super::sessions::Sitting {
         self.forget_examples();
         self.touch();
     }
+}
+
+/// The picture in this file, as it is now.
+fn face(path: PathBuf) -> Face {
+    Face { changed: changed(&path), path }
 }
 
 /// The picture on a card is the same after this, though it may be in another file. Nobody has to wait for

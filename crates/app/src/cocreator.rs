@@ -4,11 +4,12 @@
 //! They are a place of their own, as Home is, in the app's lime. What somebody does there is a
 //! [`Work`], and what comes of it is in the next [`Session`].
 
+mod about;
 pub mod ask;
 mod bench;
 mod card;
 mod field;
-mod keep;
+pub mod keep;
 pub mod learn;
 mod lore;
 mod preset;
@@ -17,7 +18,7 @@ mod side;
 mod start;
 mod talk;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -54,6 +55,11 @@ const TALK: [f32; 2] = [470.0, 330.0];
 const SHARE: f32 = 0.36;
 /// The widest all of it gets.
 const WIDEST: f32 = 1560.0;
+/// How wide a card is at most: a text on it is as wide as anybody likes to read one, and nothing is beside it. The
+/// conversation has the rest, up to the same.
+const CARD: f32 = 816.0;
+const CARD_SHARE: f32 = 0.54;
+const TALK_TO_CARD: f32 = 744.0;
 /// With less room than this there is only one of the two, and a switch over it.
 const BOTH: f32 = 860.0;
 const SWITCH: f32 = 46.0;
@@ -104,6 +110,8 @@ pub struct Cocreator {
     choices: HashMap<String, Side>,
     /// What another press does for good.
     armed: Option<Armed>,
+    /// The card is being saved, and opened in the Studio after that.
+    leaves: Option<u64>,
     /// What is written to the Co-Creator, and what was left in the other sessions, there and on the side.
     said: TextEdit,
     left: HashMap<Arc<str>, [TextEdit; 2]>,
@@ -130,6 +138,8 @@ pub struct Cocreator {
     tag: TextEdit,
     /// How wide the conversation was drawn.
     width: Cell<f32>,
+    /// What the texts of the draft look like, by their places, and what each said when it was read.
+    shades: RefCell<HashMap<Box<str>, (u64, field::Shades)>>,
 }
 
 /// What another press does.
@@ -278,9 +288,7 @@ impl App {
         let Some(session) = session else { return };
         // Until the engine has heard that somebody left, there still is one.
         self.cocreator.here |= self.heard(self.cocreator.came);
-        if self.heard(self.cocreator.sent) {
-            self.follow_draft(&session);
-        }
+        self.follow_draft(&session, self.heard(self.cocreator.sent));
         self.follow_pen(&session);
         self.come_to_change(&session);
         self.tend_bench(&session);
@@ -374,12 +382,17 @@ impl Ground {
             let card = all - talk - bench - 2.0 * NEAR;
             return Self { side: side + (width - all) / 2.0, talk, card, bench, gap: NEAR, above: ABOVE };
         }
+        if kind == Kind::Card {
+            let both = (width - BETWEEN).min(CARD + TALK_TO_CARD);
+            let card = (both * CARD_SHARE).min(CARD);
+            let (talk, side) = (both - card, side + (width - BETWEEN - both) / 2.0);
+            return Self { side, talk, card, bench: 0.0, gap: BETWEEN, above: ABOVE };
+        }
         let all = width.min(WIDEST);
         let talk = (all * SHARE).clamp(TALK[1], TALK[0]);
-        let gap = if kind == Kind::Preset { NEAR } else { BETWEEN };
-        let rest = all - talk - gap;
-        let (card, bench) = if kind == Kind::Preset && front == Front::Bench { (0.0, rest) } else { (rest, 0.0) };
-        Self { side: side + (width - all) / 2.0, talk, card, bench, gap, above: ABOVE }
+        let rest = all - talk - NEAR;
+        let (card, bench) = if front == Front::Bench { (0.0, rest) } else { (rest, 0.0) };
+        Self { side: side + (width - all) / 2.0, talk, card, bench, gap: NEAR, above: ABOVE }
     }
 }
 
@@ -440,10 +453,19 @@ pub fn over(app: &App, tall: f32) -> Vec<El> {
         let (sheet, button) = match app.popup {
             Some(Popup::Learn) => (learn::sheet(app, session, tall), learn::title(session.kind)),
             Some(Popup::Setup) => (setup::sheet(app, session, tall), "Setup"),
-            _ => return start::over(app),
+            Some(Popup::Instructions) => {
+                let sheet = setup::instructions(app, tall);
+                let sheet = popup::beside(sheet, setup::INSTRUCTIONS, Below::Top, Align::Start, 14.0);
+                return popup::beneath(app).into_iter().chain([sheet]).collect();
+            }
+            Some(Popup::SaveFirst) => {
+                let sheet = keep::save_first(session, &app.look.theme);
+                return popup::beneath(app).into_iter().chain([sheet]).collect();
+            }
+            _ => return start::over(app, tall),
         };
         let sheet = popup::beside(sheet, button, Below::Bottom, Align::End, 12.0);
         return popup::beneath(app).into_iter().chain([sheet]).collect();
     }
-    start::over(app)
+    start::over(app, tall)
 }

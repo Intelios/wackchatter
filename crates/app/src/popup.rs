@@ -49,8 +49,12 @@ pub enum Popup {
     Learn,
     /// How it works, in this session and in all of them.
     Setup,
+    /// What the Co-Creators are told about how to work.
+    Instructions,
     /// How something should get onto a card that has none of it.
     Blank(&'static str),
+    /// Whether to save a card before it is opened in the Studio, or from there in the Co-Creator.
+    SaveFirst,
     /// Which character the Arena compares models on: beside each other, or in a stage of a new tournament.
     ArenaCard(Option<usize>),
 }

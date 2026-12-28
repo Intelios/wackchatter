@@ -102,6 +102,20 @@ pub fn changes(app: &mut App) {
     app.popup = Some(Popup::Island(Pane::Changes));
 }
 
+/// Shows every card, and one of them isn't saved yet.
+pub fn waiting(app: &mut App) {
+    let change = Command::Studio(Craft::Edit(Edit::Text("personality", "Patient. Exact.".into())));
+    let look = Command::Studio(Craft::Open(Some(ARCHIVIST.into())));
+    show(app, None, vec![look, change, Command::Studio(Craft::Open(None))]);
+    app.show(app.view.clone());
+}
+
+/// Asks what to do with the changes before somebody goes on in the Co-Creator.
+pub fn handing(app: &mut App) {
+    section(app, Section::Definition);
+    app.popup = Some(Popup::SaveFirst);
+}
+
 /// Shows a card beside the settings.
 pub fn settings(app: &mut App) {
     section(app, Section::Metadata);

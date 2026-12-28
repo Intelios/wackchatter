@@ -38,6 +38,8 @@ pub enum Error {
     IntoItself(String),
     /// Nothing of this can be the name of a file.
     NoName(String),
+    /// Somebody took the card away while it was worked on.
+    Gone,
     NotAChat(NotAChat),
     /// Not one this app can show.
     NotAPicture(PathBuf),
@@ -83,6 +85,7 @@ impl std::fmt::Display for Error {
             Self::Taken { what, name } => write!(f, "There is a {what} called “{name}” already."),
             Self::IntoItself(name) => write!(f, "“{name}” can't go into itself."),
             Self::NoName(name) => write!(f, "“{name}” can't be the name of a file."),
+            Self::Gone => f.write_str("This card isn't in your library any more."),
             Self::NotAChat(why) => why.fmt(f),
             Self::NotAPicture(path) => {
                 write!(f, "{} isn't a picture this app can show.", path.file_name().unwrap_or_default().display())

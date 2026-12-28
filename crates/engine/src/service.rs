@@ -931,7 +931,7 @@ impl Service {
             self.show_desk();
         }
         self.save_books();
-        self.save_craft(false);
+        self.keep_craft();
         let Some(stock) = &mut self.stock else { return };
         let now = now();
         let tried = self.open.iter_mut().filter(|open| !open.is_saved());
@@ -952,7 +952,6 @@ impl Service {
         self.stop_bouts(|_| true);
         self.close_sessions();
         (self.sketched, self.studied) = (None, None);
-        self.save_craft(true);
         self.save();
         self.crafting.put_away();
         self.floor.put_away();

@@ -433,12 +433,12 @@ fn a_card() -> Vec<Turn> {
         ),
         turn(
             "Two more ways in: a storm, and the day the ferry stops coming.",
-            vec![vec![write("alternate_greeting", prose(5, 14)), write("alternate_greeting", prose(6, 15))]],
+            vec![vec![write("greeting", prose(5, 14)), write("greeting", prose(6, 15))]],
         ),
         turn(
             "The ferry one first. And tags.",
             vec![vec![
-                ("move_greeting", json!({ "number": 2, "to": 1 })),
+                ("move_greeting", json!({ "number": 3, "to": 2 })),
                 write("tags", "lighthouse, slow burn, sea, melancholy".into()),
             ]],
         ),

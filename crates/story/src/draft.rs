@@ -14,7 +14,7 @@ mod preset;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-pub use card::TEXTS;
+pub use card::{TEXTS, Update};
 pub use changes::{Changes, DEPTH, Part, Prompt};
 pub use lore::Entry;
 pub use merge::{Clash, Side};
@@ -78,6 +78,19 @@ impl Draft {
 
     fn put(&mut self, place: impl Into<String>, value: impl Into<Value>) {
         self.make(&Change { place: place.into(), before: Value::Null, after: value.into() });
+    }
+
+    /// Takes in every place of `other` that isn't there.
+    pub fn fill_in(&mut self, other: &Self) {
+        for (place, value) in &other.0 {
+            if !self.0.contains_key(place) {
+                self.0.insert(place.clone(), value.clone());
+            }
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 
     /// The same without every place that isn't `shown`.
@@ -148,7 +161,8 @@ impl Draft {
 /// What stands in a place once this is put there. A list that nothing is left on isn't there, or a
 /// card that got its first greeting and lost it again would count as changed.
 fn settled(place: &str, value: Value) -> Value {
-    let is_list = place == "tags" || place.ends_with("/keys") || LISTS.iter().any(|(list, _)| *list == place);
+    let is_list =
+        ["tags", "source"].contains(&place) || place.ends_with("/keys") || LISTS.iter().any(|(list, _)| *list == place);
     if is_list && value.as_array().is_some_and(Vec::is_empty) { Value::Null } else { value }
 }
 

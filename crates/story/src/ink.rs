@@ -4,6 +4,7 @@
 use std::ops::Range;
 
 use crate::dialogue::speech;
+use crate::markdown::{Mark, marks};
 
 /// What a part of a draft is. Where two meet, the later one here wins.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -79,6 +80,51 @@ pub fn ink(text: &str) -> Vec<(Range<usize>, Ink)> {
     parts
 }
 
+/// How a part of a finished text looks where it is written.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Shade {
+    pub ink: Option<Ink>,
+    pub strong: bool,
+    pub slanted: bool,
+}
+
+/// The parts of a finished text that look like something, in order and never overlapping: what a chat
+/// makes of it, with the marks that say so still there.
+pub fn shades(text: &str) -> Vec<(Range<usize>, Shade)> {
+    let mut shades = vec![Shade::default(); text.len()];
+    let mut code = Vec::new();
+    for (range, mark) in marks(text) {
+        for shade in &mut shades[range.clone()] {
+            match mark {
+                Mark::Emphasis => (shade.slanted, shade.ink) = (true, shade.ink.max(Some(Ink::Act))),
+                Mark::Strong | Mark::Heading => shade.strong = true,
+                Mark::Code => *shade = Shade { ink: Some(Ink::Code), ..Shade::default() },
+            }
+        }
+        if mark == Mark::Code {
+            code.push(range);
+        }
+    }
+    let paint = |shades: &mut [Shade], range: Range<usize>, ink| {
+        shades[range].iter_mut().for_each(|shade| shade.ink = shade.ink.max(Some(ink)));
+    };
+    code.sort_by_key(|range| range.start);
+    for quote in speech(text, &code) {
+        paint(&mut shades, quote, Ink::Say);
+    }
+    for (range, _) in ink(text).into_iter().filter(|(_, ink)| *ink == Ink::Macro) {
+        paint(&mut shades, range, Ink::Macro);
+    }
+    let mut parts: Vec<(Range<usize>, Shade)> = Vec::new();
+    for (at, shade) in shades.into_iter().enumerate().filter(|(_, shade)| *shade != Shade::default()) {
+        match parts.last_mut() {
+            Some((range, last)) if range.end == at && *last == shade => range.end += 1,
+            _ => parts.push((at..at + 1, shade)),
+        }
+    }
+    parts
+}
+
 /// Where there is code: between backticks on a line, and whole lines between two fences. Good
 /// enough while somebody types; `markdown` reads what was sent. Also whether the last fence is still
 /// open.
@@ -143,6 +189,42 @@ mod tests {
         assert_eq!(inks("see /hide"), []);
         assert_eq!(inks("```\n\"a\" *b*\n```\n*c*"), [("```\n\"a\" *b*\n```\n", Code), ("*c*", Act)]);
         assert_eq!(inks(""), []);
+    }
+
+    #[test]
+    fn a_finished_text_looks_as_a_chat_would_show_it() {
+        let seen = |text: &str| -> Vec<(String, String)> {
+            let look = |shade: Shade| {
+                let ink = shade.ink.map_or_else(String::new, |ink| format!("{ink:?}"));
+                [ink.as_str(), if shade.strong { "bold" } else { "" }, if shade.slanted { "slanted" } else { "" }]
+                    .into_iter()
+                    .filter(|word| !word.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
+            shades(text).into_iter().map(|(at, shade)| (text[at].to_owned(), look(shade))).collect()
+        };
+        let is = |text: &str, all: &[(&str, &str)]| {
+            let all: Vec<_> = all.iter().map(|(words, look)| ((*words).to_owned(), (*look).to_owned())).collect();
+            assert_eq!(seen(text), all, "{text}");
+        };
+        is("*She waves.* \"Hello,\" she said.", &[("*She waves.*", "Act slanted"), ("\"Hello,\"", "Say")]);
+        is(
+            "*he said “no” to {{user}}*",
+            &[
+                ("*he said ", "Act slanted"),
+                ("“no”", "Say slanted"),
+                (" to ", "Act slanted"),
+                ("{{user}}", "Macro slanted"),
+                ("*", "Act slanted"),
+            ],
+        );
+        is("**Age:** 51\n* ink\n* wax", &[("**Age:**", "bold")]);
+        is("5 * 3 and *not closed", &[]);
+        is("## Manner\nDry. é *ü*", &[("## Manner", "bold"), ("*ü*", "Act slanted")]);
+        is("one\r\n\r\n*two\r\nlines*", &[("*two\r\nlines*", "Act slanted")]);
+        is("`\"x\"` \"y\"", &[("`\"x\"`", "Code"), ("\"y\"", "Say")]);
+        is("", &[]);
     }
 
     #[test]

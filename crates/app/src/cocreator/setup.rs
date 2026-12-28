@@ -1,5 +1,5 @@
 //! How the Co-Creators work: which samplers they write with, what they are told, and which models
-//! they are.
+//! they are. What they are told has a sheet of its own as well, with room to write in.
 
 use rune::{Color, El, TextEdit, Tx, col, el, row, text};
 use serde_json::Value;
@@ -17,6 +17,11 @@ use crate::popup::{self, Popup};
 use crate::theme::{Theme, body, display};
 
 const WIDTH: f32 = 440.0;
+/// How wide the sheet is that only has the instructions, and how tall they get beside everything else.
+const ROOMY: f32 = 660.0;
+const LOW: f32 = 210.0;
+/// The buttons that open it, on the page of sessions and in one.
+pub const INSTRUCTIONS: &str = "instructions";
 
 #[derive(Default)]
 pub struct State {
@@ -28,6 +33,8 @@ pub struct State {
     texts: [TextEdit; 3],
     /// The last of them is on screen, and not the one before.
     analyses: bool,
+    /// Which of the two is told, where no session says so.
+    kind: Kind,
 }
 
 /// Whose words are changed.
@@ -62,13 +69,38 @@ impl App {
             self.popup = None;
             return;
         }
-        let Some(session) = self.session().cloned() else { return };
-        let workshop = &self.view.desk.workshop;
-        let all = told(self, session.kind).text.clone();
-        let own = session.set.get("instructions").and_then(Value::as_str);
-        let texts = [own.unwrap_or(&all), &all, &workshop.analysis.text].map(TextEdit::new);
-        self.cocreator.setup = State { own: own.is_some(), texts, ..State::default() };
-        self.popup = Some(Popup::Setup);
+        if let Some(kind) = self.session().map(|session| session.kind) {
+            self.read_instructions(kind);
+            self.popup = Some(Popup::Setup);
+        }
+    }
+
+    /// Opens what they are told: the one of this session, or whichever is listed.
+    pub fn open_instructions(&mut self, tx: &mut Tx) {
+        if self.popup == Some(Popup::Instructions) {
+            self.popup = None;
+            return;
+        }
+        let kind = self.session().map(|session| session.kind).or(self.cocreator.only);
+        self.read_instructions(kind.unwrap_or_default());
+        // Whoever gave this session words of its own sees those.
+        self.cocreator.setup.all = !self.cocreator.setup.own;
+        self.popup = Some(Popup::Instructions);
+        tx.focus_when_shown(if self.cocreator.setup.all { Of::All } else { Of::Session }.key(), false);
+    }
+
+    /// Has the fields say what holds now.
+    fn read_instructions(&mut self, kind: Kind) {
+        let all = told(self, kind).text.clone();
+        let session = self.session().cloned();
+        let own = session.as_ref().and_then(|session| session.set.get("instructions")?.as_str());
+        let texts = [own.unwrap_or(&all), &all, &self.view.desk.workshop.analysis.text].map(TextEdit::new);
+        self.cocreator.setup = State { own: own.is_some(), texts, kind, ..State::default() };
+    }
+
+    /// Whom the instructions on screen are for.
+    fn instructed(&self) -> Kind {
+        self.session().map_or(self.cocreator.setup.kind, |session| session.kind)
     }
 
     fn set_up(&self, place: &str, value: Value) {
@@ -77,7 +109,7 @@ impl App {
 
     /// Has what is typed there be so from the next message on.
     fn instruct(&mut self, of: Of) {
-        let Some(kind) = self.session().map(|session| session.kind) else { return };
+        let kind = self.instructed();
         let text = self.cocreator.setup.texts[of as usize].text.trim().to_owned();
         let text = if text.is_empty() { Value::Null } else { text.into() };
         match of {
@@ -89,7 +121,7 @@ impl App {
 
     /// Goes back to the words the app came with. What somebody wrote for 3.x would come up again.
     fn uninstruct(&mut self, of: Of) {
-        let Some(kind) = self.session().map(|session| session.kind) else { return };
+        let kind = self.instructed();
         match of {
             Of::Session => {}
             Of::All => {
@@ -148,6 +180,62 @@ pub fn sheet(app: &App, session: &Session, tall: f32) -> El {
     popup::sheet(theme, WIDTH, 0.0).py(15.0).gap(14.0).role("dialog").label_static("Setup").child(head).child(page)
 }
 
+/// Only what they are told, with room to read it and to write something else.
+pub fn instructions(app: &App, tall: f32) -> El {
+    let theme = &app.look.theme;
+    let state = &app.cocreator.setup;
+    let session = app.session();
+    let kind = app.instructed();
+    let name = text("Instructions").font(display(20.0, 750.0)).color(theme.text).nowrap();
+    let which = if session.is_some() {
+        let sides = [("Every session", state.all), ("Only this one", !state.all)];
+        Some(few("Which sessions this is about", sides, theme, |app, n, _| app.cocreator.setup.all = n == 0))
+    } else {
+        // A page that lists only one kind is about that one.
+        app.cocreator.only.is_none().then(|| {
+            let sides = [("Characters", kind == Kind::Card), ("Presets", kind == Kind::Preset)];
+            few("Which Co-Creator", sides, theme, |app, n, _| {
+                app.read_instructions([Kind::Card, Kind::Preset][n]);
+                app.cocreator.setup.all = true;
+            })
+        })
+    };
+    let head = row().w_full().min_h(32.0).items_center().justify_between().child(name).children(which);
+    let about = match kind {
+        Kind::Card => {
+            "How the Co-Creator goes about your characters. Put in what you like: tone, length, formatting, what to \
+             avoid. How to work on a card is told to it separately, so nothing here can break that."
+        }
+        Kind::Preset => {
+            "What the Co-Creator should know about how you like your presets. How to work on one is told to it \
+             separately, so nothing here can break that."
+        }
+    };
+    let all = state.all || session.is_none();
+    let stands = session.and_then(|session| session.set.get("instructions")?.as_str());
+    let tallest = (tall * 0.52).clamp(180.0, 520.0);
+    let words = if all {
+        let told = told(app, kind);
+        writes(app, Of::All, &told.text, Some(told), tallest)
+    } else {
+        writes(app, Of::Session, stands.unwrap_or(&told(app, kind).text), None, tallest)
+    };
+    let begun = session.is_some_and(|session| !session.talk.is_empty());
+    let note = if begun {
+        Some("With other instructions, the model reads all of this conversation anew once.")
+    } else {
+        (all && session.is_none()).then_some("They count from the next message on, in every session without its own.")
+    };
+    let sheet = popup::sheet(theme, ROOMY.min(app.window.get() - 32.0), 22.0).gap(14.0);
+    sheet
+        .role("dialog")
+        .label_static("Instructions")
+        .child(head)
+        .child(hint(about, theme))
+        .child(words)
+        .children(note.map(|note| hint(note, theme)))
+}
+
 /// The preset whose samplers it writes with, to be picked.
 fn samplers(app: &App, session: &Session, all: bool) -> El {
     let theme = &app.look.theme;
@@ -201,7 +289,7 @@ fn this(app: &App, session: &Session) -> Vec<El> {
         }
     });
     let stands = session.set.get("instructions").and_then(Value::as_str).unwrap_or_default();
-    let words = state.own.then(|| writes(app, Of::Session, stands, None));
+    let words = state.own.then(|| writes(app, Of::Session, stands, None, LOW));
     let note = (state.own && !session.talk.is_empty())
         .then(|| hint("With other instructions, the model reads all of this conversation anew once.", theme));
     vec![samplers(app, session, false), col().w_full().gap(8.0).child(own).children(words).children(note)]
@@ -243,7 +331,7 @@ fn every(app: &App, session: &Session) -> Vec<El> {
         few("Which instructions", sides, theme, |app, n, _| app.cocreator.setup.analyses = n == 1)
     });
     let head = row().w_full().items_center().justify_between().child(label).children(which);
-    let words = col().w_full().gap(8.0).child(head).child(writes(app, of, &told.text, Some(told)));
+    let words = col().w_full().gap(8.0).child(head).child(writes(app, of, &told.text, Some(told), LOW));
     let models = col().w_full().gap(8.0).child(text("Models").font(body(13.0, 500.0)).color(theme.muted)).child(models);
     vec![models, samplers(app, session, true), shows, words]
 }
@@ -276,7 +364,7 @@ fn model(job: Job, name: &str, theme: &Theme) -> El {
 }
 
 /// Words for a model, to be read and changed. `stands` is what holds now.
-fn writes(app: &App, of: Of, stands: &str, told: Option<&Told>) -> El {
+fn writes(app: &App, of: Of, stands: &str, told: Option<&Told>, tallest: f32) -> El {
     let theme = &app.look.theme;
     let edit = &app.cocreator.setup.texts[of as usize];
     let hint = match of {
@@ -291,7 +379,7 @@ fn writes(app: &App, of: Of, stands: &str, told: Option<&Told>) -> El {
         .no_focus_ring()
         .spellcheck(false)
         .on_edit(move |app: &mut App| &mut app.cocreator.setup.texts[of as usize]);
-    let field = scrolls(col().key(format!("scrolls {}", of.key())).w_full().max_h(210.0).child(field), theme);
+    let field = scrolls(col().key(format!("scrolls {}", of.key())).w_full().max_h(tallest).child(field), theme);
     let field = col().w_full().radius(12.0).fill(theme.raised).border(1.0, theme.line).clip_rounded(12.0).child(field);
     let field = field.focus_within_ring(1.0, -1.0, theme.accent_line);
     let is_new = edit.text.trim() != stands.trim();

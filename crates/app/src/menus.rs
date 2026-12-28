@@ -23,6 +23,7 @@ fn items() -> Vec<MenuItem<App>> {
     vec![
         item("Settings…", "cmd+comma", |app, tx| app.open_tool(Some(Tool::Settings), tx)),
         item("New Chat", "cmd+n", App::new_chat).menu("File"),
+        item("Save", "cmd+s", |app, _| app.save_what_is_open()).menu("File"),
         item("Home", "cmd+shift+h", App::go_home).menu("File"),
         item("Search Everything…", "cmd+k", |app, tx| app.turn_search(tx)).menu("File"),
         MenuItem::separator().menu("File"),

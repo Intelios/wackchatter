@@ -122,7 +122,7 @@ pub fn view(app: &App, session: &Arc<Session>, ground: Ground) -> El {
             let line = el().w(1.0).h_full().fill(theme.character.at(0.8, 0.14, 0.12));
             let open = open(app, session);
             let blocks = blocks(session, open.map(|open| open.id), &changes, theme).w(list);
-            let inside = inside(app, session, open, &changes, ground.card - list - 1.0);
+            let inside = inside(app, session, open, &changes);
             panel.child(blocks).child(line).child(inside)
         }
     };
@@ -230,11 +230,11 @@ fn short(tokens: usize) -> String {
 }
 
 /// The open block, and what else is changed under it.
-fn inside(app: &App, session: &Arc<Session>, open: Option<Prompt<'_>>, changes: &Changes, width: f32) -> El {
+fn inside(app: &App, session: &Arc<Session>, open: Option<Prompt<'_>>, changes: &Changes) -> El {
     let theme = &app.look.theme;
     let whole = col().grow(1.0).min_w(0.0).h_full();
     let words = match open {
-        Some(prompt) => one(app, session, prompt, changes, width - 2.0 * PAD),
+        Some(prompt) => one(app, session, prompt, changes),
         None => col(),
     };
     let page = col().w_full().grow(1.0).min_h(0.0).pt(20.0).px(PAD).pb(PAD);
@@ -243,7 +243,7 @@ fn inside(app: &App, session: &Arc<Session>, open: Option<Prompt<'_>>, changes: 
 }
 
 /// A block: its name, how it is sent, and what it says.
-fn one(app: &App, session: &Arc<Session>, prompt: Prompt<'_>, changes: &Changes, width: f32) -> El {
+fn one(app: &App, session: &Arc<Session>, prompt: Prompt<'_>, changes: &Changes) -> El {
     let theme = &app.look.theme;
     let place = |part: &str| format!("prompt/{}/{part}", prompt.id);
     let name = if prompt.is_built_in() {
@@ -292,7 +292,7 @@ fn one(app: &App, session: &Arc<Session>, prompt: Prompt<'_>, changes: &Changes,
     let lit = session.marks.iter().find(|lit| *lit.place == *content);
     let shows = lit.is_some_and(|lit| !lit.is_new() && lit.bits.iter().any(|(bit, _)| *bit == Bit::Gone));
     // A block can be a few pages long. What can be done about a change to it stands where it is seen.
-    let marks = field::marks(app, &touched, &content, if shows { See::Beside } else { See::No }, width);
+    let marks = field::marks(app, &touched, &content, if shows { See::Sign } else { See::No });
     // What was changed earlier than by the last reply is put back as a whole.
     let back = (marks.is_none() && changes.has(prompt.id) && !is_written).then(|| {
         let work = putting_back(session, prompt.name, &Part::Prompt(prompt.id.to_owned()));

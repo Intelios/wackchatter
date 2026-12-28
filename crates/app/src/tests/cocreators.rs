@@ -67,12 +67,18 @@ impl Real {
         self.until_session(|session| session.live.is_none())
     }
 
-    /// Writes something else in a field, wherever on the card it is.
-    fn rewrite(&mut self, field: &str, text: &str) {
+    /// Scrolls the card to something on it.
+    fn bring(&mut self, field: &str) {
         let elements = self.window.elements();
-        let top = elements.iter().find(|one| one.path.ends_with(field)).expect("a field").rect[1];
+        let ends = field.replace('/', "%2F");
+        let top = elements.iter().find(|one| one.path.ends_with(&ends)).expect("a field").rect[1];
         self.window.wheel_xy(1000.0, 500.0, 0.0, 300.0 - top);
         self.draw(60);
+    }
+
+    /// Writes something else in a field, wherever on the card it is.
+    fn rewrite(&mut self, field: &str, text: &str) {
+        self.bring(field);
         self.retype(field, text);
     }
 
@@ -370,4 +376,152 @@ fn home_leads_to_the_co_creators_and_the_island_says_what_goes_on_there() {
     real.draw(2);
     real.key(Key::Enter, false);
     real.until_session(|session| session.id == id);
+}
+
+#[test]
+fn a_changelog_is_written_by_both_of_them() {
+    let mut real = Real::about(Some(MIRA));
+    let updates = |card: &Card| card.data().get("updates").and_then(Value::as_array).cloned().unwrap_or_default();
+    assert!(updates(&real.card()).is_empty());
+    real.writes("Note down that the lamp is out.");
+    let session = real.answers("write_update", &json!({ "label": "1.1", "text": "The lamp is out." }), "Noted.");
+    assert_eq!(session.changes, 1);
+    let first = session.draft.list("updates")[0].to_owned();
+    assert_eq!(real.reads(&format!("field update/{first}/text")), "The lamp is out.");
+
+    // Somebody adds one of their own, for today and on top, and changes what the other is called.
+    real.bring("new update");
+    real.window.click("new update");
+    let session = real.until_session(|session| session.draft.list("updates").len() == 2);
+    let second = session.draft.list("updates")[0].to_owned();
+    real.type_in("The gate sticks.");
+    real.rewrite(&format!("field update/{first}/label"), "1.2");
+    real.until_session(|session| {
+        let label = session.draft.text(&format!("update/{first}/label")) == "1.2";
+        label && session.draft.text(&format!("update/{second}/text")) == "The gate sticks."
+    });
+    real.does(|app, _| app.save_what_is_open());
+    real.until_session(|session| session.saved);
+    let all = updates(&real.card());
+    let today = real.window.state.dates.borrow().stamp();
+    assert_eq!(
+        all,
+        [json!({ "label": today, "text": "The gate sticks." }), json!({ "label": "1.2", "text": "The lamp is out." }),]
+    );
+
+    // It goes again after two presses, and what the card says about itself is written the same way.
+    real.press(&format!("part update/{second}"), "Delete this update");
+    assert_eq!(on_screen(&real.window.state).unwrap().draft.list("updates").len(), 2, "the first press only asks");
+    real.press(&format!("part update/{second}"), "Click again to delete this update");
+    real.until_session(|session| session.draft.list("updates").len() == 1);
+    assert!(real.says("Details"), "her card says which version it is");
+    real.rewrite("field creator", "Sam");
+    real.rewrite("field source", "a dream, a map");
+    real.until_session(|session| session.draft.list("source").len() == 2);
+    real.key(Key::Command('s'), true);
+    real.until_session(|session| session.changes == 0);
+    let card = real.card();
+    assert_eq!((updates(&card).len(), card.text("creator")), (1, "Sam"));
+    assert_eq!(card.texts("source").collect::<Vec<_>>(), ["a dream", "a map"]);
+}
+
+#[test]
+fn whatever_is_new_is_written_in_at_once() {
+    let mut real = Real::about(Some(MIRA));
+    for (button, says) in [("another greeting", "Come in."), ("blank entries", "The gate")] {
+        real.bring(button);
+        real.window.click(button);
+        real.draw(20);
+        if real.there("button", "Write it yourself") {
+            real.window.click_by_role("button", "Write it yourself");
+        }
+        real.draw(30);
+        real.type_in(says);
+    }
+    let session = real.until_session(|session| session.draft.list("entries").len() == 1);
+    let (greeting, entry) = (session.draft.list("greetings")[1], session.draft.list("entries")[0]);
+    let says = |place: String| session.draft.text(&place).to_owned();
+    assert_eq!(says(format!("greeting/{greeting}")), "Come in.");
+    assert_eq!(says(format!("entry/{entry}/name")), "The gate");
+}
+
+#[test]
+fn a_greeting_has_the_number_the_model_calls_it_by() {
+    let mut real = Real::about(Some(MIRA));
+    let first = real.card().text("first_mes").to_owned();
+    real.writes("Another way in.");
+    let session =
+        real.answers("write_field", &json!({ "field": "greeting", "text": "Come in." }), "Greeting 3 is new.");
+    let ids = session.draft.list("greetings");
+    assert_eq!(ids.len(), 2, "there was one beside the first message");
+    assert!(
+        real.there("tab", "Greeting 3, changed") || real.there("tab", "Greeting 3"),
+        "{:?}",
+        real.window.elements()
+    );
+
+    real.writes("Shorter.");
+    let edit = json!({ "field": "greeting", "number": 1, "text": "Oh." });
+    let session = real.answers("write_field", &edit, "Greeting 1 is shorter.");
+    assert_eq!((session.draft.text("first_mes"), first == "Oh."), ("Oh.", false));
+}
+
+#[test]
+fn a_card_goes_on_in_the_studio() {
+    let mut real = Real::about(Some(MIRA));
+    real.rewrite("field personality", "Patient.");
+    real.until_session(|session| session.changes == 1);
+    real.window.click("to the studio");
+    real.draw(20);
+    assert!(real.there("button", "Open without them"), "it asks what becomes of the change");
+    real.window.click_by_role("button", "Save and open");
+    real.until(|app| app.is_crafting() && app.crafted().is_some());
+    real.draw(30);
+    let open = real.window.state.crafted().unwrap();
+    assert_eq!((open.work.text("personality"), open.since.len()), ("Patient.", 0));
+
+    // A card nobody has saved yet has nowhere to go before it is.
+    let mut real = Real::about(None);
+    assert!(!real.there("button", "Open in Studio"));
+    real.writes("Somebody who rows.");
+    real.answers("write_field", &json!({ "field": "name", "text": "Tobias" }), "There he is.");
+    real.window.click("to the studio");
+    real.draw(20);
+    assert!(!real.there("button", "Open without them"));
+    real.window.click_by_role("button", "Save and open");
+    real.until(|app| app.crafted().is_some_and(|open| *open.card == *"Tobias.png"));
+}
+
+#[test]
+fn somebody_writes_instructions_of_their_own() {
+    let mut real = Real::sitting(|app, tx| app.create_card(Some(MIRA.into()), tx));
+    real.does(App::back_to_sessions);
+    real.until(|app| app.is_creating() && app.session().is_none());
+    real.draw(30);
+    // Right on the page where sessions begin.
+    real.window.click_by_role("button", "Instructions");
+    real.draw(30);
+    real.retype("instructions of all sessions", "Short cards. Never a tragic past.");
+    real.window.click_by_role("button", "Apply");
+    real.until(|app| app.view.desk.workshop.card.own);
+    real.key(Key::Escape, false);
+    real.does(|app, tx| app.create_card(Some(MIRA.into()), tx));
+    real.until(|app| on_screen(app).is_some());
+    real.draw(30);
+
+    real.writes("Go on.");
+    let mut asked = real.home.provider.asked();
+    let sent = asked.body.to_string();
+    asked.say("Yes.");
+    asked.end("stop");
+    assert!(sent.contains("Never a tragic past.") && sent.contains("write_field"), "and how to work is still in there");
+    assert!(!sent.contains("character-card design partner"));
+    real.until_session(|session| session.live.is_none());
+
+    // It is under the message as well, where one session can have others.
+    real.window.click_by_role("button", "Instructions");
+    real.draw(30);
+    assert_eq!(real.reads("instructions of all sessions"), "Short cards. Never a tragic past.");
+    real.window.click_by_role("button", "Back to the built-in ones");
+    real.until(|app| !app.view.desk.workshop.card.own);
 }

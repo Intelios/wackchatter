@@ -12,7 +12,8 @@ use super::{Draft, in_both, reordered};
 use crate::passage;
 
 /// The lists of things that have parts of their own, and what the place of a part begins with.
-pub(super) const LISTS: [(&str, &str); 3] = [("greetings", "greeting"), ("entries", "entry"), ("prompts", "prompt")];
+pub(super) const LISTS: [(&str, &str); 4] =
+    [("greetings", "greeting"), ("entries", "entry"), ("prompts", "prompt"), ("updates", "update")];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Side {
@@ -53,15 +54,23 @@ impl Draft {
     /// The draft of a file, with everything in it by the name it has in `self`, which is how it was
     /// when it was last the same. `names` are those the file has another name for.
     ///
-    /// Greetings have no names in a file, only an order, so they are known by what they say.
+    /// Greetings and updates have no names in a file, only an order, so they are known by what they say.
     #[must_use]
     pub fn named_alike(&self, file: &Self, names: &BTreeMap<String, String>) -> Self {
         let entries = file.renamed("entries", "entry", |id| names.get(id).map_or(id, |name| name).to_owned());
-        let says = |draft: &Self| -> Vec<Value> {
-            draft.list("greetings").iter().map(|id| draft.get(&format!("greeting/{id}")).clone()).collect()
-        };
-        let (was, is) = (says(self), says(file));
-        let (known, numbers) = (self.list("greetings"), file.list("greetings"));
+        let entries =
+            self.alike(entries, "greetings", "greeting", |draft, id| draft.get(&format!("greeting/{id}")).clone());
+        self.alike(entries, "updates", "update", |draft, id| {
+            let update = draft.update(id);
+            Value::from(vec![update.label, update.text])
+        })
+    }
+
+    /// `file` with the names the things on this list have here.
+    fn alike(&self, file: Self, list: &str, kind: &str, says: impl Fn(&Self, &str) -> Value) -> Self {
+        let all = |draft: &Self| -> Vec<Value> { draft.list(list).iter().map(|id| says(draft, id)).collect() };
+        let (was, is) = (all(self), all(&file));
+        let (known, numbers) = (self.list(list), file.list(list));
         let mut called: HashMap<&str, String> = HashMap::new();
         // Between two that are the same on both sides, the others are paired in order.
         let (mut a, mut b) = (0, 0);
@@ -82,8 +91,7 @@ impl Draft {
         }
         pair(known.len(), numbers.len(), &mut a, &mut b);
         let mut free = (1..).map(|number| format!("there-{number}")).filter(|name| !known.contains(&&**name));
-        entries
-            .renamed("greetings", "greeting", |id| called.get(id).cloned().or_else(|| free.next()).unwrap_or_default())
+        file.renamed(list, kind, |id| called.get(id).cloned().or_else(|| free.next()).unwrap_or_default())
     }
 
     /// The same with other names for the things on a list.
@@ -327,5 +335,23 @@ mod tests {
         assert_eq!((named.list("entries"), named.text("entry/new-3/text")), (vec!["0", "new-3"], "Quiet."));
         let (both, clashes) = base.merged(&base, &named, &HashMap::new());
         assert_eq!((both == named, clashes.len()), (true, 0));
+    }
+
+    #[test]
+    fn a_changelog_that_went_on_in_both_has_everything() {
+        let mut card = wren();
+        card = card.with(json!({ "updates": [{ "text": "Made." }] }).as_object().unwrap().clone());
+        let base = Draft::of_card(&card);
+        let here = with(&base, json!({ "updates": ["new-1", "1"], "update/new-1/text": "A dog." }));
+        let theirs = json!({ "updates": [{ "label": "1.1", "text": "A cat." }, { "text": "Made." }] });
+        let there =
+            base.named_alike(&Draft::of_card(&card.with(theirs.as_object().unwrap().clone())), &BTreeMap::new());
+        let (both, clashes) = here.merged(&base, &there, &HashMap::new());
+        assert_eq!(clashes.len(), 0);
+        let mut said: Vec<_> = both.updates().map(|update| update.text).collect();
+        assert_eq!(said.pop(), Some("Made."));
+        said.sort_unstable();
+        assert_eq!(said, ["A cat.", "A dog."]);
+        assert_eq!(both.onto_card(&card).data()["updates"].as_array().unwrap().len(), 3);
     }
 }

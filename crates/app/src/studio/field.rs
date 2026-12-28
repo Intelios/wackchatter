@@ -86,7 +86,8 @@ impl App {
             work.updates().iter().find(|(own, _)| *own == id).map(|(_, update)| update.clone())
         };
         match spot {
-            Spot::Name | Spot::Adding(_) => {}
+            Spot::Name => self.name_card(&typed),
+            Spot::Adding(_) => {}
             Spot::Text(key) => {
                 // Somebody who takes all of it out is about to write something else.
                 self.studio.opened.insert(key);
@@ -107,19 +108,26 @@ impl App {
         }
     }
 
-    /// Gives the card the name that stands in its field. Without one it keeps the one it has.
+    /// Somebody is done with its name. A card without one keeps the last it had.
     pub fn finish_name(&mut self) {
-        if !std::mem::take(&mut self.studio.names) {
+        if self.studio.names.take().is_none() {
             return;
         }
         let Some(name) = self.studio.work.as_ref().map(|work| work.name().to_owned()) else { return };
-        let Some(edit) = self.studio.fields.get_mut(&Spot::Name) else { return };
-        let typed = edit.text.trim().to_owned();
-        if typed.is_empty() || typed == name {
+        if let Some(edit) = self.studio.fields.get_mut(&Spot::Name) {
             refill(edit, name);
-        } else {
-            self.craft(wackchatter_engine::Craft::Rename(typed));
         }
+    }
+
+    fn name_card(&mut self, typed: &str) {
+        let name = typed.trim();
+        if name.is_empty() {
+            return;
+        }
+        if let Some(work) = &mut self.studio.work {
+            std::sync::Arc::make_mut(work).rename(name);
+        }
+        self.craft(wackchatter_engine::Craft::Rename(name.to_owned()));
     }
 
     /// Has a text that says nothing be there, for somebody who means to write it.
@@ -139,7 +147,7 @@ impl App {
     }
 
     /// Takes in the word that was typed at the end of a list.
-    fn add_word(&mut self, list: &'static str) {
+    pub(super) fn add_word(&mut self, list: &'static str) {
         let Some(edit) = self.studio.fields.get_mut(&Spot::Adding(list)) else { return };
         let word = edit.text.trim().to_owned();
         refill(edit, "");
@@ -269,7 +277,8 @@ pub fn short(
         .on_edit_opt(move |app: &mut App| app.craft_field(spot))
 }
 
-/// What the card is called. That is another file as well, so it only counts once somebody leaves it.
+/// What the card is called. While somebody is in it, it says what they typed, and not what is left of
+/// that in a name.
 pub fn name(app: &App) -> El {
     let theme = &app.look.theme;
     let nothing = TextEdit::default();
@@ -277,20 +286,23 @@ pub fn name(app: &App) -> El {
     let font = TextStyle { tracking: -0.6, line_height: 36.0, ..display(30.0, 750.0) };
     short(edit, Spot::Name, font, [58.0, 14.0, 12.0], "Name", theme)
         .label_static("Name")
-        .on_focus_change(
-            |app: &mut App, here: bool, _: &mut Tx| {
-                if here { app.studio.names = true } else { app.finish_name() }
-            },
-        )
+        .on_focus_change(|app: &mut App, here: bool, _: &mut Tx| {
+            if here {
+                app.studio.names = app.studio.work.as_ref().map(|work| work.name().to_owned());
+            } else {
+                app.finish_name();
+            }
+        })
+        .on_input_change(|app: &mut App, _: &mut Tx| app.typed_on_card(Spot::Name))
         .on_submit(|_: &mut App, tx: &mut Tx| tx.blur())
         .on_input_key(|app: &mut App, event: &KeyEvent, _: &mut Tx| {
-            let Some(name) = app.studio.work.as_ref().map(|work| work.name().to_owned()) else { return false };
-            let Some(edit) = app.studio.fields.get_mut(&Spot::Name) else { return false };
-            let undoes = event.key == Key::Escape && edit.text != name;
-            if undoes {
-                refill(edit, name);
-            }
-            undoes
+            let Some(before) = app.studio.names.clone().filter(|_| event.key == Key::Escape) else { return false };
+            let Some(edit) = app.studio.fields.get_mut(&Spot::Name).filter(|edit| edit.text != before) else {
+                return false;
+            };
+            refill(edit, &*before);
+            app.name_card(&before);
+            true
         })
 }
 

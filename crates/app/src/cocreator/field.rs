@@ -1,7 +1,9 @@
 //! A text of the draft where it stands on the card: somebody can write in it, and what the last reply
 //! did to it is lit word by word.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use rune::text::{InlineAlign, InlineBox};
@@ -12,27 +14,25 @@ use rune::{
 use serde_json::Value;
 use wackchatter_engine::Work;
 use wackchatter_engine::cocreator::Kind;
-use wackchatter_engine::session::{Lit, Session, Writing};
-use wackchatter_story::ink::{Ink, ink};
+use wackchatter_engine::session::{DETAILS, Lit, Session, Writing};
+use wackchatter_story::ink::{Ink, Shade, ink, shades};
 use wackchatter_story::lore;
 use wackchatter_story::marks::Bit;
 
 use super::{Armed, Cocreator};
 use crate::app::App;
-use crate::chat::selectable;
+use crate::chat::{Voice, along_letters, selectable};
 use crate::controls::{QUICK, disarms, refill};
 use crate::icons::{self, icon};
-use crate::theme::{Theme, body};
+use crate::theme::{Theme, body, display};
 
 /// What a card's texts are written in.
 pub const PROSE: TextStyle = TextStyle { line_height: 24.8, ..TextStyle::new(15.5, 400.0) };
-/// Beside a text, for what can be done about a change in it, and the room before that.
-const MARGIN: f32 = 118.0;
-const APART: f32 = 26.0;
-/// With less room than this for a text, that goes under it.
-const NARROW: f32 = 380.0;
-/// The widest a text gets.
-const WIDEST: f32 = 720.0;
+/// Around what is on a sheet, and how tall its heading is.
+pub const INSET: [f32; 2] = [22.0, 18.0];
+const HEADING: f32 = 48.0;
+/// With less room than this over a text, what can be done about a change in it has no words.
+const ROOMY: f32 = 520.0;
 /// A text longer than this is folded until somebody reads it, to this many lines.
 const LONG: usize = 1_400;
 const LINES: f32 = 9.0;
@@ -42,11 +42,16 @@ pub fn key(place: &str) -> String {
     format!("field {place}")
 }
 
+/// Whether a place holds words with commas between them.
+fn is_list(place: &str) -> bool {
+    place.ends_with("/keys") || place == "source"
+}
+
 /// What stands at a place, as a field says it.
 fn written(value: &Value, place: &str) -> String {
     match value {
         Value::String(text) => text.clone(),
-        Value::Array(items) if place.ends_with("/keys") => {
+        Value::Array(items) if is_list(place) => {
             let keys: Vec<&str> = items.iter().filter_map(Value::as_str).collect();
             lore::join(&keys)
         }
@@ -56,7 +61,7 @@ fn written(value: &Value, place: &str) -> String {
 
 /// What somebody typed there, as the draft has it. A place that says nothing isn't there.
 fn read(typed: &str, place: &str) -> Value {
-    if place.ends_with("/keys") {
+    if is_list(place) {
         let keys = lore::split(typed);
         return if keys.is_empty() { Value::Null } else { keys.into() };
     }
@@ -80,23 +85,37 @@ fn places(session: &Session) -> Vec<String> {
         "creator_notes",
         "system_prompt",
         "post_history_instructions",
+        "creator",
+        "character_version",
+        "nickname",
+        "source",
     ];
     let greetings = draft.list("greetings").into_iter().map(|id| format!("greeting/{id}"));
     let entries = draft.list("entries").into_iter();
     let entries = entries.flat_map(|id| ["name", "keys", "text"].map(|part| format!("entry/{id}/{part}")));
-    fields.into_iter().map(str::to_owned).chain(greetings).chain(entries).collect()
+    let updates = draft.list("updates").into_iter();
+    let updates = updates.flat_map(|id| ["label", "text"].map(|part| format!("update/{id}/{part}")));
+    fields.into_iter().map(str::to_owned).chain(greetings).chain(entries).chain(updates).collect()
 }
 
 impl App {
-    /// Has the fields say what the draft does.
-    pub(super) fn follow_draft(&mut self, session: &Session) {
+    /// Has the fields say what the draft does, once that has all of what was typed in them (`all`). A place that
+    /// is new has a field at once: it is drawn already, and somebody is about to write in it.
+    pub(super) fn follow_draft(&mut self, session: &Session, all: bool) {
         let places = places(session);
         let fields = &mut self.cocreator.fields;
+        if !all {
+            for place in places.into_iter() {
+                let says = written(session.draft.get(&place), &place);
+                fields.entry(place.into()).or_insert_with(|| TextEdit::new(says));
+            }
+            return;
+        }
         fields.retain(|place, _| places.iter().any(|there| **there == **place));
         for place in places {
             let says = written(session.draft.get(&place), &place);
             match fields.get_mut(&*place) {
-                Some(edit) if place.ends_with("/keys") => {
+                Some(edit) if is_list(&place) => {
                     // A comma that was only just typed has nothing behind it yet.
                     if read(&edit.text, &place) != read(&says, &place) {
                         refill(edit, says);
@@ -185,14 +204,10 @@ pub fn new_ink(theme: &Theme) -> [Color; 2] {
     [theme.character.at(0.93, 0.08, 1.0), theme.character.at(0.8, 0.14, 0.17)]
 }
 
-/// Behind something that is new as a whole.
-pub fn new_ground(theme: &Theme) -> Color {
-    theme.character.at(0.8, 0.14, 0.07)
-}
-
 /// Says that nothing was there before.
 pub fn new_tag(theme: &Theme) -> El {
     row()
+        .key("new")
         .h(20.0)
         .items_center()
         .px(9.0)
@@ -206,11 +221,90 @@ fn lit(range: Range<usize>, theme: &Theme) -> Span {
     Span::new(range.start, range.end).color(ink).bg(behind, 2.0)
 }
 
-/// The colours of a text: its macros, and the words that are new.
-fn colors(says: &str, new: impl Iterator<Item = Range<usize>>, theme: &Theme) -> Vec<Span> {
-    let macros = ink(says).into_iter().filter(|(_, ink)| *ink == Ink::Macro);
-    let macros = macros.map(|(at, _)| Span::new(at.start, at.end).color(theme.accent));
-    macros.chain(new.map(|at| lit(at, theme))).collect()
+/// What the parts of a text look like, as a chat would show them.
+pub type Shades = Rc<[(Range<usize>, Shade)]>;
+
+impl Cocreator {
+    /// How a text looks where it is written. Reading one takes longer than drawing it, and most frames have the
+    /// same ones as the last.
+    fn shaded(&self, name: &str, says: &str) -> Shades {
+        let mut hasher = DefaultHasher::new();
+        says.hash(&mut hasher);
+        let print = hasher.finish();
+        let mut known = self.shades.borrow_mut();
+        if let Some((_, shades)) = known.get(name).filter(|(of, _)| *of == print) {
+            return Rc::clone(shades);
+        }
+        let shades: Shades = shades(says).into();
+        known.insert(name.into(), (print, Rc::clone(&shades)));
+        shades
+    }
+}
+
+/// How a text is coloured, by where it is.
+enum Look {
+    /// What somebody says and does looks as it does in a chat.
+    Prose(Shades, Voice),
+    /// Only the macros in it are special.
+    Plain,
+}
+
+impl Look {
+    /// `name` is what the text is known by. A text that is shown in two ways has two.
+    fn of(app: &App, session: &Session, place: &str, name: &str, says: &str) -> Self {
+        let short = DETAILS.contains(&place)
+            || ["name", "keys", "label"].iter().any(|part| place.rsplit('/').next() == Some(part));
+        if session.kind == Kind::Preset || short {
+            return Self::Plain;
+        }
+        let voice = Voice::new(&session.who.colors.speech, false, &app.look.theme);
+        Self::Prose(app.cocreator.shaded(name, says), voice)
+    }
+
+    /// The colours of `says`, which begins at `from` in the text this is about. The words that are new have
+    /// their ground, and keep whatever else they are.
+    fn spans(&self, says: &str, from: usize, new: impl Iterator<Item = Range<usize>>, theme: &Theme) -> Vec<Span> {
+        let mut spans: Vec<Span> = new.map(|at| lit(at, theme)).collect();
+        let (shades, voice) = match self {
+            Self::Prose(shades, voice) => (shades, voice),
+            Self::Plain => {
+                let macros = ink(says).into_iter().filter(|(_, ink)| *ink == Ink::Macro);
+                spans.extend(macros.map(|(at, _)| Span::new(at.start, at.end).color(theme.accent)));
+                return spans;
+            }
+        };
+        for (range, shade) in shades.iter() {
+            let (start, end) = (range.start.max(from), range.end.min(from + says.len()));
+            if start >= end {
+                continue;
+            }
+            let at = start - from..end - from;
+            let whole = || Span::new(at.start, at.end);
+            if shade.strong || shade.slanted {
+                let set = if shade.strong { whole().weight(650.0) } else { whole() };
+                spans.push(if shade.slanted { set.italic() } else { set });
+            }
+            let color = match shade.ink {
+                Some(Ink::Act) => theme.muted,
+                Some(Ink::Code) => theme.code,
+                Some(Ink::Macro) => theme.accent,
+                Some(Ink::Say) => match voice {
+                    Voice::Plain => continue,
+                    Voice::One(color) => *color,
+                    Voice::Many(colors) => {
+                        let Some(words) = says.get(at.clone()) else { continue };
+                        along_letters(words, colors, |letter, color| {
+                            spans.push(Span::new(at.start + letter.start, at.start + letter.end).color(color));
+                        });
+                        continue;
+                    }
+                },
+                Some(Ink::Command) | None => continue,
+            };
+            spans.push(whole().color(color));
+        }
+        spans
+    }
 }
 
 /// The words of a text that are new. Something new as a whole says so in another way.
@@ -253,7 +347,8 @@ pub fn words(app: &App, session: &Session, place: &str, label: &str, font: TextS
     let theme = &app.look.theme;
     let writing = session.live.as_ref().and_then(|live| live.writing.as_ref());
     if let Some(writing) = writing.filter(|writing| writing.place.as_deref() == Some(place)) {
-        return arriving(app, session.draft.text(place), writing, font);
+        let says = session.draft.text(place);
+        return arriving(app, says, writing, font, &Look::of(app, session, place, place, says));
     }
     let lit = session.marks.iter().find(|lit| *lit.place == *place);
     let state = &app.cocreator;
@@ -263,7 +358,8 @@ pub fn words(app: &App, session: &Session, place: &str, label: &str, font: TextS
     if let Some(lit) = lit.filter(|lit| shows && !lit.edits.is_empty()) {
         let (all, gone, new) = both(lit, session.draft.text(place));
         let first = gone.iter().chain(&new).min_by_key(|at| at.start).cloned();
-        let mut spans = colors(&all, new.into_iter(), theme);
+        let look = Look::of(app, session, place, &format!("both of {place}"), &all);
+        let mut spans = look.spans(&all, 0, new.into_iter(), theme);
         spans.extend(gone.iter().map(|at| Span::new(at.start, at.end).color(theme.faint)));
         let struck = gone.iter().map(|at| (at.start, at.end, Some(theme.danger)));
         let words = rich(all, spans).strikes(struck).span_radius(5.0);
@@ -282,6 +378,7 @@ pub fn words(app: &App, session: &Session, place: &str, label: &str, font: TextS
     }
     let nothing = TextEdit::default();
     let edit = state.fields.get(place).unwrap_or(&nothing);
+    let spans = Look::of(app, session, place, place, &edit.text).spans(&edit.text, 0, news(lit, &edit.text), theme);
     let (at, typed, read): (Arc<str>, Arc<str>, Arc<str>) = (place.into(), place.into(), place.into());
     text_input(edit, font)
         .key(key(place))
@@ -291,7 +388,7 @@ pub fn words(app: &App, session: &Session, place: &str, label: &str, font: TextS
         .color(theme.text)
         .placeholder(hint, theme.faint)
         .caret(theme.accent, theme.selection)
-        .spans(colors(&edit.text, news(lit, &edit.text), theme))
+        .spans(spans)
         .text_highlights(news(lit, &edit.text).next().map(change_at))
         .span_radius(5.0)
         .spellcheck(theme.spells)
@@ -360,7 +457,7 @@ impl App {
 ///
 /// Every line is a text of its own: only the last one grows, and laying a long one out anew for each
 /// word takes longer than a frame has.
-fn arriving(app: &App, says: &str, writing: &Writing, font: TextStyle) -> El {
+fn arriving(app: &App, says: &str, writing: &Writing, font: TextStyle, look: &Look) -> El {
     let theme = &app.look.theme;
     let new = writing.bits.iter().filter(|(bit, at)| *bit == Bit::New && says.get(at.clone()).is_some());
     let new: Vec<Range<usize>> = new.map(|(_, at)| at.clone()).collect();
@@ -372,9 +469,13 @@ fn arriving(app: &App, says: &str, writing: &Writing, font: TextStyle) -> El {
         let is_in = |at: usize| (start..=end).contains(&at);
         let here = new.iter().map(|at| at.start.max(start)..at.end.min(end)).filter(|at| at.start < at.end);
         let new: Vec<_> = here.map(|at| at.start - start..at.end - start).collect();
+        let spans = look.spans(line, start, new.iter().cloned(), theme);
+        // A mark that closes further down makes something else of the lines before it.
+        let mut print = DefaultHasher::new();
+        format!("{spans:?}").hash(&mut print);
         let draw = |new: Vec<Range<usize>>| {
             let begins = new.last().filter(|_| is_in(last.start)).cloned();
-            let words = rich(line, colors(line, new.into_iter(), theme)).span_radius(5.0);
+            let words = rich(line, spans).span_radius(5.0);
             let words = words.text_highlights(begins.map(change_at));
             words.font(font).color(theme.text).wrap().wrap_anywhere().w_full().min_h(font.line_height)
         };
@@ -386,7 +487,7 @@ fn arriving(app: &App, says: &str, writing: &Writing, font: TextStyle) -> El {
                 })
                 .key(key);
         }
-        let same = (line, new.clone(), is_in(last.start), app.look.revision, font.size.to_bits());
+        let same = (line, new.clone(), is_in(last.start), print.finish(), (app.look.revision, font.size.to_bits()));
         memo(key, same, || draw(new))
     });
     let lines = col().w_full().children(lines);
@@ -446,23 +547,7 @@ pub fn is_written(session: &Session, begins: &str) -> bool {
 /// Says so.
 pub fn writing(still: bool, theme: &Theme) -> El {
     let words = text("Writing").font(body(13.0, 500.0)).color(theme.accent).nowrap();
-    row().items_center().gap(8.0).child(dots(still, theme.accent)).child(words)
-}
-
-/// How much of the card's width a text gets, and whether what can be done about a change stands beside
-/// it.
-pub fn room(width: f32) -> (f32, bool) {
-    let beside = width - MARGIN - APART;
-    if beside < NARROW { (width.min(WIDEST), false) } else { (beside.min(WIDEST), true) }
-}
-
-/// Puts what can be done about a change beside something, at its end, or under it.
-pub fn with_marks(what: El, marks: Option<El>, width: f32) -> El {
-    let (across, beside) = room(width);
-    if beside {
-        return row().w_full().items_end().gap(APART).child(what.w(across)).child(col().w(MARGIN).children(marks));
-    }
-    col().w(across).child(what.w_full()).children(marks.map(|marks| marks.mt(8.0)))
+    row().key("writing").items_center().gap(8.0).child(dots(still, theme.accent)).child(words)
 }
 
 /// How a change can be seen beside what was there before.
@@ -470,25 +555,24 @@ pub fn with_marks(what: El, marks: Option<El>, width: f32) -> El {
 pub enum See {
     /// There is nothing to see: nothing was there, or nothing of it is gone.
     No,
-    /// By a sign beside the other button, where a second line would make a short text a tall one.
-    Beside,
-    Under,
+    /// By a sign.
+    Sign,
+    /// By a sign with a word to it.
+    Words,
 }
 
 impl See {
-    pub fn of(shows: bool, says: &str) -> Self {
-        // Two lines of it are as tall as one button.
-        const SHORT: usize = 170;
+    pub fn of(shows: bool, width: f32) -> Self {
         match shows {
             false => Self::No,
-            true if says.len() < SHORT => Self::Beside,
-            true => Self::Under,
+            true if width < ROOMY => Self::Sign,
+            true => Self::Words,
         }
     }
 }
 
 /// Takes a change back, brings it back again, and shows what was there before.
-pub fn marks(app: &App, touched: &Touched, place: &str, see: See, width: f32) -> Option<El> {
+pub fn marks(app: &App, touched: &Touched, place: &str, see: See) -> Option<El> {
     if !touched.is_any() {
         return None;
     }
@@ -497,12 +581,12 @@ pub fn marks(app: &App, touched: &Touched, place: &str, see: See, width: f32) ->
         let edits = edits.to_vec();
         row()
             .key("undo")
-            .h(34.0)
+            .h(30.0)
             .items_center()
-            .gap(8.0)
-            .pl(10.0)
-            .pr(13.0)
-            .radius(17.0)
+            .gap(7.0)
+            .pl(9.0)
+            .pr(12.0)
+            .radius(15.0)
             .fill(theme.background.alpha(0.6))
             .border(1.0, theme.line_strong)
             .hover_border(theme.accent)
@@ -511,7 +595,7 @@ pub fn marks(app: &App, touched: &Touched, place: &str, see: See, width: f32) ->
             .label_static(label)
             .on_press(move |app: &mut App, _: &mut Tx| app.redraft(work(edits.clone())))
             .child(icon(sign, icons::SMALL, theme.text))
-            .child(text(label).font(body(13.5, 500.0)).color(theme.text).nowrap())
+            .child(text(label).font(body(13.0, 500.0)).color(theme.text).nowrap())
     };
     let undo = if touched.edits.is_empty() {
         pill(&icons::REDO, "Put back", &touched.undone, Work::PutBack)
@@ -524,12 +608,12 @@ pub fn marks(app: &App, touched: &Touched, place: &str, see: See, width: f32) ->
         let label = if on { "Hide before" } else { "Show before" };
         let sign = if on { &icons::EYE_OFF } else { &icons::EYE };
         let place: Arc<str> = place.into();
-        let button = if see == See::Under {
+        let button = if see == See::Words {
             bare(sign, label, theme)
         } else {
-            el().size(32.0, 32.0)
+            el().size(30.0, 30.0)
                 .center()
-                .radius(16.0)
+                .radius(15.0)
                 .hover_group()
                 .hover_fill(theme.hover)
                 .cursor(Cursor::Pointer)
@@ -544,13 +628,9 @@ pub fn marks(app: &App, touched: &Touched, place: &str, see: See, width: f32) ->
             }
         })
     });
-    let in_a_row = see == See::Beside || !room(width).1;
-    let both = if in_a_row {
-        row().items_center().gap(if see == See::Under { 14.0 } else { 2.0 })
-    } else {
-        col().items_start().gap(2.0)
-    };
-    Some(both.child(undo).children(shown))
+    // The one that is always there stands at the end, where the eye finds it down the whole card.
+    let both = row().key("marks").items_center().gap(if see == See::Words { 14.0 } else { 2.0 });
+    Some(both.children(shown).child(undo))
 }
 
 /// A sign and a word with nothing around them.
@@ -568,9 +648,50 @@ pub fn bare(sign: &'static rune::Icon, label: impl Into<std::borrow::Cow<'static
         .child(text(label).font(body(13.0, 400.0)).color(theme.muted).group_color(theme.text).nowrap())
 }
 
-/// The name over a text, and whatever else there is to say about it.
+/// The name of a part of the card.
 pub fn label(words: &str, theme: &Theme) -> El {
-    text(words).font(TextStyle { line_height: 17.0, ..body(13.0, 600.0) }).color(theme.muted).nowrap()
+    let font = TextStyle { line_height: 24.0, tracking: -0.3, ..display(18.0, 750.0) };
+    text(words).font(font).color(theme.text).nowrap()
+}
+
+/// A part of the card on a ground of its own, so that nobody has to look for where one ends and the next begins.
+/// Its heading stays in sight for as long as any of it is.
+pub struct Sheet {
+    pub key: String,
+    pub head: El,
+    pub inside: El,
+    /// Nothing of it was there before.
+    pub new: bool,
+    /// Somebody was led to it.
+    pub led: bool,
+}
+
+impl Sheet {
+    pub fn draw(self, theme: &Theme) -> El {
+        const ROUND: f32 = 18.0;
+        // What scrolls under the heading must not be seen through it.
+        let ground = if self.new || self.led { [0.272, 0.05] } else { [0.232, 0.021] };
+        let ground = theme.character.at(ground[0], ground[1], 1.0);
+        let head = col().w_full().min_h(HEADING).justify_center().px(INSET[0]).py(8.0).child(self.head);
+        let head = head.radius(ROUND - 1.0).fill(ground).sticky_top(0.0);
+        col()
+            .key(self.key)
+            .w_full()
+            .padding(1.0)
+            .radius(ROUND)
+            .fill(ground)
+            .border(1.0, if self.new { theme.accent_line } else { theme.line })
+            .hover_group()
+            .child(head)
+            .child(col().w_full().px(INSET[0]).pt(2.0).pb(INSET[1]).child(self.inside))
+    }
+}
+
+/// The heading over a list of things, with what they are for and the way to another one.
+pub fn list_head(name: &str, about: &str, new: El, theme: &Theme) -> El {
+    let about = text(about.to_owned()).font(body(13.0, 400.0)).color(theme.muted).truncate().shrink().min_w(0.0);
+    let words = row().grow(1.0).min_w(0.0).items_baseline().gap(12.0).child(label(name, theme)).child(about);
+    row().w_full().min_h(30.0).items_center().gap(12.0).child(words).child(new)
 }
 
 /// A small button over a text that is only there under the pointer.
@@ -619,12 +740,13 @@ pub fn empties(app: &App, place: &str, what: &str, theme: &Theme) -> El {
 
 /// A whole part of the card: its name, its text, and what can be done about a change in it.
 pub fn part(app: &App, session: &Session, place: &str, name: &str, hint: &'static str, width: f32) -> El {
-    under(label(name, &app.look.theme), app, session, (place, name), hint, width)
+    under(label(name, &app.look.theme), None, app, session, (place, name), hint, width)
 }
 
-/// The same under something else than its name.
+/// The same with something else than only its name over it, and `more` under that.
 pub fn under(
     title: El,
+    more: Option<El>,
     app: &App,
     session: &Session,
     (place, name): (&str, &str),
@@ -635,28 +757,29 @@ pub fn under(
     let touched = Touched::of(session, place);
     let says = session.draft.text(place);
     let is_written = is_written(session, place);
-    let weight = session.weight(place).map(|tokens| {
+    let lit = session.marks.iter().find(|lit| *lit.place == *place);
+    let shows = lit.is_some_and(|lit| !lit.is_new() && lit.bits.iter().any(|(bit, _)| *bit == Bit::Gone));
+    let marks = marks(app, &touched, place, See::of(shows, width));
+    // Where there is hardly any room, what can be done comes before what is good to know.
+    let weight = session.weight(place).filter(|_| width >= ROOMY || marks.is_none()).map(|tokens| {
         let words =
             if tokens == 1 { "1 token".into() } else { format!("{} tokens", crate::inspect::grouped(tokens as u64)) };
-        text(words)
-            .font(body(12.0, 400.0))
-            .color(theme.faint)
-            .nowrap()
-            .group_opacity(0.0, 1.0)
-            .group_motion(QUICK, QUICK)
+        let words = text(words).font(body(12.0, 400.0)).color(theme.faint).nowrap();
+        // It isn't part of what can be done.
+        if marks.is_some() { words.mr(10.0) } else { words }
     });
     let head = row()
         .w_full()
-        .min_h(20.0)
+        .min_h(30.0)
         .items_center()
         .gap(10.0)
-        .mb(4.0)
         .child(title)
         .children(touched.new.then(|| new_tag(theme)))
         .children(is_written.then(|| writing(app.still.get(), theme)))
         .child(el().grow(1.0))
+        .children((!says.is_empty() && !is_written).then(|| empties(app, place, name, theme)))
         .children(weight)
-        .children((!says.is_empty() && !is_written).then(|| empties(app, place, name, theme)));
+        .children(marks);
     let words = words(app, session, place, name, PROSE, hint);
     let folded =
         says.len() > LONG && touched.edits.is_empty() && !is_written && !app.cocreator.opened_up.contains(place);
@@ -669,25 +792,7 @@ pub fn under(
     } else {
         words
     };
-    let words = if touched.new { on_new_ground(words, theme) } else { words };
-    let lit = session.marks.iter().find(|lit| *lit.place == *place);
-    let shows = lit.is_some_and(|lit| !lit.is_new() && lit.bits.iter().any(|(bit, _)| *bit == Bit::Gone));
-    let whole = with_marks(
-        col().hover_group().child(head).child(words),
-        marks(app, &touched, place, See::of(shows, says), width),
-        width,
-    );
     let led = app.cocreator.led.as_deref() == Some(place);
-    whole.key(format!("part {place}")).fill(if led { new_ground(theme) } else { Color::TRANSPARENT }).radius(12.0)
-}
-
-/// Lights the ground behind something new, without moving it.
-pub fn on_new_ground(what: El, theme: &Theme) -> El {
-    const OUT: [f32; 2] = [12.0, 8.0];
-    let ground = el()
-        .pin(Some(-OUT[0]), Some(-OUT[1]), Some(-OUT[0]), Some(-OUT[1]))
-        .radius(14.0)
-        .fill(new_ground(theme))
-        .inert();
-    col().w_full().mt(8.0).mb(4.0).child(ground).child(what)
+    let head = col().w_full().gap(8.0).child(head).children(more);
+    Sheet { key: format!("part {place}"), head, inside: words, new: touched.new, led }.draw(theme)
 }

@@ -492,6 +492,7 @@ impl Service {
         if let Some(at) = self.sitting(id) {
             self.sittings[at].unseen = false;
             self.see_whether_it_is_there(at);
+            self.make_whole(at)?;
         }
         self.shared.show(|view| view.problem = None);
         self.show_session();
@@ -527,6 +528,22 @@ impl Service {
         if !there {
             desk.moved(None).ok();
         }
+    }
+
+    /// A session from before drafts had every part of a card gets the others from the card as it is now.
+    fn make_whole(&mut self, at: usize) -> library::Result<()> {
+        let Some(stock) = &self.stock else { return Ok(()) };
+        let mut desk = lock(&self.sittings[at].desk);
+        if desk.is_whole() || self.sittings[at].run.is_some() {
+            return Ok(());
+        }
+        let card = desk.file().map(|file| stock.shelf.library.character(file)).transpose()?.flatten();
+        let there = card.map_or_else(Draft::default, |character| Draft::of_card(&character.card));
+        if let Err(why) = desk.grow(&there) {
+            drop(desk);
+            self.refuse(&why);
+        }
+        Ok(())
     }
 
     pub(super) fn work(&mut self, id: &str, work: Work) -> library::Result<()> {
@@ -1179,7 +1196,7 @@ fn note(folder: &SessionFolder, desk: &Desk) -> About {
 }
 
 /// When a file was changed, in milliseconds since 1970.
-fn changed(path: &std::path::Path) -> Option<i64> {
+pub(super) fn changed(path: &std::path::Path) -> Option<i64> {
     let since = std::fs::metadata(path).ok()?.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
     i64::try_from(since.as_millis()).ok()
 }

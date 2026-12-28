@@ -10,6 +10,7 @@ use wackchatter_engine::{Command, Cut, Person, Sit, State};
 use super::Armed;
 use super::card::blank_key;
 use super::field::dots;
+use super::setup::INSTRUCTIONS;
 use crate::app::App;
 use crate::controls::{QUICK, disarms, few, scrolls, seek, sought};
 use crate::faces::{Size, face, tile};
@@ -126,7 +127,9 @@ fn head(app: &App, many: usize, only: Option<Kind>, width: f32) -> El {
     let preset = preset.key(PRESET).expanded(open).on_press(|app: &mut App, tx: &mut Tx| app.choose_preset(tx));
     let preset = (for_presets && !app.view.bench.names.is_empty()).then_some(preset);
     let ways = row().flex_wrap().items_center().gap(8.0);
-    let ways = ways.children(for_cards.then_some(new)).children(existing).children(preset);
+    let told = way("Instructions", theme).key(INSTRUCTIONS).expanded(app.popup == Some(Popup::Instructions));
+    let told = told.on_press(|app: &mut App, tx: &mut Tx| app.open_instructions(tx));
+    let ways = ways.children(for_cards.then_some(new)).children(existing).children(preset).child(told);
     let kinds = (!app.view.sessions.is_empty()).then(|| {
         let all = [("All", None), ("Characters", Some(Kind::Card)), ("Presets", Some(Kind::Preset))];
         few("Which sessions", all.map(|(name, kind)| (name, kind == only)), theme, |app, at, _| {
@@ -351,11 +354,14 @@ fn one(app: &App, line: &SessionLine, width: f32) -> El {
 }
 
 /// What hangs over the page: the list of cards, and what can be done about something that isn't written.
-pub fn over(app: &App) -> Vec<El> {
+pub fn over(app: &App, tall: f32) -> Vec<El> {
     let theme = &app.look.theme;
     let open = match &app.popup {
         Some(Popup::WhichCard) if app.is_creating() => {
             popup::beside(which(app), EXISTING, Side::Bottom, Align::End, 8.0)
+        }
+        Some(Popup::Instructions) if app.is_creating() => {
+            popup::beside(super::setup::instructions(app, tall), INSTRUCTIONS, Side::Bottom, Align::End, 8.0)
         }
         Some(Popup::WhichPreset) if app.is_creating() => {
             popup::beside(which_preset(app), PRESET, Side::Bottom, Align::End, 8.0)
@@ -375,6 +381,7 @@ pub fn over(app: &App) -> Vec<El> {
                 popup::choice(&icons::PENCIL, "Write it yourself", "Right here on the card", theme, move |app, tx| {
                     match place {
                         "entries" => app.add_lore(tx),
+                        "updates" => app.add_card_update(tx),
                         place => app.open_place(place, tx),
                     }
                 }),
@@ -407,6 +414,8 @@ fn asks(place: &str) -> &'static str {
         "creator_notes" => "Write the creator’s notes.",
         "system_prompt" => "Write a system prompt for this card.",
         "post_history_instructions" => "Write the post-history instructions.",
+        "updates" => "Write an update for the card about what we changed.",
+        "creator" => "Set the card’s creator to ",
         _ => "Write a lorebook entry about ",
     }
 }

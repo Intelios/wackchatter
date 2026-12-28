@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use rune::{Cursor, El, SurfaceFit, TextEdit, TextStyle, Tx, col, el, oklcha, row, text};
 use rune_kit::{Kit, SortableItem, SortableLiftStyle, SortableList, SortableMove};
 use wackchatter_engine::studio::Crafted;
-use wackchatter_engine::{Command, Craft, Cut};
+use wackchatter_engine::{Craft, Cut};
 use wackchatter_library::PICTURES;
 use wackchatter_story::alphabet::Alphabetical;
 use wackchatter_story::card::work::{Edit, Section, Update, Work};
@@ -84,7 +84,7 @@ pub fn identity(app: &App, open: &Crafted, width: f32) -> Vec<El> {
         desk::folder_chip(label, *folder == *open.folder, theme)
             .key(format!("folder {folder}"))
             .label(label.to_owned())
-            .on_press(move |app: &mut App, _: &mut Tx| app.send(Command::Studio(Craft::Place(goes.clone()))))
+            .on_press(move |app: &mut App, _: &mut Tx| app.craft(Craft::Place(goes.clone())))
     });
     let folders = row().w_full().flex_wrap().gap(4.0).children(folders.collect::<Vec<_>>());
     let fields = col()
@@ -102,7 +102,7 @@ pub fn identity(app: &App, open: &Crafted, width: f32) -> Vec<El> {
 fn portrait(app: &App, open: &Crafted) -> El {
     let theme = &app.look.theme;
     let place = el().size(FACE[0], FACE[1]).radius(16.0);
-    let picture = app.person(&open.card).and_then(|person| app.picture(person, cut()));
+    let picture = app.crafted_picture(open, cut());
     let place = match picture {
         Some(picture) => place.pixels_fit(&picture, SurfaceFit::Fill),
         None => place.fill(theme.raised),

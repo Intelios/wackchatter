@@ -28,6 +28,8 @@ const ROUND: f32 = 44.0;
 /// The button that opens the quick commands, and how wide the conversation is with room for its name.
 pub const COMMANDS: &str = "quick commands button";
 const WORDS: f32 = 370.0;
+/// And for the last of them as well.
+const ALL_WORDS: f32 = 440.0;
 
 impl App {
     /// Says what is written, unless something is still being answered.
@@ -128,20 +130,26 @@ pub fn view(app: &App, session: &Arc<Session>, tall: f32) -> El {
 /// What stands beside the round button. Where there is no room for words, their signs do.
 fn helpers(app: &App, session: &Session) -> Vec<El> {
     let theme = &app.look.theme;
-    let wide = app.cocreator.width.get() >= WORDS;
-    let one = |sign, label: &'static str, key: &'static str| {
-        let button = if wide { bare(sign, label, theme).mr(12.0) } else { tool(sign, label, theme) };
+    let one = |sign, label: &'static str, key: &'static str, room: f32| {
+        let button = if app.cocreator.width.get() >= room {
+            bare(sign, label, theme).mr(12.0)
+        } else {
+            tool(sign, label, theme)
+        };
         button.key(key)
     };
     let open = matches!(app.popup, Some(Popup::CreatorCommands | Popup::EditCreatorCommands));
-    let commands = one(&icons::SPARKLES, "Quick commands", COMMANDS).expanded(open);
+    let commands = one(&icons::SPARKLES, "Quick commands", COMMANDS, WORDS).expanded(open);
     let commands = commands.on_press(|app: &mut App, tx: &mut Tx| app.open_sheet(Popup::CreatorCommands, tx));
-    let side = one(&icons::LAYERS, "Side chat", "side chat button");
+    let side = one(&icons::LAYERS, "Side chat", "side chat button", WORDS);
     let side = side.on_press(|app: &mut App, tx: &mut Tx| app.open_side(true, tx));
     // Something was said there, or is just being said.
     let there = !session.side.said.is_empty();
     let mark = there.then(|| el().size(5.0, 5.0).radius(2.5).fill(theme.accent).mt(-8.0));
-    vec![commands, side.children(mark)]
+    let told = one(&icons::PENCIL, "Instructions", super::setup::INSTRUCTIONS, ALL_WORDS);
+    let told = told.expanded(app.popup == Some(Popup::Instructions));
+    let told = told.on_press(|app: &mut App, tx: &mut Tx| app.open_instructions(tx));
+    vec![commands, side.children(mark), told]
 }
 
 /// Sends, and stops what is being written.

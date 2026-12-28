@@ -1,16 +1,17 @@
-//! The card that is worked on: its sections on the left, the one somebody writes in, and beside that
-//! what the card costs.
+//! The card that is worked on: its sections on the left, the one somebody writes in with the way to save
+//! it below, and beside that what the card costs.
 
 use std::sync::Arc;
 
 use rune::{Cursor, Cx, Effect, El, Icon, SurfaceFit, TextStyle, Transition, Tx, Vec2, col, el, row, text};
 use rune_kit::watch_scroll_viewport;
+use wackchatter_engine::Cut;
 use wackchatter_engine::studio::{Crafted, Saving};
-use wackchatter_engine::{Command, Cut};
 use wackchatter_story::card::work::{Section, Work};
 
 use super::{Armed, COMES, book, details, examples, greetings, roughly, side};
 use crate::app::App;
+use crate::cocreator::keep;
 use crate::controls::{QUICK, disarms, scrolls};
 use crate::icons::{self, icon};
 use crate::theme::{SETTLE, Theme, body, display};
@@ -21,6 +22,10 @@ const SIDE: f32 = 276.0;
 const ALL_THREE: f32 = 1_180.0;
 /// Around what is on the sheet.
 const PAD: f32 = 40.0;
+/// Under the sheet, with the room to either side of it.
+const FOOT: f32 = 68.0;
+/// The way to the Co-Creator.
+pub const TO_COCREATOR: &str = "Co-Creator";
 /// The portrait at the top of the sections.
 const FACE: [f32; 2] = [52.0, 78.0];
 
@@ -90,7 +95,7 @@ fn sheet(app: &App, open: &Crafted, work: &Work, wide: f32, window: f32) -> El {
         .children(page_of);
     let sheet = col()
         .w_full()
-        .min_h(window - super::ABOVE - 14.0)
+        .min_h(window - super::ABOVE - FOOT)
         .pt(26.0)
         .px(PAD)
         .pb(64.0)
@@ -99,15 +104,50 @@ fn sheet(app: &App, open: &Crafted, work: &Work, wide: f32, window: f32) -> El {
         .border(1.0, theme.line)
         .child(title)
         .child(inside);
-    let place = col().key(page(section)).w(wide).h_full().px(6.0).pb(14.0).child(sheet);
+    let place = col().key(page(section)).w(wide).grow(1.0).min_h(0.0).px(6.0).child(sheet);
     // The last one is gone at once, or both could be read for a moment.
     let place = scrolls(place, theme).transition(Transition::none());
-    match section {
+    let place = match section {
         Section::Greetings => watch_scroll_viewport(place, greetings::LIST),
         Section::Metadata => watch_scroll_viewport(place, details::UPDATES),
         Section::Lorebook => watch_scroll_viewport(place, crate::lorebooks::ENTRIES),
         _ => place,
-    }
+    };
+    col().w(wide).h_full().child(place).child(saves(app, open))
+}
+
+/// How much isn't in the library yet, and saving it there.
+fn saves(app: &App, open: &Crafted) -> El {
+    let theme = &app.look.theme;
+    let (note, ink) = match &open.saving {
+        Saving::Done => ("Everything is in your library.".to_owned(), theme.muted),
+        Saving::Waits => match open.since.len() {
+            0 | 1 => ("1 change to save".to_owned(), theme.muted),
+            many => (format!("{many} changes to save"), theme.muted),
+        },
+        Saving::Failed(why) => (why.to_string(), theme.danger),
+    };
+    let note = text(note).font(TextStyle { line_height: 18.0, ..body(13.0, 400.0) }).color(ink);
+    let button = if open.saving == Saving::Done {
+        keep::saved(theme)
+    } else {
+        // It goes to the card as the library knows it, whatever it is about to be called.
+        let label = match app.person(&open.card).map(|person| person.who.name.trim()) {
+            Some(name) if !name.is_empty() => format!("Save to {name}"),
+            _ => "Save".to_owned(),
+        };
+        keep::pill(&icons::CHECK, label, theme).on_press(|app: &mut App, _: &mut Tx| app.save_card())
+    };
+    row()
+        .key("foot")
+        .w_full()
+        .h(FOOT)
+        .items_center()
+        .gap(12.0)
+        .pl(18.0)
+        .pr(6.0)
+        .child(note.wrap().max_lines(2).grow(1.0).min_w(0.0))
+        .child(button)
 }
 
 fn rail(app: &App, open: &Crafted, work: &Work, wide: f32) -> El {
@@ -118,7 +158,7 @@ fn rail(app: &App, open: &Crafted, work: &Work, wide: f32) -> El {
     let folder = if open.folder.is_empty() { "Top level" } else { &open.folder };
     let folder = text(folder.to_owned()).font(body(12.0, 400.0)).color(theme.faint).truncate();
     let place = el().size(FACE[0], FACE[1]).radius(10.0);
-    let picture = app.person(&open.card).and_then(|person| app.picture(person, cut()));
+    let picture = app.crafted_picture(open, cut());
     let face = match picture {
         Some(picture) => place.pixels_fit(&picture, SurfaceFit::Fill),
         None => place.fill(theme.raised),
@@ -194,23 +234,6 @@ fn foot(app: &App, open: &Crafted, work: &Work, theme: &Theme) -> El {
             .child(icon(sign, icons::SMALL, theme.muted).group_color(theme.text))
             .child(text(label).font(body(13.0, 400.0)).color(theme.muted).group_color(theme.text).nowrap())
     };
-    let retry = matches!(open.saving, Saving::Failed(_)).then(|| {
-        let label = "Retry saving";
-        row()
-            .key(label)
-            .w_full()
-            .h(34.0)
-            .items_center()
-            .gap(10.0)
-            .px(10.0)
-            .radius(10.0)
-            .hover_fill(theme.hover)
-            .cursor(Cursor::Pointer)
-            .label_static(label)
-            .on_press(|app: &mut App, _: &mut Tx| app.send(Command::Save))
-            .child(icon(&icons::REFRESH, icons::SMALL, theme.danger))
-            .child(text(label).font(body(13.0, 400.0)).color(theme.danger).nowrap())
-    });
     let export = |label: &'static str, kind: &'static str| {
         let (card, name) = (open.card.to_string(), work.name().to_owned());
         one(&icons::DOWNLOAD, label)
@@ -235,9 +258,8 @@ fn foot(app: &App, open: &Crafted, work: &Work, theme: &Theme) -> El {
         .pt(8.0)
         .gap(2.0)
         .child(line)
-        .children(retry)
         .child(
-            one(&icons::SPARK, "Co-Creator")
+            one(&icons::SPARK, TO_COCREATOR)
                 .help("Continue this card in the Co-Creator")
                 .on_press(|app: &mut App, tx: &mut Tx| app.hand_to_cocreator(tx)),
         )

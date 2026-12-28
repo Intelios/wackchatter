@@ -51,6 +51,19 @@ pub(super) fn opening(kind: Kind, draft: &Draft, references: &[&Reference], past
     note(&parts.join("\n\n"))
 }
 
+/// What a session from before the card had all of its parts here has to be told, once.
+pub(super) fn grown(more: &Draft) -> String {
+    let mut told = "The app was updated. Greetings are now numbered as the user sees them: greeting 1 is the first \
+                    message, and the alternate ones follow from 2. So what was alternate greeting 1 up to here is \
+                    greeting 2, and so on. You can now also write the card's updates, creator, version, nickname and \
+                    source."
+        .to_owned();
+    if !more.is_empty() {
+        told.push_str(&format!(" These say something already:\n{}", card::show_only(more)));
+    }
+    told
+}
+
 pub(super) fn note(text: &str) -> String {
     format!("<app-note>\n{text}\n</app-note>")
 }

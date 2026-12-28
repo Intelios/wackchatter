@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use jiff::Timestamp;
+use jiff::{Timestamp, Zoned};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use wackchatter_library::Journal;
@@ -31,8 +31,9 @@ pub type Result<T, E = String> = std::result::Result<T, E>;
 pub(super) const BUSY: &str = "It is still working on the last thing you said.";
 const IN_THE_WAY: &str = "Something newer changed the same words. Undo that first.";
 
-/// Goes up when an older app couldn't read what this one writes.
-pub(super) const VERSION: u32 = 1;
+/// Goes up when an older app couldn't read what this one writes. Drafts of cards from before the second have
+/// no [`Entry::Grown`] parts.
+pub(super) const VERSION: u32 = 2;
 
 /// Something a person gives a model to look at.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,6 +136,8 @@ pub enum Entry {
     },
     /// The file it is about is called this now, or is gone.
     Moved { file: Option<String> },
+    /// The parts of the card that a draft had no place for when the session began.
+    Grown { draft: Draft },
 }
 
 /// A change to the draft, with all it takes to undo it.
@@ -211,6 +214,9 @@ pub(super) struct Now {
     pub summary: Option<String>,
     /// How much of the first message is the app's.
     pub opening: usize,
+    /// Whether the draft has a place for every part of a card, and what the model has yet to hear about that.
+    pub whole: bool,
+    pub grown: Option<Draft>,
 }
 
 /// Something to learn from that the model knows of.
@@ -264,6 +270,8 @@ impl Now {
             counted: None,
             summary: None,
             opening: 0,
+            whole: false,
+            grown: None,
         }
     }
 
@@ -287,8 +295,9 @@ impl Now {
         match entry {
             Entry::Answer { edit, .. } if !counts => edit.iter().for_each(|edit| self.make(edit)),
             Entry::Opening { .. } | Entry::Note { .. } | Entry::Said { .. } | Entry::Reply { .. } if !counts => {}
-            Entry::Start { id, draft, file, .. } => {
+            Entry::Start { version, id, draft, file, .. } => {
                 (self.id, self.file) = (id.clone(), file.clone());
+                self.whole = *version > 1 || self.kind == Kind::Preset;
                 (self.draft, self.base) = (draft.clone(), draft.clone());
             }
             Entry::Setup { own, print } => {
@@ -338,6 +347,14 @@ impl Now {
                 (self.file, self.base, self.names) = (Some(file.clone()), draft.clone(), names.clone());
             }
             Entry::Moved { file } => self.file.clone_from(file),
+            Entry::Grown { draft } => {
+                self.draft.fill_in(draft);
+                self.base.fill_in(draft);
+                self.told.draft.fill_in(draft);
+                self.whole = true;
+                // Whoever hasn't heard of the card yet is shown all of it.
+                self.grown = (!self.messages.is_empty()).then(|| draft.clone());
+            }
             Entry::Back { .. } | Entry::Again | Entry::Take { .. } => {}
         }
     }
@@ -367,6 +384,7 @@ impl Now {
         self.told.draft = self.draft.clone();
         self.told.undone = self.undone();
         self.told.references = references.to_vec();
+        self.grown = None;
     }
 
     pub(super) fn next_edit(&self) -> u32 {
@@ -515,6 +533,21 @@ impl Desk {
     /// The person's part of the instructions.
     pub fn own(&self) -> &str {
         &self.now.own
+    }
+
+    /// Whether its draft has a place for every part of a card. One from before that is given them with
+    /// [`Self::grow`].
+    pub fn is_whole(&self) -> bool {
+        self.now.whole
+    }
+
+    /// Gives the draft what `there` has in the parts it had no place for.
+    pub fn grow(&mut self, there: &Draft) -> Result<()> {
+        let new = |place: &str| {
+            let first = place.split('/').next().unwrap_or_default();
+            ["creator", "character_version", "nickname", "source", "updates", "update"].contains(&first)
+        };
+        self.record(Entry::Grown { draft: there.part(new) })
     }
 
     /// Something that was set for this session alone.
@@ -777,7 +810,7 @@ impl Desk {
     /// Tells the model everything others did to the draft since it last heard of it. To be done
     /// before every request.
     pub(crate) fn brief(&mut self) -> Result<()> {
-        let mut news = Vec::new();
+        let mut news: Vec<String> = self.now.grown.iter().map(words::grown).collect();
         // Its own edits it can look back on, so it is only told which are gone, the latest first.
         let mut believed = self.now.told.draft.clone();
         let undone = self.now.undone();
@@ -833,11 +866,21 @@ impl Desk {
         self.record(Entry::Reply { message, model: model.into(), usage, unfinished, at: Timestamp::now() })
     }
 
+    /// What a tool has to work with.
+    pub(super) fn bench(&self) -> Bench<'_> {
+        Bench {
+            draft: &self.now.draft,
+            seen: &self.now.told.draft,
+            references: &self.references,
+            edit: self.now.next_edit(),
+            today: Zoned::now().date(),
+        }
+    }
+
     /// Runs one of the model's calls: the number of the edit it made, and whether it failed.
     pub(crate) fn run(&mut self, call: &str, tool: &str, input: &Value) -> Result<(Option<u32>, bool)> {
         let id = self.now.next_edit();
-        let (draft, seen) = (&self.now.draft, &self.now.told.draft);
-        let bench = Bench { draft, seen, references: &self.references, edit: id };
+        let bench = self.bench();
         let (mut failed, mut edit, mut test) = (false, None, None);
         let text = match tools::run(self.now.kind, tool, input, &bench) {
             Ok(Done::Told(told)) => told,

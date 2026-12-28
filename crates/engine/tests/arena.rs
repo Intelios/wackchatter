@@ -359,6 +359,7 @@ fn what_was_played_survives_whatever_happens_to_its_cards_and_models() {
     let craft = |what| Command::Studio(what);
     hall.desk.window.engine.send(craft(Craft::Open(Some(MIRA.into()))));
     hall.desk.window.engine.send(craft(Craft::Rename("Mira".into())));
+    hall.desk.window.engine.send(craft(Craft::Save));
     hall.until(|view| view.people.iter().any(|person| *person.card == *"Mira.png"));
     let arena = hall.when(|arena| arena.board.faces.iter().any(|card| **card == *"Mira.png"));
     assert!(arena.cups.list.iter().flat_map(|cup| &cup.tournament.stages).all(|stage| *stage.card != *MIRA));

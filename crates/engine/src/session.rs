@@ -241,7 +241,7 @@ pub struct Writing {
 }
 
 /// The fields somebody could write a card's text in. Its lorebook isn't one, as few cards have any.
-pub const FIELDS: [(&str, &str); 11] = [
+pub const FIELDS: [(&str, &str); 16] = [
     ("name", "Name"),
     ("description", "Description"),
     ("personality", "Personality"),
@@ -251,9 +251,17 @@ pub const FIELDS: [(&str, &str); 11] = [
     ("mes_example", "Example dialogue"),
     ("tags", "Tags"),
     ("creator_notes", "Creator’s notes"),
+    ("updates", "Updates"),
     ("system_prompt", "System prompt"),
     ("post_history_instructions", "Post-history instructions"),
+    ("creator", "Creator"),
+    ("character_version", "Version"),
+    ("nickname", "Nickname"),
+    ("source", "Source"),
 ];
+
+/// Those that are only a few words about the card itself.
+pub const DETAILS: [&str; 4] = ["creator", "character_version", "nickname", "source"];
 
 /// The nine a card is finished with, as 3.x counts them. The two for prompts are for few.
 pub const COUNTED: usize = 9;
@@ -267,6 +275,10 @@ pub fn called(kind: Kind, draft: &Draft, place: &str) -> String {
             let at = draft.list("greetings").iter().position(|other| *other == id);
             // The first message is the first of them to whoever reads them all.
             at.map_or_else(|| "A greeting".into(), |at| format!("Greeting {}", at + 2))
+        }
+        (Kind::Card, "update") => {
+            let label = draft.update(id).label.trim();
+            if label.is_empty() { "An update".into() } else { format!("Update {label}") }
         }
         (Kind::Card, "entry") => draft.entry(id).label(),
         (Kind::Card, "entries") => "Lorebook".into(),
@@ -294,7 +306,7 @@ fn chip(desk: &Desk, edit: &Edit) -> Chip {
     let gone = |draft: &Draft, place: &str| draft.get(place).is_null();
     for change in &edit.changes {
         let part = |name: &str| format!("{}/{name}", thing(&change.place));
-        for name in ["name", "keys", "text", "on"].map(part) {
+        for name in ["name", "label", "keys", "text", "on"].map(part) {
             let was = edit.changes.iter().find(|other| other.place == name);
             if let Some(was) = was.filter(|_| gone(&then, &name)) {
                 then.make(&wackchatter_story::draft::Change { after: was.before.clone(), ..was.clone() });
@@ -309,14 +321,16 @@ fn chip(desk: &Desk, edit: &Edit) -> Chip {
     }
     // The list is only worth a word when nothing on it is.
     if things.len() > 1 {
-        things.retain(|place| !matches!(*place, "greetings" | "entries" | "prompts"));
+        things.retain(|place| !matches!(*place, "greetings" | "entries" | "updates" | "prompts"));
     }
     let label = match &things[..] {
         [] => edit.what.clone(),
         [one] => called(desk.kind(), &then, one),
         [one, rest @ ..] => format!("{} and {} more", called(desk.kind(), &then, one), rest.len()),
     };
-    let text = edit.changes.iter().find(|change| change.after.is_string() && !change.place.ends_with("/name"));
+    let text = edit.changes.iter().find(|change| {
+        change.after.is_string() && !["/name", "/label"].iter().any(|part| change.place.ends_with(part))
+    });
     let place = text.or(edit.changes.first()).map_or("", |change| &*change.place);
     Chip { edit: edit.id, label: label.into(), place: place.into(), undone: desk.is_undone(edit.id) }
 }
@@ -423,7 +437,7 @@ pub(crate) fn changes(kind: Kind, base: &Draft, now: &Draft) -> usize {
     let mut things: Vec<&str> = changes.iter().map(|change| thing(&change.place)).collect();
     things.sort_unstable();
     things.dedup();
-    for (list, kind) in [("greetings", "greeting/"), ("entries", "entry/")] {
+    for (list, kind) in [("greetings", "greeting/"), ("entries", "entry/"), ("updates", "update/")] {
         // One that came or went has changed the list with it.
         if things.iter().any(|thing| thing.starts_with(kind)) {
             things.retain(|thing| *thing != list);
@@ -436,7 +450,7 @@ pub(crate) fn changes(kind: Kind, base: &Draft, now: &Draft) -> usize {
 pub(crate) fn weighs(kind: Kind, draft: &Draft, count: impl Fn(&str) -> usize) -> Vec<(Arc<str>, usize)> {
     let greetings = draft.list("greetings").into_iter().map(|id| format!("greeting/{id}"));
     let entries = draft.list("entries").into_iter().map(|id| format!("entry/{id}/text"));
-    let fields = FIELDS.iter().map(|(field, _)| (*field).to_owned());
+    let fields = FIELDS.iter().filter(|(field, _)| !DETAILS.contains(field)).map(|(field, _)| (*field).to_owned());
     let places: Vec<String> = match kind {
         Kind::Card => fields.chain(greetings).chain(entries).collect(),
         Kind::Preset => draft.list("prompts").into_iter().map(|id| format!("prompt/{id}/content")).collect(),

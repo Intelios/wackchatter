@@ -293,6 +293,20 @@ pub const SCENES: &[Scene] = &[
     }),
     ("co-creator writing", creating::writing),
     ("co-creator lore", |app| creating::show(app, Some(sessions::STREET))),
+    ("co-creator, updates", creating::changelog),
+    ("co-creator, instructions", |app| {
+        creating::show(app, Some(sessions::LETTERS));
+        app.open_instructions(&mut Tx::default());
+    }),
+    ("co-creator, save first", |app| {
+        creating::show(app, Some(sessions::LETTERS));
+        app.popup = Some(Popup::SaveFirst);
+    }),
+    ("sessions, instructions", |app| {
+        creating::show(app, None);
+        app.list_sessions(Some(Making::Card), &mut Tx::default());
+        app.open_instructions(&mut Tx::default());
+    }),
     ("co-creator, new card", |app| creating::show(app, Some(sessions::FERRYMAN))),
     ("co-creator, choosing", creating::clashing),
     ("co-creator, preset", |app| creating::show(app, Some(sessions::EVENINGS))),
@@ -325,6 +339,8 @@ pub const SCENES: &[Scene] = &[
     ("studio, lorebook", |app| crafting::section(app, Section::Lorebook)),
     ("studio, metadata", |app| crafting::section(app, Section::Metadata)),
     ("studio, changes", crafting::changes),
+    ("studio, not saved", crafting::waiting),
+    ("studio, save first", crafting::handing),
     ("studio, finding", crafting::finding),
     ("studio, settings", crafting::settings),
     ("arena", |app| playing::screen(app, Screen::Board)),

@@ -4,10 +4,11 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use rune::{Cursor, Cx, El, GrowthSpec, SurfaceFit, TextEdit, TextStyle, Tx, col, el, oklcha, row, text};
+use wackchatter_engine::studio::Saving;
 use wackchatter_engine::{Cut, Person, Sought};
 use wackchatter_story::alphabet::Alphabetical;
 
-use super::{COMES, Cards, ghost, pill};
+use super::{COMES, Cards, ghost, pill, stands};
 use crate::app::App;
 use crate::controls::{QUICK, scrolls, seek};
 use crate::icons::{self, icon};
@@ -36,7 +37,16 @@ pub struct State {
     /// Those that are listed, the one changed last in front, and a number that is another whenever they are.
     shown: Cards,
     laid: u64,
-    from: Option<Arc<[Arc<Person>]>>,
+    from: Option<(Arc<[Arc<Person>]>, Waiting)>,
+}
+
+/// The cards with changes that aren't saved, and when the last of them was made.
+type Waiting = Arc<[(Arc<str>, i64)]>;
+
+/// When somebody last did something to a card, saved or not.
+fn touched(person: &Person, waiting: &Waiting) -> Option<i64> {
+    let waits = waiting.iter().find(|(card, _)| *card == person.card).map(|(_, at)| *at);
+    waits.or(person.facts.modified)
 }
 
 impl State {
@@ -49,8 +59,11 @@ impl App {
     /// Works out which cards are listed, if there are others than before.
     pub(super) fn lay_desk(&mut self) {
         let desk = &mut self.studio.desk;
-        if desk.from.as_ref().is_none_or(|from| !Arc::ptr_eq(from, &self.view.people)) {
-            desk.from = Some(Arc::clone(&self.view.people));
+        let (people, waiting) = (&self.view.people, &self.view.studio.waiting);
+        // With a card open nobody knows what waits, and nobody sees this either.
+        let is_new = |from: &(Arc<_>, Waiting)| !Arc::ptr_eq(&from.0, people) || from.1 != *waiting;
+        if desk.from.as_ref().is_none_or(is_new) && self.view.studio.open.is_none() {
+            desk.from = Some((Arc::clone(people), Arc::clone(waiting)));
             self.narrow_desk();
         }
     }
@@ -62,7 +75,7 @@ impl App {
             desk.folder.as_deref().is_none_or(|folder| person.facts.folder == folder) && sought.finds(person)
         };
         let mut shown: Vec<Arc<Person>> = self.view.people.iter().filter(there).cloned().collect();
-        shown.sort_by_key(|person| std::cmp::Reverse(person.facts.modified));
+        shown.sort_by_key(|person| std::cmp::Reverse(touched(person, &self.view.studio.waiting)));
         desk.shown = shown.into();
         desk.laid += 1;
     }
@@ -215,6 +228,11 @@ pub fn folder_chip(label: &str, on: bool, theme: &Theme) -> El {
     if on { chip.fill(theme.accent_soft) } else { chip.hover_fill(theme.hover) }
 }
 
+/// Whether somebody did something to this card that isn't saved.
+fn waits(app: &App, person: &Person) -> bool {
+    app.view.studio.waiting.iter().any(|(card, _)| *card == person.card)
+}
+
 fn name_of(person: &Person) -> String {
     let name = person.who.name.trim();
     if name.is_empty() { "Untitled".into() } else { name.to_owned() }
@@ -232,7 +250,11 @@ fn portrait(app: &App, person: &Person, place: El, size: [f32; 2]) -> El {
 fn on_desk(app: &App, person: &Arc<Person>, width: f32) -> El {
     let theme = &app.look.theme;
     let when = person.facts.modified.and_then(|at| app.dates.borrow().edited(at)).unwrap_or_default();
-    let eyebrow = format!("ON YOUR DESK · EDITED {}", when.to_uppercase());
+    let eyebrow = if waits(app, person) {
+        "ON YOUR DESK · NOT SAVED YET".to_owned()
+    } else {
+        format!("ON YOUR DESK · EDITED {}", when.to_uppercase())
+    };
     let eyebrow = text(eyebrow).font(TextStyle { tracking: 0.72, ..body(12.0, 400.0) }).color(theme.accent).nowrap();
     let title = TextStyle { tracking: -0.8, line_height: 40.0, ..display(40.0, 760.0) };
     let title = text(name_of(person)).font(title).color(theme.text).wrap().w_full();
@@ -325,8 +347,15 @@ fn one(app: &App, person: &Arc<Person>, wide: f32) -> El {
         el().pin(Some(0.0), Some(0.0), Some(0.0), None).h(wide * 1.5).radius(14.0).border(1.0, theme.line).inert();
     let name = name_of(person);
     let title = text(name.clone()).font(TextStyle { line_height: 19.55, ..display(17.0, 700.0) }).color(theme.text);
-    let when = person.facts.modified.and_then(|at| app.dates.borrow().edited(at)).unwrap_or_default();
-    let when = text(when).font(TextStyle { line_height: 18.0, ..body(12.0, 400.0) }).color(theme.faint).nowrap();
+    let small = TextStyle { line_height: 18.0, ..body(12.0, 400.0) };
+    let when = if waits(app, person) {
+        let (words, light) = stands(&Saving::Waits, theme);
+        let dot = el().size(6.0, 6.0).radius(3.0).fill(light);
+        row().items_center().gap(6.0).child(dot).child(text(words).font(small).color(theme.muted).nowrap())
+    } else {
+        let when = person.facts.modified.and_then(|at| app.dates.borrow().edited(at)).unwrap_or_default();
+        text(when).font(small).color(theme.faint).nowrap()
+    };
     let card = person.card.to_string();
     let open = col()
         .key("open")

@@ -5,7 +5,8 @@
 //!         [--connection <name>] [--effort <level>] [--session <file>] [--quiet]
 //!
 //! `what` is `card` for a Co-Creator's work on a card that starts empty, `preset` for its work on a
-//! large preset, or `chat` for a chat that is long already.
+//! large preset, `greetings` for a few questions about a card with three of them, or `chat` for a chat
+//! that is long already.
 //!
 //! Of the library it uses the connection and its key. `--copy <folder>` first makes it, out of
 //! 3.x's. A Co-Creator's session is left in the file, to be read.
@@ -20,6 +21,7 @@ use wackchatter_engine::cast::{Cast, Shelf, Wanted};
 use wackchatter_engine::cocreator::{CARD, Desk, Entry, Event, Kind, Writer, run};
 use wackchatter_engine::model::{Model, Own};
 use wackchatter_library::{Library, copy, sample};
+use wackchatter_story::card::Card;
 use wackchatter_story::chat::{Chat, Message, Swipe};
 use wackchatter_story::draft::Draft;
 use wackchatter_story::preset::{Effort, Preset};
@@ -75,6 +77,31 @@ const PRESET_TURNS: [Turn; 10] = [
     (None, "Style should say “the storyteller” wherever it says “the narrator”."),
     (None, "Have it think harder, and give me something to try all of this on."),
 ];
+
+/// Greeting 1 is in the kitchen, 2 on the stairs and 3 at the landing stage. Whoever counts them another way is
+/// found out.
+const GREETING_TURNS: [Turn; 4] = [
+    (None, "Which of the greetings is set on the stairs, and which at the landing stage? Only say their numbers."),
+    (
+        None,
+        "One greeting begins with rain and one with fog. Take the weather out of both, and tell me which you changed.",
+    ),
+    (None, "Shorten greeting 2 to one sentence."),
+    (None, "Note what we changed today in the card's updates, and call it 1.1."),
+];
+
+fn three_greetings() -> Draft {
+    let card = json!({ "spec": "chara_card_v2", "spec_version": "2.0", "data": {
+        "name": "Wren",
+        "description": "Wren keeps a lighthouse nobody needs any more. She is forty-one, dry and patient.",
+        "first_mes": "The kettle is on, and Wren has her boots under the kitchen table. “You're early,” she says.",
+        "alternate_greetings": [
+            "Rain runs down the inside of the wall. Wren sits halfway up the stairs with a bucket. “Mind the fourth step. It lies.”",
+            "Fog, all the way down to the water. Wren stands at the landing stage with a rope. “That isn't the post boat.”",
+        ],
+    }});
+    Draft::of_card(&Card::read(card).unwrap())
+}
 
 const CHAT_TURNS: [&str; 10] = [
     "I hang my coat on the nail by the door and don't sit down. \"How long has it been like this?\"",
@@ -161,21 +188,21 @@ async fn main() {
     println!("{id} through {name}, which holds {:?} tokens.", model.context());
 
     let bill = match &*arguments.0[0] {
-        "card" => cocreate(&model, effort, Kind::Card, &arguments).await,
-        "preset" => cocreate(&model, effort, Kind::Preset, &arguments).await,
+        what @ ("card" | "preset" | "greetings") => cocreate(&model, effort, what, &arguments).await,
         "chat" => {
             let own = arguments.after("--effort").and_then(Own::read);
             chat(&model.with_effort(own), &arguments).await
         }
-        other => panic!("{other} is neither card, preset nor chat"),
+        other => panic!("{other} is neither card, preset, greetings nor chat"),
     };
     println!("\n{} tokens in, {}. ${:.4}", bill.sent, share(bill.read, bill.sent), bill.cost);
 }
 
-async fn cocreate(model: &Model, effort: Option<Effort>, kind: Kind, arguments: &Arguments) -> Bill {
-    let (draft, own, turns) = match kind {
-        Kind::Card => (Draft::default(), CARD, CARD_TURNS),
-        Kind::Preset => (Draft::of_preset(&Preset::read(sample::preset()).unwrap()), "", PRESET_TURNS),
+async fn cocreate(model: &Model, effort: Option<Effort>, what: &str, arguments: &Arguments) -> Bill {
+    let (kind, draft, own, turns) = match what {
+        "card" => (Kind::Card, Draft::default(), CARD, &CARD_TURNS[..]),
+        "greetings" => (Kind::Card, three_greetings(), CARD, &GREETING_TURNS[..]),
+        _ => (Kind::Preset, Draft::of_preset(&Preset::read(sample::preset()).unwrap()), "", &PRESET_TURNS[..]),
     };
     let session = arguments.after("--session").map_or_else(|| std::env::temp_dir().join("cocreator.jsonl"), Into::into);
     if session.exists() {
@@ -186,7 +213,7 @@ async fn cocreate(model: &Model, effort: Option<Effort>, kind: Kind, arguments: 
     let writer = Writer { model, provider: model.provider(), effort: effort.unwrap_or(Effort::Medium), sampling: None };
 
     let mut bill = Bill::default();
-    for (number, (first, says)) in turns.into_iter().enumerate() {
+    for (number, (first, says)) in turns.iter().enumerate() {
         let before = {
             let mut desk = desk.lock().unwrap();
             if let Some(first) = first {
