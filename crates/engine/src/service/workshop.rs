@@ -147,17 +147,21 @@ impl super::chats::Stocked {
         Examples { tokens: picked.iter().filter_map(|one| one.tokens).sum(), picked: picked.into(), parts }
     }
 
-    /// The preset whose samplers a session writes with: its own, the one for all of them, or the one
-    /// chats are written with.
+    /// The preset whose samplers a session writes with: its own, or the one for all of them. Without either a
+    /// character is written as freely as the chats, and a preset is changed with a steady hand, as in 3.3.
     pub(super) fn samplers(&self, desk: &Desk) -> Option<Arc<Preset>> {
         let named = |name: &str| self.shelf.library.preset(name).ok()?.map(Arc::new);
+        let chats = || self.shelf.working.as_ref().map(|working| Arc::clone(working.preset()));
         let own = match desk.setting("preset") {
             Some(Value::String(name)) => named(name),
             // Somebody has this one follow the chats, whatever the others do.
-            Some(Value::Bool(false)) => None,
+            Some(Value::Bool(false)) => return chats(),
             _ => self.co_creators().and_then(|all| all.get("presetId")).and_then(Value::as_str).and_then(named),
         };
-        own.or_else(|| self.shelf.working.as_ref().map(|working| Arc::clone(working.preset())))
+        own.or_else(|| {
+            let preset = chats()?;
+            Some(Arc::new(if desk.kind() == Kind::Card { preset.without_penalties() } else { preset.steady() }))
+        })
     }
 }
 

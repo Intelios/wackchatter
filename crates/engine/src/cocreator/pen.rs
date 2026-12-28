@@ -8,10 +8,11 @@ use wackchatter_story::draft::Change;
 
 use super::Desk;
 use super::tools::{self, Bench, Done, other_names, plain};
+use crate::session::called;
 
 /// The arguments that are texts to be read as they are written. Half of any other says nothing.
 const TEXTS: [&str; 2] = ["new_text", "text"];
-/// What a new block goes by until it is there.
+/// What a new block goes by until it is there, and a number after the first.
 const NEW: &str = "being-written";
 
 /// What a call would do if this were all of it.
@@ -23,34 +24,58 @@ pub struct Pen {
     pub changes: Vec<Change>,
     /// It writes the whole text, and doesn't change a part of it.
     pub afresh: bool,
+    /// What people would call that place, once this is done.
+    pub label: Option<String>,
 }
 
 impl Desk {
-    /// What the model is writing with this call, as far as `json` goes.
-    pub fn writing(&self, tool: &str, json: &str) -> Pen {
+    /// What the model is writing with calls that weren't run yet: the id, the tool and the JSON of each, as
+    /// far as that goes. Every one finds what those before it did.
+    pub fn writing(&self, calls: &[(String, String, String)]) -> Vec<Pen> {
+        // Where somebody types, nothing of it will be written.
+        let (mut draft, mut seen) = (self.typed_draft(), self.now.told.draft.clone());
+        let mut edit = self.now.next_edit();
+        let mut pens: Vec<Pen> = Vec::new();
+        for (at, (_, tool, json)) in calls.iter().enumerate() {
+            let bench = Bench { draft: &draft, seen: &seen, references: &[], edit, half: true, ..self.bench() };
+            let new = if at == 0 { NEW.to_owned() } else { format!("{NEW}-{}", at + 1) };
+            let pen = self.pen(tool, json, &bench, &new);
+            for change in &pen.changes {
+                draft.make(change);
+                seen.follow(change);
+            }
+            edit += u32::from(!pen.changes.is_empty());
+            pens.push(pen);
+        }
+        pens
+    }
+
+    fn pen(&self, tool: &str, json: &str, bench: &Bench<'_>, new: &str) -> Pen {
         let mut args = so_far(json);
         let begun = TEXTS.iter().any(|text| args.keys().any(|key| is(key, text)));
         if !begun {
             // Which place it is about can be known before the first word is there.
             args.extend(TEXTS.map(|text| (text.to_owned(), json!("…"))));
         }
-        // Where somebody types, nothing of it will be written.
-        let draft = self.typed_draft();
-        let bench = Bench { draft: &draft, references: &[], ..self.bench() };
-        let Ok(Done::Edit { changes, .. }) = tools::run(self.kind(), tool, &Value::Object(args), &bench) else {
+        let Ok(Done::Edit { mut changes, .. }) = tools::run(self.kind(), tool, &Value::Object(args), bench) else {
             return Pen::default();
         };
-        let mut changes = changes;
-        rename(&mut changes);
+        rename(&mut changes, new);
         let is_text = |place: &str| !["/name", "/role", "/keys", "/label"].iter().any(|part| place.ends_with(part));
         let place = changes.iter().find(|change| change.after.is_string() && is_text(&change.place));
         let place = place.or_else(|| changes.first()).map(|change| change.place.clone());
-        Pen { place, changes: if begun { changes } else { Vec::new() }, afresh: !plain(tool).contains("edit") }
+        let label = place.as_deref().map(|place| {
+            let mut then = bench.draft.clone();
+            changes.iter().for_each(|change| then.make(change));
+            called(self.kind(), &then, place)
+        });
+        let changes = if begun { changes } else { Vec::new() };
+        Pen { place, changes, afresh: !plain(tool).contains("edit"), label }
     }
 }
 
 /// A new block gets another id every time it is made up, and here that is with every few letters.
-fn rename(changes: &mut [Change]) {
+fn rename(changes: &mut [Change], name: &str) {
     let new = changes.iter().find(|change| change.before.is_null() && change.place.ends_with("/name"));
     let Some(id) =
         new.and_then(|change| change.place.strip_prefix("prompt/")?.strip_suffix("/name")).map(str::to_owned)
@@ -58,9 +83,9 @@ fn rename(changes: &mut [Change]) {
         return;
     };
     for change in changes {
-        change.place = change.place.replace(&id, NEW);
+        change.place = change.place.replace(&id, name);
         for item in change.after.as_array_mut().into_iter().flatten().filter(|item| **item == *id) {
-            *item = NEW.into();
+            *item = name.into();
         }
     }
 }

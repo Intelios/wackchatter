@@ -185,6 +185,14 @@ fn round(session: &Session, empty: bool, theme: &Theme) -> El {
 /// Why something didn't work, and the way on.
 fn trouble(session: &Session, theme: &Theme) -> Option<El> {
     let link = |label: &'static str| words(label, body(13.5, 600.0), theme.accent);
+    let choose = |label| link(label).on_press(|app: &mut App, tx: &mut Tx| app.choose_model(Job::Cocreator, tx));
+    // It may be the reason for whatever else went wrong.
+    if let Some(model) = session.model.as_ref().filter(|model| model.no_tools) {
+        let thing = if session.kind == Kind::Card { "card" } else { "preset" };
+        let cant = format!("{} can’t use tools, so it can talk about the {thing} but not change it.", model.name);
+        let why = session.trouble.as_ref().map(|why| format!("{why} ")).unwrap_or_default() + &cant;
+        return Some(trouble_line(&why, Some(choose("Choose another")), theme));
+    }
     let (why, way): (String, Option<El>) = match &session.trouble {
         Some(why) => {
             let waits = matches!(session.talk.last(), Some(Talk::You { .. })) && session.live.is_none();
@@ -196,11 +204,7 @@ fn trouble(session: &Session, theme: &Theme) -> Option<El> {
             });
             (why.to_string(), again)
         }
-        None if session.model.is_none() => {
-            let choose = link("Choose a model");
-            let choose = choose.on_press(|app: &mut App, tx: &mut Tx| app.choose_model(Job::Cocreator, tx));
-            ("The Co-Creator has no model yet.".into(), Some(choose))
-        }
+        None if session.model.is_none() => ("The Co-Creator has no model yet.".into(), Some(choose("Choose a model"))),
         None => return None,
     };
     Some(trouble_line(&why, way, theme))

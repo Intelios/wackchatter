@@ -16,7 +16,8 @@ pub struct Workshop {
     /// What there is to say to them with a click.
     pub commands: Vec<Snippet>,
     pub sets: Arc<[ExampleSet]>,
-    /// The preset whose samplers they write with, unless that is the one chats are written with.
+    /// The preset whose samplers they write with. Without one, characters are written as freely as the chats,
+    /// and presets are changed with a steady hand.
     pub samplers: Option<Arc<str>>,
     /// What they are told about cards, about presets, and what is asked when examples are to be
     /// analysed.

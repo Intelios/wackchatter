@@ -1506,7 +1506,7 @@ fn a_session_from_another_version_is_told_apart() {
 fn what_is_being_written_can_be_read_already() {
     let (_folder, mut desk) = begun(Kind::Card, wren());
     let pen = |desk: &Desk, tool: &str, json: &str| {
-        let Pen { place, changes, afresh } = desk.writing(tool, json);
+        let Pen { place, changes, afresh, .. } = desk.writing(&[("a".into(), tool.into(), json.into())]).remove(0);
         let mut draft = desk.draft().clone();
         changes.iter().for_each(|change| draft.make(change));
         let says = place.as_deref().filter(|_| !changes.is_empty()).map(|place| draft.text(place).to_owned());
@@ -1525,6 +1525,9 @@ fn what_is_being_written_can_be_read_already() {
     assert_eq!(pen(&desk, "write_field", greeting), ("greeting/new-1".into(), Some("Fog".into()), true));
     let entry = r#"{"entry":"The mill","keys":["mill"],"text":"It tur"#;
     assert_eq!(pen(&desk, "write_entry", entry), ("entry/new-1/text".into(), Some("It tur".into()), true));
+    // In whichever order it writes them.
+    let entry = r#"{"entry":"The mill","text":"It tur"#;
+    assert_eq!(pen(&desk, "write_entry", entry), ("entry/new-1/text".into(), Some("It tur".into()), true));
     assert_eq!(pen(&desk, "remove_greeting", r#"{"number": 2}"#).1, None, "there is nothing to read of it");
     assert_eq!(*desk.draft(), wren(), "nothing of it is kept");
     done(&mut desk, "write_field", json!({ "field": "greeting", "text": "Fog." }));
@@ -1535,4 +1538,14 @@ fn what_is_being_written_can_be_read_already() {
     let shown = pen(&desk, "add_block", block);
     assert_eq!(shown, ("prompt/being-written/content".into(), Some("Let a sce".into()), true));
     assert_eq!(shown, pen(&desk, "add_block", block));
+
+    // It is called what it will be before there is a word of it.
+    let label = |desk: &Desk, tool: &str, json: &str| {
+        desk.writing(&[("a".into(), tool.into(), json.into())]).remove(0).label.unwrap_or_default()
+    };
+    assert_eq!(label(&desk, "add_block", r#"{"name":"Pacing","#), "Pacing");
+    assert_eq!(label(&desk, "write_block", r#"{"block":"Style","#), "✒️ Style");
+    let (_folder, desk) = begun(Kind::Card, wren());
+    assert_eq!(label(&desk, "write_entry", r#"{"entry":"The mill","keys":["mill"],"#), "The mill");
+    assert_eq!(label(&desk, "write_field", r#"{"field":"greeting","#), "Greeting 4");
 }

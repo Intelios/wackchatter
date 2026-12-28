@@ -91,6 +91,8 @@ pub struct Offer {
     /// The most it can hold, in tokens.
     pub context: Option<u64>,
     pub price: Price,
+    /// It can't call tools, so as a Co-Creator it could only talk. Many of those people write stories with can't.
+    pub no_tools: bool,
 }
 
 /// What a model costs.
@@ -260,6 +262,7 @@ fn describe(
         // What a server says about itself is truer than what a list has about it.
         context: listed.context.or_else(|| listing?.context),
         price,
+        no_tools: listing.is_some_and(|listing| listing.no_tools),
         pick: Pick::new(&*connection.id, &*listed.id),
     }
 }

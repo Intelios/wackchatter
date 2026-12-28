@@ -133,6 +133,7 @@ impl Stocked {
             levels: model.map(Model::levels).unwrap_or_default().into(),
             own: own.map(|own| model.map_or(own, |model| model.settle(own))),
             preset: (effort, model.map_or(Own::Auto, |model| model.means(effort))),
+            no_tools: model.is_some_and(Model::no_tools),
             pick,
         }
     }

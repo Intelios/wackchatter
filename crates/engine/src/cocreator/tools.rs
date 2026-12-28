@@ -22,6 +22,8 @@ pub(super) struct Bench<'a> {
     /// The number the edit will have, if this makes one.
     pub edit: u32,
     pub today: Date,
+    /// The call is still being written, so what it leaves out may come yet.
+    pub half: bool,
 }
 
 /// An example card, or a preset kept to learn from. It can be read and never changed.

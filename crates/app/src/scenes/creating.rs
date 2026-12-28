@@ -171,7 +171,9 @@ pub fn writing(app: &mut App) {
                 label: Some("First message".into()),
                 bits: marked("", SO_FAR).into(),
                 instead_of: Some(old.into()),
+                is_whole: false,
             }),
+            written: Vec::new(),
             again: None,
             folding: false,
         }));
@@ -245,6 +247,14 @@ pub fn endless(app: &mut App, id: &str) {
 #[cfg(test)]
 pub fn writes(app: &mut App, so_far: &str) {
     with(app, |session| {
+        let description = session.draft.text("description").to_owned();
+        let whole = Writing {
+            place: Some("description".into()),
+            label: Some("Description".into()),
+            bits: marked("", &description).into(),
+            instead_of: Some(description.as_str().into()),
+            is_whole: true,
+        };
         session.live = Some(Arc::new(Drafting {
             began: Instant::now(),
             thoughts: "".into(),
@@ -254,7 +264,9 @@ pub fn writes(app: &mut App, so_far: &str) {
                 label: Some("First message".into()),
                 bits: marked("", so_far).into(),
                 instead_of: None,
+                is_whole: false,
             }),
+            written: vec![whole],
             again: None,
             folding: false,
         }));

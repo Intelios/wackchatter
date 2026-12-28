@@ -1016,6 +1016,7 @@ impl Service {
         let live = live.map(|(mut live, changes)| {
             if !shown {
                 (live.thoughts, live.text, live.writing) = ("".into(), "".into(), None);
+                live.written.clear();
             } else if !changes.is_empty() {
                 let draft = Arc::make_mut(&mut draft);
                 changes.iter().for_each(|change| draft.make(change));
@@ -1133,36 +1134,35 @@ fn drafting(run: &Run, desk: &Desk) -> (Drafting, Vec<Change>) {
     let kept = desk.entries().get(now.from..).unwrap_or_default();
     let replied = kept.iter().any(|entry| matches!(entry, cocreator::Entry::Reply { .. }));
     let ran = kept.iter().filter(|entry| matches!(entry, cocreator::Entry::Answer { .. })).count();
-    let call = now.calls.get(if replied { ran } else { now.calls.len().saturating_sub(1) });
-    let pen = call.map(|(_, tool, json)| desk.writing(tool, json));
-    let mut changes = Vec::new();
-    let writing = pen.map(|pen| {
-        let before = desk.typed_draft();
-        let mut then = before.clone();
+    let calls = now.calls.get(if replied { ran } else { 0 }..).unwrap_or_default();
+    let mut then = desk.typed_draft();
+    let (mut changes, mut written) = (Vec::new(), Vec::new());
+    for pen in desk.writing(calls) {
+        let was = pen.place.as_deref().map(|place| then.text(place).to_owned()).unwrap_or_default();
         pen.changes.iter().for_each(|change| then.make(change));
-        let place = pen.place.as_deref();
-        let was = place.map(|place| before.text(place)).unwrap_or_default();
-        let is = place.filter(|_| !pen.changes.is_empty()).map(|place| then.text(place));
+        let is = pen.place.as_deref().filter(|_| !pen.changes.is_empty()).map(|place| then.text(place));
         let bits = match is {
             Some(is) if pen.afresh => vec![(wackchatter_story::marks::Bit::New, 0..is.len())],
-            Some(is) => wackchatter_story::marks::marked(was, is),
+            Some(is) => wackchatter_story::marks::marked(&was, is),
             None => Vec::new(),
         };
-        let writing = Writing {
-            label: place.map(|place| session::called(desk.kind(), &then, place).into()),
+        written.push(Writing {
+            label: pen.label.map(Into::into),
             instead_of: (pen.afresh && is.is_some() && !was.is_empty()).then(|| was.into()),
             bits: bits.into(),
-            place: pen.place.as_deref().map(Into::into),
-        };
-        changes = pen.changes;
-        writing
-    });
+            place: pen.place.map(Into::into),
+            is_whole: true,
+        });
+        changes.extend(pen.changes);
+    }
+    let writing = written.pop().map(|last| Writing { is_whole: false, ..last });
     let text = |text: &str| if replied || now.folding { "" } else { text }.into();
     let live = Drafting {
         began: run.began,
         thoughts: text(js::trim(&now.arrived.thoughts)),
         text: text(js::trim(&now.arrived.text)),
         writing,
+        written,
         again: now.arrived.again.clone(),
         folding: now.folding,
     };

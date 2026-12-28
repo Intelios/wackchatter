@@ -239,20 +239,23 @@ pub fn instructions(app: &App, tall: f32) -> El {
 /// The preset whose samplers it writes with, to be picked.
 fn samplers(app: &App, session: &Session, all: bool) -> El {
     let theme = &app.look.theme;
-    let follows = match &app.view.bench.name {
-        Some(name) => format!("As in your chats ({name})"),
-        None => "As in your chats".to_owned(),
-    };
+    let of_chats = app.view.bench.name.as_ref().map(|name| format!(" ({name})")).unwrap_or_default();
+    let follows = format!("Just as in your chats{of_chats}");
     let everywhere = app.view.desk.workshop.samplers.as_deref();
-    let usual = format!("As in every session ({})", everywhere.unwrap_or("as in your chats"));
+    let (alone, in_short) = match session.kind {
+        Kind::Card => (format!("As freely as your chats{of_chats}"), "as freely as your chats"),
+        Kind::Preset => ("Steady, for exact changes".to_owned(), "steady, for exact changes"),
+    };
+    let usual = format!("As in every session ({})", everywhere.unwrap_or(in_short));
     let here = session.set.get("preset");
+    let is_usual = everywhere.is_none() && (all || here.is_none());
     let chosen = match (all, here) {
-        (true, _) => everywhere.map_or_else(|| follows.clone(), str::to_owned),
+        (true, _) => everywhere.map_or_else(|| alone.clone(), str::to_owned),
         (false, Some(Value::String(name))) => name.clone(),
         (false, Some(Value::Bool(false))) => follows.clone(),
         _ => usual.clone(),
     };
-    let first: Vec<String> = if all { vec![follows] } else { vec![usual, follows] };
+    let first: Vec<String> = if all { vec![alone] } else { vec![usual, follows] };
     let key = if all { "samplers of every session" } else { "samplers of this session" };
     let now = chosen.clone();
     let picks = select(key, "Samplers", &chosen, app, move |app| {
@@ -270,7 +273,12 @@ fn samplers(app: &App, session: &Session, all: bool) -> El {
             }
         })
     });
-    let about = "How freely it writes. A preset’s prompts are for your chats, and it never sees them.";
+    let about = if is_usual {
+        "How freely it writes. Penalties for repetition are left out, because it has to quote your words to change \
+         them."
+    } else {
+        "How freely it writes. A preset’s prompts are for your chats, and it never sees them."
+    };
     labelled("Samplers", picks, Some(about), theme)
 }
 

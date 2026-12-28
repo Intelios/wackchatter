@@ -2,7 +2,7 @@
 //! person's part is written beforehand, and everything in it is made up.
 //!
 //!     cargo run -p wackchatter-engine --example live -- <what> --library <folder> --model <id>
-//!         [--connection <name>] [--effort <level>] [--session <file>] [--quiet]
+//!         [--connection <name>] [--effort <level>] [--samplers <json>] [--session <file>] [--quiet]
 //!
 //! `what` is `card` for a Co-Creator's work on a card that starts empty, `preset` for its work on a
 //! large preset, `greetings` for a few questions about a card with three of them, or `chat` for a chat
@@ -213,7 +213,9 @@ async fn cocreate(model: &Model, effort: Option<Effort>, what: &str, arguments: 
     }
     println!("The session is in {}.", session.display());
     let desk = Mutex::new(Desk::create(&session, kind, None, draft, own, Vec::new()).unwrap());
-    let writer = Writer { model, provider: model.provider(), effort: effort.unwrap_or(Effort::Medium), sampling: None };
+    let samplers = arguments.after("--samplers").map(|json| Preset::read(serde_json::from_str(json).unwrap()).unwrap());
+    let effort = effort.unwrap_or(Effort::Medium);
+    let writer = Writer { model, provider: model.provider(), effort, sampling: samplers.as_ref() };
 
     let mut bill = Bill::default();
     for (number, (first, says)) in turns.iter().enumerate() {

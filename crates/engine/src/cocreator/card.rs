@@ -581,7 +581,7 @@ fn write_entry(args: &Args, bench: &Bench<'_>) -> Outcome {
     }
     // Without any, nothing would ever bring it in.
     let always = args.flag("always").unwrap_or_else(|| draft.entry(id).always);
-    if is_new && !always && keys.as_ref().is_none_or(Vec::is_empty) {
+    if is_new && !always && keys.as_ref().is_none_or(Vec::is_empty) && !bench.half {
         return Err(left_out("keys"));
     }
     if !args.says_more_than("entry") {

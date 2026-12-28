@@ -7,13 +7,14 @@ use rune::{Key, Tx};
 use serde_json::{Map, Value, json};
 use wackchatter_engine::session::Session;
 use wackchatter_engine::session::trials::Trials;
-use wackchatter_engine::{Choose, Command, State};
+use wackchatter_engine::{Choose, Command, State, Work};
 use wackchatter_library::{Job, Library, sample};
 use wackchatter_story::card::Card;
 
 use super::common::Home;
 use super::replies::Real;
 use crate::app::App;
+use crate::popup::{Pane, Popup};
 
 pub const MIRA: &str = "Mira Vale.png";
 const SIZE: (f32, f32) = (1440.0, 900.0);
@@ -264,6 +265,57 @@ fn somebody_picks_whom_a_preset_is_tried_with() {
         real.draw(4);
         real.until_session(|session| bench(session).list.len() == left);
     }
+}
+
+/// Many of the models people write stories with can only talk. Nobody has to find that out by asking.
+#[test]
+fn a_model_that_can_only_talk_is_told_from_the_others() {
+    let mut real = Real::about(Some(MIRA));
+    let says = |real: &Real, words: &str| {
+        real.window.elements().iter().any(|one| one.text.as_deref().is_some_and(|text| text.contains(words)))
+    };
+    assert!(!says(&real, "can’t use tools"));
+    real.window.update_if(|app, _| {
+        let to = json!({ "connectionId": "here", "modelId": "anthracite-org/magnum-v4-72b" });
+        app.work(Work::Set { what: "model".into(), to });
+        true
+    });
+    real.until_session(|session| session.model.as_ref().is_some_and(|model| model.no_tools));
+    assert!(says(&real, "can’t use tools, so it can talk about the card but not change it."));
+    real.window.click_by_role("button", "Choose another");
+    real.draw(20);
+    assert_eq!(real.window.state.popup, Some(Popup::Island(Pane::Model(Job::Cocreator))));
+}
+
+/// What it wrote first stays on the page while it writes the next thing, and nobody can type into it.
+#[test]
+fn a_text_that_is_written_stays_until_it_is_there() {
+    let mut real = Real::about(Some(MIRA));
+    real.writes("Put the lamp out.");
+    let mut asked = real.home.provider.asked();
+    let next = |asked: &mut crate::tests::common::Asked, at: u32, tool: &str, json: &str| {
+        let call = json!({ "index": at, "id": format!("c{at}"), "function": { "name": tool, "arguments": json } });
+        asked.send(&json!({ "choices": [{ "index": 0, "delta": { "tool_calls": [call] } }] }));
+    };
+    next(&mut asked, 0, "write_field", r#"{"field":"scenario","text":"The lamp is out."}"#);
+    next(&mut asked, 1, "write_field", r#"{"field":"personality","text":"Dry, and "#);
+    real.until_session(|session| session.draft.text("personality") == "Dry, and");
+    let texts =
+        |real: &Real| -> Vec<String> { real.window.elements().iter().filter_map(|one| one.text.clone()).collect() };
+    let shown = texts(&real);
+    assert!(
+        shown.iter().any(|text| text == "The lamp is out.") && shown.iter().any(|text| text.starts_with("Dry, and"))
+    );
+    next(&mut asked, 1, "", r#"patient."}"#);
+    asked.end("tool_calls");
+    let mut asked = real.home.provider.asked();
+    asked.say("It is dark.");
+    asked.end("stop");
+    real.until_session(|session| session.live.is_none());
+    assert_eq!(
+        (real.reads("field scenario"), real.reads("field personality")),
+        ("The lamp is out.".into(), "Dry, and patient.".into())
+    );
 }
 
 #[test]

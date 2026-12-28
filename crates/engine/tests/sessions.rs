@@ -400,6 +400,83 @@ fn what_somebody_is_typing_comes_before_what_a_model_writes_there() {
     room.until(|session| session.live.is_none());
 }
 
+/// More than one call can come in a reply, and none is run before all of it is there.
+#[test]
+fn what_was_written_stays_while_the_next_thing_is() {
+    let mut room = Room::about(Some(MIRA));
+    room.work(Work::Say("Put the lamp out.".into()));
+    let mut asked = room.desk.provider.asked();
+    let next = |asked: &mut common::Asked, at: u32, tool: &str, json: &str| {
+        let call = json!({ "index": at, "id": "call", "function": { "name": tool, "arguments": json } });
+        asked.send(&json!({ "choices": [{ "index": 0, "delta": { "tool_calls": [call] } }] }));
+    };
+    next(&mut asked, 0, "write_field", r#"{"field":"scenario","text":"The lamp is out."}"#);
+    room.until(|session| session.draft.text("scenario") == "The lamp is out.");
+    let new = r#"{"entry":"The wreck","text":"Off the point"#;
+    next(&mut asked, 1, "write_entry", new);
+    let session = room.until(|session| session.draft.text("entry/new-2/text") == "Off the point");
+    assert_eq!(session.draft.text("scenario"), "The lamp is out.");
+    let live = session.live.as_ref().unwrap();
+    assert_eq!(live.writing.as_ref().unwrap().label.as_deref(), Some("The wreck"), "by the name it will have");
+    let whole = live.at("scenario").unwrap();
+    assert!(whole.is_whole && whole.instead_of.is_some());
+    // The next one builds on it.
+    next(&mut asked, 1, "", r#".","keys":["wreck"]}"#);
+    next(&mut asked, 2, "edit_field", r#"{"field":"scenario","old_text":"out","new_text":"cold"}"#);
+    let session = room.until(|session| session.draft.text("scenario") == "The lamp is cold.");
+    assert_eq!(session.draft.text("entry/new-2/text"), "Off the point.");
+    asked.end("tool_calls");
+
+    // Some servers call every one of them the same, and no answer could be told from another then.
+    let mut asked = room.desk.provider.asked();
+    let messages = asked.body["messages"].as_array().unwrap();
+    let calls = messages.iter().rfind(|one| one["tool_calls"].is_array()).unwrap()["tool_calls"].as_array().unwrap();
+    let calls: Vec<_> = calls.iter().map(|call| call["id"].as_str().unwrap()).collect();
+    let answers: Vec<_> = messages.iter().filter_map(|one| one["tool_call_id"].as_str()).collect();
+    assert_eq!((calls.len(), &calls), (3, &answers));
+    assert!(calls[0] != calls[1] && calls[1] != calls[2] && calls[0] != calls[2], "{calls:?}");
+    asked.say("It is.");
+    asked.end("stop");
+    let session = room.until(|session| session.live.is_none());
+    assert_eq!(session.draft.text("scenario"), "The lamp is cold.");
+}
+
+/// Whoever changes a text has to quote it to the letter, which the samplers of a story are made to prevent.
+#[test]
+fn nobody_is_punished_for_quoting() {
+    let asked = |room: &mut Room, says: &str| {
+        room.work(Work::Say(says.into()));
+        let mut asked = room.desk.provider.asked();
+        asked.say("Yes.");
+        let sent = ["temperature", "frequency_penalty", "presence_penalty"].map(|key| asked.body[key].clone());
+        asked.end("stop");
+        room.until(|session| session.live.is_none());
+        sent
+    };
+    let mut room = Room::new();
+    let put = |place: &str, value: Value| Command::Preset(Tune::Put { place: place.into(), value });
+    room.desk.window.engine.send(put("temperature", 1.4.into()));
+    room.desk.window.engine.send(put("frequency_penalty", 0.6.into()));
+    let story = [json!(1.4), json!(0.6), Value::Null];
+    room.sit(Sit::Card(Some(MIRA.into())));
+    assert_eq!(asked(&mut room, "Hello."), [json!(1.4), Value::Null, Value::Null], "it writes as freely");
+    room.sit(Sit::Preset(sample::LONG_EVENINGS.into()));
+    assert_eq!(asked(&mut room, "Hello."), [json!(0.2), Value::Null, Value::Null]);
+    room.work(Work::Set { what: "preset".into(), to: false.into() });
+    assert_eq!(asked(&mut room, "Hello again."), story, "unless somebody wants it so");
+}
+
+#[test]
+fn a_model_that_cant_change_anything_is_known_as_one() {
+    let mut room = Room::about(Some(MIRA));
+    assert!(!room.session().model.as_ref().unwrap().no_tools, "nobody knows this one, so nothing is said");
+    let to = json!({ "connectionId": "here", "modelId": "anthracite-org/magnum-v4-72b" });
+    room.work(Work::Set { what: "model".into(), to });
+    let session = room.session();
+    let model = session.model.as_ref().unwrap();
+    assert!(model.no_tools, "{}", model.name);
+}
+
 /// What a summary used is in the log, whoever asked for it, and so is what a request used that no
 /// provider counted.
 #[test]

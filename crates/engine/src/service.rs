@@ -416,6 +416,8 @@ pub struct Picked {
     pub own: Option<Own>,
     /// What the preset has for all models, and what that comes to with this one.
     pub preset: (Effort, Own),
+    /// It can't call tools, as far as anybody knows.
+    pub no_tools: bool,
 }
 
 /// The folders beside the library that the engine writes to, and whom it asks without being told

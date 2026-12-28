@@ -493,8 +493,11 @@ fn model(choice: &Choice, hot: bool, picked: bool, wants: Wants, theme: &Theme) 
         .font(TextStyle { line_height: 16.9, ..body(13.5, 500.0) })
         .color(if picked { theme.accent } else { theme.text })
         .truncate();
+    // Whoever picks one to write with has no use for that.
+    let cant = offer.no_tools && wants == Wants::Job(Job::Cocreator);
     let about =
-        text(about.as_str()).font(TextStyle { line_height: 14.4, ..body(11.5, 400.0) }).color(theme.muted).truncate();
+        if cant { Cow::Owned(format!("Can’t make changes · {about}")) } else { Cow::Borrowed(about.as_str()) };
+    let about = text(about).font(TextStyle { line_height: 14.4, ..body(11.5, 400.0) }).color(theme.muted).truncate();
     let pick = offer.pick.clone();
     let go = row()
         .w_full()

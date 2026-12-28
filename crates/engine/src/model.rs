@@ -185,6 +185,11 @@ impl Model {
         self.takes
     }
 
+    /// Whether the catalogue says that it can't call tools.
+    pub fn no_tools(&self) -> bool {
+        self.listing.as_ref().is_some_and(|listing| listing.no_tools)
+    }
+
     /// The most it can hold, in tokens, when the catalogue knows.
     pub fn context(&self) -> Option<u64> {
         self.listing.as_ref()?.context

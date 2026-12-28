@@ -961,6 +961,7 @@ fn opus(market: &Market) -> Option<Picked> {
         levels: [Level::Low, Level::Medium, Level::High, Level::Xhigh, Level::Max].into(),
         own: Some(Own::At(Level::High)),
         preset: (Effort::Medium, Own::At(Level::Medium)),
+        no_tools: false,
     })
 }
 

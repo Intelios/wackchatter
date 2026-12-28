@@ -211,6 +211,7 @@ impl Service {
                 thoughts: text(&now.arrived.thoughts),
                 text: text(&now.arrived.text),
                 writing: None,
+                written: Vec::new(),
                 again: now.arrived.again.clone(),
                 folding: false,
             })

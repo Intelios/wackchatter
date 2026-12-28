@@ -365,8 +365,7 @@ fn both_key(place: &str) -> String {
 /// is in many.
 pub fn reads<'a>(app: &'a App, session: &'a Session, place: &str) -> (Option<String>, Cow<'a, str>) {
     let says = session.draft.text(place);
-    let writing = session.live.as_ref().and_then(|live| live.writing.as_ref()?.place.as_deref());
-    if writing == Some(place) {
+    if session.live.as_ref().is_some_and(|live| live.at(place).is_some()) {
         return (None, says.into());
     }
     if let Some(lit) = with_before(app, session, place) {
@@ -380,10 +379,16 @@ pub fn reads<'a>(app: &'a App, session: &'a Session, place: &str) -> (Option<Str
 /// before.
 pub fn words(app: &App, session: &Session, place: &str, label: &str, font: TextStyle, hint: &'static str) -> El {
     let theme = &app.look.theme;
-    let writing = session.live.as_ref().and_then(|live| live.writing.as_ref());
-    if let Some(writing) = writing.filter(|writing| writing.place.as_deref() == Some(place)) {
+    if let Some(writing) = session.live.as_ref().and_then(|live| live.at(place)) {
         let says = session.draft.text(place);
-        return arriving(app, says, writing, font, &Look::of(app, session, place, place, says));
+        let draw = || arriving(app, says, writing, font, &Look::of(app, session, place, place, says));
+        if !writing.is_whole {
+            return draw();
+        }
+        // A long one costs more than the one that is written, and nothing about it changes any more.
+        let bits: Vec<_> = writing.bits.iter().map(|(bit, at)| (*bit == Bit::New, at.start, at.end)).collect();
+        let same = (says, &writing.instead_of, bits, app.look.revision, font.size.to_bits());
+        return memo(format!("all of {place}"), same, draw);
     }
     let lit = session.marks.iter().find(|lit| *lit.place == *place);
     let state = &app.cocreator;
@@ -512,7 +517,7 @@ fn arriving(app: &App, says: &str, writing: &Writing, font: TextStyle, look: &Lo
             words.font(font).color(theme.text).wrap().wrap_anywhere().w_full().min_h(font.line_height)
         };
         let key = format!("line {n}");
-        if is_in(last.end) {
+        if is_in(last.end) && !writing.is_whole {
             return draw(new)
                 .inline(last.end - start, InlineBox::new(17.0, 19.0).align(InlineAlign::Middle), {
                     row().justify_center().child(caret(app.still.get(), theme))

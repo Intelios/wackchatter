@@ -943,6 +943,7 @@ impl Desk {
             references: &self.references,
             edit: self.now.next_edit(),
             today: Zoned::now().date(),
+            half: false,
         }
     }
 

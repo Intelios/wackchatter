@@ -162,6 +162,24 @@ impl Preset {
         }
     }
 
+    /// The same preset without what keeps a model from saying a word again. Whoever has to quote is punished
+    /// for every word of it.
+    #[must_use]
+    pub fn without_penalties(&self) -> Self {
+        let mut raw = self.0.clone();
+        raw.retain(|key, _| !["frequency_penalty", "presence_penalty", "repetition_penalty"].contains(&&**key));
+        Self(raw)
+    }
+
+    /// The same for a task that has to be done to the letter, in which nothing is to be thought up.
+    #[must_use]
+    pub fn steady(&self) -> Self {
+        let Self(mut raw) = self.without_penalties();
+        raw.retain(|key, _| !["top_p", "top_k", "min_p", "top_a", "seed"].contains(&&**key));
+        raw.insert("temperature".into(), 0.2.into());
+        Self(raw)
+    }
+
     pub fn effort(&self) -> Effort {
         self.0.get("reasoning_effort").and_then(Value::as_str).and_then(Effort::read).unwrap_or_default()
     }

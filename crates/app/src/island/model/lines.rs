@@ -164,6 +164,7 @@ pub fn lines(market: &Market, typed: &str) -> Vec<Line> {
                 brand: None,
                 context: None,
                 price: Price::Unknown,
+                no_tools: false,
             };
             let about = format!("Use this id · {}", source.connection.name);
             let starred = starred(&offer.pick);
@@ -273,6 +274,7 @@ mod tests {
             brand: None,
             context: None,
             price: Price::Unknown,
+            no_tools: false,
         }
     }
 

@@ -223,10 +223,19 @@ pub struct Drafting {
     pub text: Arc<str>,
     /// It works on something it hasn't shown yet: which thing, once that is known.
     pub writing: Option<Writing>,
+    /// What it has written before that in the same reply. Nothing is done before all of a reply is there.
+    pub written: Vec<Writing>,
     /// It is asked for again, because the last try came to nothing.
     pub again: Option<Again>,
     /// The older part of the conversation is being summarised.
     pub folding: bool,
+}
+
+impl Drafting {
+    /// What is written into this place, by a call that isn't run yet.
+    pub fn at(&self, place: &str) -> Option<&Writing> {
+        self.writing.iter().chain(self.written.iter().rev()).find(|one| one.place.as_deref() == Some(place))
+    }
 }
 
 /// A place of the draft something is being written into.
@@ -238,6 +247,8 @@ pub struct Writing {
     pub instead_of: Option<Arc<str>>,
     /// The words of it that are new so far, and those that are to go.
     pub bits: Arc<[(Bit, Range<usize>)]>,
+    /// All of it is there, and it only waits for the rest of the reply.
+    pub is_whole: bool,
 }
 
 /// The fields somebody could write a card's text in. Its lorebook isn't one, as few cards have any.
