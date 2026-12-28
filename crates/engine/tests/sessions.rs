@@ -341,6 +341,29 @@ fn a_reply_that_fails_says_why_and_can_be_asked_for_again() {
     assert_eq!((session.talk.len(), session.trouble.clone()), (2, None));
 }
 
+/// Nobody can tell which calls of half a reply are whole, whichever server it came from.
+#[test]
+fn a_reply_that_runs_out_among_its_calls_changes_nothing() {
+    let mut room = Room::about(Some(MIRA));
+    let before = room.card(MIRA).text("scenario").to_owned();
+    room.work(Work::Say("Put the lamp out.".into()));
+    let mut asked = room.desk.provider.asked();
+    asked.call("write_field", r#"{"field":"scenario","text":"The lamp is out."}"#);
+    let half = json!({ "index": 1, "id": "call-2", "function": { "name": "read_field", "arguments": "" } });
+    asked.send(&json!({ "choices": [{ "index": 0, "delta": { "tool_calls": [half] } }] }));
+    asked.end("length");
+
+    let mut asked = room.desk.provider.asked();
+    let answers: Vec<_> =
+        asked.body["messages"].as_array().unwrap().iter().filter(|one| one["role"] == "tool").collect();
+    assert_eq!(answers.len(), 2);
+    assert!(answers.iter().all(|one| one["content"].as_str().unwrap().contains("cut off")), "{answers:?}");
+    asked.say("One at a time, then.");
+    asked.end("stop");
+    let session = room.until(|session| session.live.is_none());
+    assert_eq!((session.draft.text("scenario"), session.changes), (before.as_str(), 0));
+}
+
 #[test]
 fn a_preset_is_worked_on_the_same_way() {
     let mut room = Room::new();

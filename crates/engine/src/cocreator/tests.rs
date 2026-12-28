@@ -1178,6 +1178,20 @@ async fn a_long_conversation_goes_on_from_a_summary() {
     same_when_reopened(&folder, &desk);
 }
 
+#[tokio::test]
+async fn a_word_is_summarised_too() {
+    let (_folder, desk) = begun(Kind::Card, wren());
+    let desk = Mutex::new(desk);
+    assert_eq!(play(&desk, vec![say("No.")]).await.0, Ok(Ending::Done));
+    lock(&desk).say("Why not?").unwrap();
+    let model = claude();
+    let provider = ScriptedProvider::new([say("The model declined.")]);
+    let ending = sum_up(&desk, &writer(&model, &provider), &CancellationToken::new(), &|_| {}).await;
+    assert_eq!(ending, Ok(Ending::Done));
+    let asked = provider.requests()[0].messages[0].text();
+    assert!(asked.contains("[assistant]\nNo.\n"), "{asked}");
+}
+
 /// A summary costs a request, so it has to make room. Here the draft alone is more than the model
 /// was made for, and nothing that is said about it can change that.
 #[tokio::test]
