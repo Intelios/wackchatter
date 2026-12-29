@@ -17,7 +17,7 @@ wackchatter-library = { path = "crates/library" }
 wackchatter-engine = { path = "crates/engine" }
 
 # Everything between the app and a model, at one revision that is on GitHub (AGENTS.md).
-wackcore = { git = "https://github.com/Intelios/WackCore", rev = "52e7077aaecf7741a06d461c054457eb8296349f", default-features = false, features = ["providers", "catalog", "agent", "logos"] }
+wackcore = { git = "https://github.com/Intelios/WackCore", rev = "e5ab14e8e61af2fdd410c917a57385c842b26de4", default-features = false, features = ["providers", "catalog", "agent", "logos"] }
 
 # Rune is pre-release: one pinned revision, bumped on purpose and never by accident (AGENTS.md).
 # Of the kit, the scroll bar, the slider without its looks, and the list whose rows can be dragged.

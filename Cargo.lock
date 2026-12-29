@@ -2556,7 +2556,7 @@ dependencies = [
 [[package]]
 name = "wackcore"
 version = "1.0.0"
-source = "git+https://github.com/Intelios/WackCore?rev=52e7077aaecf7741a06d461c054457eb8296349f#52e7077aaecf7741a06d461c054457eb8296349f"
+source = "git+https://github.com/Intelios/WackCore?rev=e5ab14e8e61af2fdd410c917a57385c842b26de4#e5ab14e8e61af2fdd410c917a57385c842b26de4"
 dependencies = [
  "wackcore-agent",
  "wackcore-catalog",
@@ -2568,7 +2568,7 @@ dependencies = [
 [[package]]
 name = "wackcore-agent"
 version = "1.0.0"
-source = "git+https://github.com/Intelios/WackCore?rev=52e7077aaecf7741a06d461c054457eb8296349f#52e7077aaecf7741a06d461c054457eb8296349f"
+source = "git+https://github.com/Intelios/WackCore?rev=e5ab14e8e61af2fdd410c917a57385c842b26de4#e5ab14e8e61af2fdd410c917a57385c842b26de4"
 dependencies = [
  "serde_json",
  "wackcore-providers",
@@ -2577,7 +2577,7 @@ dependencies = [
 [[package]]
 name = "wackcore-catalog"
 version = "1.0.0"
-source = "git+https://github.com/Intelios/WackCore?rev=52e7077aaecf7741a06d461c054457eb8296349f#52e7077aaecf7741a06d461c054457eb8296349f"
+source = "git+https://github.com/Intelios/WackCore?rev=e5ab14e8e61af2fdd410c917a57385c842b26de4#e5ab14e8e61af2fdd410c917a57385c842b26de4"
 dependencies = [
  "reqwest",
  "serde",
@@ -2589,12 +2589,12 @@ dependencies = [
 [[package]]
 name = "wackcore-identity"
 version = "1.0.0"
-source = "git+https://github.com/Intelios/WackCore?rev=52e7077aaecf7741a06d461c054457eb8296349f#52e7077aaecf7741a06d461c054457eb8296349f"
+source = "git+https://github.com/Intelios/WackCore?rev=e5ab14e8e61af2fdd410c917a57385c842b26de4#e5ab14e8e61af2fdd410c917a57385c842b26de4"
 
 [[package]]
 name = "wackcore-logos"
 version = "1.0.0"
-source = "git+https://github.com/Intelios/WackCore?rev=52e7077aaecf7741a06d461c054457eb8296349f#52e7077aaecf7741a06d461c054457eb8296349f"
+source = "git+https://github.com/Intelios/WackCore?rev=e5ab14e8e61af2fdd410c917a57385c842b26de4#e5ab14e8e61af2fdd410c917a57385c842b26de4"
 dependencies = [
  "regex",
 ]
@@ -2602,7 +2602,7 @@ dependencies = [
 [[package]]
 name = "wackcore-providers"
 version = "1.0.0"
-source = "git+https://github.com/Intelios/WackCore?rev=52e7077aaecf7741a06d461c054457eb8296349f#52e7077aaecf7741a06d461c054457eb8296349f"
+source = "git+https://github.com/Intelios/WackCore?rev=e5ab14e8e61af2fdd410c917a57385c842b26de4#e5ab14e8e61af2fdd410c917a57385c842b26de4"
 dependencies = [
  "async-trait",
  "futures",
