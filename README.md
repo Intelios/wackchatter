@@ -4,7 +4,7 @@ Roleplay and character chat with cloud models, using your own API keys. Your cha
 
 ![Chat view](images/chat.png)
 
-**This branch is WackChatter 4**, a native rewrite in Rust that isn't ready to use yet. The version to install is [3.3](https://github.com/Intelios/WackChatter/releases/latest), which runs in your browser and lives on [`3.0-Legacy`](https://github.com/Intelios/WackChatter/tree/3.0-Legacy).
+**WackChatter 4** is a Mac app, rewritten in Rust. On Windows, or to keep it in your browser, use version 3.3 from [`3.0-Legacy`](https://github.com/Intelios/WackChatter/tree/3.0-Legacy).
 
 ## What changes in 4
 
@@ -21,6 +21,8 @@ You need a Mac and [Rust](https://rustup.rs).
 ```sh
 cargo run -p wackchatter --release
 ```
+
+If this folder held version 3 before, `git switch 3.0-Legacy` brings that back. Your library stays where it is either way.
 
 [AGENTS.md](AGENTS.md) describes how it is put together and the rules that keep other people's cards and presets working.
 

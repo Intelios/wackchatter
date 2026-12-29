@@ -1,5 +1,7 @@
 * text=auto
 
+*.sh text eol=lf
+*.bat text eol=crlf
 *.rs text diff
 *.woff2 binary
 *.png binary
