@@ -2556,6 +2556,7 @@ dependencies = [
 [[package]]
 name = "wackcore"
 version = "1.0.0"
+source = "git+https://github.com/Intelios/WackCore?rev=52e7077aaecf7741a06d461c054457eb8296349f#52e7077aaecf7741a06d461c054457eb8296349f"
 dependencies = [
  "wackcore-agent",
  "wackcore-catalog",
@@ -2567,6 +2568,7 @@ dependencies = [
 [[package]]
 name = "wackcore-agent"
 version = "1.0.0"
+source = "git+https://github.com/Intelios/WackCore?rev=52e7077aaecf7741a06d461c054457eb8296349f#52e7077aaecf7741a06d461c054457eb8296349f"
 dependencies = [
  "serde_json",
  "wackcore-providers",
@@ -2575,6 +2577,7 @@ dependencies = [
 [[package]]
 name = "wackcore-catalog"
 version = "1.0.0"
+source = "git+https://github.com/Intelios/WackCore?rev=52e7077aaecf7741a06d461c054457eb8296349f#52e7077aaecf7741a06d461c054457eb8296349f"
 dependencies = [
  "reqwest",
  "serde",
@@ -2586,10 +2589,12 @@ dependencies = [
 [[package]]
 name = "wackcore-identity"
 version = "1.0.0"
+source = "git+https://github.com/Intelios/WackCore?rev=52e7077aaecf7741a06d461c054457eb8296349f#52e7077aaecf7741a06d461c054457eb8296349f"
 
 [[package]]
 name = "wackcore-logos"
 version = "1.0.0"
+source = "git+https://github.com/Intelios/WackCore?rev=52e7077aaecf7741a06d461c054457eb8296349f#52e7077aaecf7741a06d461c054457eb8296349f"
 dependencies = [
  "regex",
 ]
@@ -2597,6 +2602,7 @@ dependencies = [
 [[package]]
 name = "wackcore-providers"
 version = "1.0.0"
+source = "git+https://github.com/Intelios/WackCore?rev=52e7077aaecf7741a06d461c054457eb8296349f#52e7077aaecf7741a06d461c054457eb8296349f"
 dependencies = [
  "async-trait",
  "futures",

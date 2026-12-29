@@ -35,7 +35,7 @@ Set `WACKCHATTER_LIBRARY=<dir>` to point runs or benchmarks at an isolated libra
 | `cargo run -p wackchatter` | Run the app against the 4.0 library copy |
 | `cargo test --workspace` | Run the offline test suite (3.3 golden answers are checked in) |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Lint workspace (matches CI) |
-| `cargo fmt` | Format workspace (**never** pass `--all`; it reformats `../WackCore`) |
+| `cargo fmt` | Format workspace |
 | `cargo run -p wackchatter -- --snap out.png --scene chat --size 1680x1050 --settle` | Render a headless UI scene to PNG (`--list-scenes` lists scenes; debug builds only) |
 | `cargo test --profile quick -p wackchatter <bench> -- --ignored --nocapture` | Run frame-time benchmarks (`scroll_cost`, `home_cost`, `session_cost`, `arena_cost`) |
 | `RUNE_FRAME_LOG=frames.jsonl cargo run --profile quick -p wackchatter --features frame-log` | Log live window frame timings |
@@ -49,7 +49,7 @@ To inspect 3.3 or run `tools/{answers,compare}`, check out a temporary worktree 
 ## Repo quirks & invariants
 
 - **Pinned external dependencies:**
-  - **WackCore** is currently a path dependency (`../WackCore`, `chat` branch); pin a Git `rev` in `Cargo.toml` before pushing anywhere external.
+  - **WackCore** is pinned to one Git `rev`. To change both at once, build with `--config 'patch."https://github.com/Intelios/WackCore".wackcore.path="../WackCore/crates/wackcore"'` and don't commit the `Cargo.lock` that makes; then push WackCore and bump the `rev`.
   - **Rune** (`rune`, `rune-image`, `rune-kit`) is pre-release and pinned to one shared `rev` paired with `rust-toolchain.toml` (`1.99.1`). Bump them together deliberately, then test a real macOS window (occlude, minimise, hide, and restore — headless snapshots miss compositor bugs). Ask before filing upstream Rune issues; isolate any Rune workaround in one file with an explanatory comment.
 - **No artificial model limits:** Never cap reply length, thinking tokens, summaries, or Co-Creator steps. Preset `openai_max_tokens` and `openai_max_context` are preserved on disk for SillyTavern round-tripping only; context budgets come from WackCore's model catalogue, and `max_tokens` is sent only when a provider wire format requires a ceiling.
 - **Preserve unknown JSON keys & format quirks:** `serde_json` uses `preserve_order`. Always merge edits onto parsed originals so unknown keys survive across cards (read `ccv3` before `chara`, write both PNG chunks, keep top-level V1 and `data.*` mirrored), presets (4-space JSON, no trailing newline, live order `character_id: 100001`, all 12 built-ins, strip our `role: "documentation"` prompts before assembly), lorebooks (standalone uid map vs card `entries` array; `extensions` spellings like `useProbability` and `selectiveLogic` are load-bearing), and chat metadata (keep legacy `nexus` fields untouched even though 4.0 only runs `classic` summary or `off`). Write format tests before changing format code.
