@@ -1,0 +1,22 @@
+[package]
+name = "wackchatter-story"
+description = "Characters, presets, macros, lore, regex, and how a chat becomes a request. No files, network or window."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+comrak.workspace = true
+finl_unicode.workspace = true
+regress.workspace = true
+rustc-hash.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+unicode-normalization.workspace = true
+
+[lints]
+workspace = true

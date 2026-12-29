@@ -34,9 +34,27 @@ Library identity is the `created` string in `.wackchatter`, with canonical direc
 legacy fallback. Character identity is its bare PNG filename, qualified by library.
 Persona identity is its opaque filename stem. Group replies use message character_id.
 
+Version 3 names its library in `~/.wackchatter/library.json` (`dataDir`). Version 4 keeps its
+own in `WackChatter/Library` in the user's application data (on a Mac `~/Library/Application
+Support`), or where `library.json` beside that folder says it was moved (`library`), and marks
+it with a `wackchatter.json` inside. TokenTrail shows version 4's as soon as there is a
+character in it, and version 3's otherwise. It reads the chats of both. A copy has the identity
+of the library it was made from, and the same chats and generations, so what is in both counts
+once. Version 4's Co-Creator sessions are the folders in `cocreator/sessions` that hold a
+`session.jsonl`.
+
 `tokentrail://wackchatter?library=<id>&character=<optional-id>` opens the Stats destination.
+
+`wackchatter://open?library=<id>&chat=<id>` or `&character=<id>` opens a chat, or a character's
+card in the Studio, in the WackChatter 4 app; without either it only brings the app forward. A
+`chat` wins over a `character`, and anything else in the link is ignored. The app compares the
+library with its own and says so when it is another one, or when what the link names isn't in
+it. TokenTrail tries this link first, except on Windows, where there is no such app yet. A copied library keeps its identity, so it works for a
+library TokenTrail knows from version 3.
+
+Where no app takes that link, version 3 is asked.
 `~/.wackchatter/runtime.json` contains `{version:1, libraryId, apiUrl, frontendUrl}` for
-the running normal library. It is separate from library.json, follows relocation, and
+its running normal library. It is separate from library.json, follows relocation, and
 is never published by WC_DATA_DIR scratch launches. GET /api/integration returns the
 same identity. TokenTrail validates loopback URLs and the live library identity before
 opening `<frontendUrl>/?ttLibrary=<id>&ttChat=<id>` or `&ttCharacter=<id>`.

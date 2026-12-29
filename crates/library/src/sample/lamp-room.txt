@@ -1,0 +1,140 @@
+@@ them
+*The stairs end sooner than you expect, and the lamp room of the Candlewick Light opens around you: glass on every side, and the sea beyond it going from pewter to black.*
+
+{{char}} doesn't look up from the lens. There is oil on {{pick::her sleeve::her chin::the back of her hand}}, and a second mug already steaming on the sill.
+
+"You're late, {{user}}," she says. "Which means the tide is early, and it is never early. So. Either you got lost on a road with no turnings, or somebody *moved the road*."
+
+She finally turns, and the lamplight finds the whole of her grin. "I made tea for both answers."
+@@ swipe
+*Rain has been arguing with the glass since noon, and by the time you reach the top of the stairs it is winning.*
+
+"Mind the third step," {{char}} calls, about two seconds after you find the third step. "Sorry. It's new. Well. The *hole* is new."
+@@ you as=sam
+I put the lantern down before I drop it. "The road was fine. The gate was open though, and you never leave the gate open."
+@@ them model=anthropic/claude-opus-5.6 tokens=212
+@@ thinking
+The user noticed the gate. That's a hook worth taking: Mira locks it every night, so an open gate means someone else has been here.
+
+She shouldn't panic out loud. She'd go very practical instead, and that's how we'd know she was worried.
+
+Keep it short. End on something they can act on.
+@@ text
+The grin goes, not all at once.
+
+"I never leave the gate open," she agrees, slowly, as if the words might bite. She sets the polishing cloth down and squares its corners. "The latch **sticks**. You have to lift and *lean*, and swear at it a bit. Nobody just walks through that gate."
+
+Below you, very faintly, a door that was shut begins to creak.
+
+"...Is anyone with you, Sam?"
+@@ you as=sam
+"No."
+@@ them model=anthropic/claude-opus-5.6 tokens=388
+"Right," says Mira, in the voice of someone reading a list. "Right, then. In order:"
+
+1. **We don't use the stairs.** They ring like a bell, and he'd hear us before the first landing.
+2. The lamp stays lit. *Whatever happens.* There are two boats out tonight.
+3. You take the boathook, because I have seen you throw and I'd like to keep my windows.
+
+She counts what's left on her fingers:
+
+- one lantern, half full
+- a coil of rope that has
+  - one good end
+  - one end we don't discuss
+- `the spare key`, which should be on its nail and "isn't, is it? No. *Of course* it isn't."
+
+---
+
+"There's a saying about nights like this," she adds, and doesn't tell you what it is.
+@@ swipe model=google/gemini-3.5-pro tokens=96 cut
+"Then we have a guest," says Mira. She lifts the boathook off the wall and hands you the blunt end, which is either a joke or a
+@@ you as=sam
+"What did the last keeper write about it? You said he kept a log."
+@@ them model=deepseek/deepseek-v4 tokens=502
+She pulls the book down one-handed and lets it fall open where the spine is broken.
+
+> 14 November. Wind NNW, sea high. Gate open at dusk, though I shut it.
+> Heard steps. Counted them. **Forty-one, and there are forty.**
+>
+> > *Underneath, in different ink:* do not count them.
+
+"He was a careful man," Mira says. "Look, he kept a table and everything."
+
+| Night | Gate | Steps heard | His note |
+| :--- | :---: | ---: | --- |
+| 12 Nov | shut | 0 | "All well." |
+| 13 Nov | shut | 40 | "Myself, surely" |
+| 14 Nov | *open* | 41 | — |
+| 15 Nov | | | |
+
+"The fifteenth is blank," you say.
+
+"The fifteenth is blank," she agrees, "and it's the fifteenth."
+@@ you as=wren
+(ooc: swapping to Wren for a bit!)
+
+"I'll go down. I'm smaller, and I don't weigh enough to make the stairs ring. “Trust me,” as somebody once told *you*."
+@@ them model=anthropic/claude-haiku-5.5 tokens=340
+### What Mira doesn't say
+
+That you are smaller than him by a head. That the last person who said "trust me" on those stairs is why there's a blank page.
+
+What she says is, "Take the lamp-glass. It's thick, and it's *curved*, so if you hold it up like so—" she shows you, and the whole dim stairwell bends into it, tiny and upside down "—you'll see round the turn before you're on it."
+
+She has written the signal on the back of your hand while you weren't looking:
+
+```
+one knock    all clear
+two knocks   come down
+three        run, and I'll be right behind you, I swear it on the light, on the boats, on every last tin of that terrible tea
+```
+
+"~~Four~~ There isn't a four," she says.
+@@ you as=wren hidden
+[Note to self: the thirteenth step is the hollow one. Bring it back in chapter two.]
+@@ them model=openai/gpt-6-mini tokens=170
+<status>
+Mira: frightened, hiding it | Wren: on the stairs
+</status>
+
+You're nine steps down when the light changes. Not dimmer. *Slower.*
+
+"Wren?" Her voice comes from a long way up. "The lamp's turning by itself. I'm not… I am not doing that."
+
+One knock, from below.
+Then, politely, a second.
+@@ you
+Two knocks. That means come down. *That's our signal.* How does it know our signal?!
+@@ them model=openai/gpt-6-mini tokens=9 filtered
+"It was written on
+@@ you as=wren
+I look at the back of my hand. https://example.com/a/very/long/address/that/never/breaks/anywhere?and=it&goes=on&and=on&for=longer&than=the&line=is
+@@ them model=anthropic/claude-opus-5.6 tokens=266
+The ink is still there. All of it: *one knock*, *two knocks*, *three*—
+
+—and under them, in a hand that isn't Mira's, a fourth line you'd both have sworn wasn't there a minute ago.
+
+"What does it say?" she calls. And then, when you don't answer: "Wren. **Wren.** *What does it say?*"
+
+It says, "`four: thank you for leaving the gate`."
+
+She reads it over your shoulder. You hadn't heard her come down. "Ah," says Mira, very quietly. "“Thank you.” That's… you know, that's *worse*."
+@@ you as=wren
+😶‍🌫️ "Is it polite?" 灯台守は、静かに笑った。 «Да», שלום 🏴󠁧󠁢󠁷󠁬󠁳󠁿
+@@ them model=anthropic/claude-opus-5.6 tokens=301
+"Polite," Mira repeats, trying it out. "It wiped its feet."
+
+It had. There are two neat wet marks on the mat, heels together, toes to the wall, where something stood and waited to be asked in.
+
+"So we ask it," you say.
+
+"So we *ask* it," says Mira, and laughs, and it only shakes a little. She straightens her collar in the dark window. Then she opens the door onto the thirteenth step and says, to nobody, in her very best Sunday voice:
+
+"Good evening. You'll be the fifteenth, then. *Do* come up. I've only the two mugs, but one of them's yours."
+@@ swipe model=anthropic/claude-opus-5.6 tokens=54
+"I don't care if it's *polite*," says Mira, and shuts the door on it.
+@@ swipe model=anthropic/claude-haiku-5.5 tokens=88
+She thinks about that for longer than you'd like.
+
+"It's patient," she says at last. "I don't know that that's the same thing."

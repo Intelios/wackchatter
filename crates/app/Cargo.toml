@@ -1,0 +1,42 @@
+[package]
+name = "wackchatter"
+description = "Roleplay and character chat, as a native app."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+# `rune bundle -p wackchatter --format app --sign-identity -` makes the app itself, in target/bundle.
+[package.metadata.rune.bundle]
+name = "WackChatter"
+id = "com.intelios.wackchatter"
+icon = "assets/icon.icns"
+schemes = ["wackchatter"]
+category = "public.app-category.entertainment"
+copyright = "© Intelios. AGPL-3.0."
+
+[features]
+# `rune dev -p wackchatter`: change the look while the app runs.
+hot = ["rune/hot"]
+# For looking into a slow frame of a real window: `RUNE_FRAME_LOG=<file>` writes down every one.
+frame-log = ["rune/frame-profile"]
+
+[dependencies]
+wackchatter-engine.workspace = true
+wackchatter-library.workspace = true
+wackchatter-story.workspace = true
+jiff.workspace = true
+rune.workspace = true
+rune-kit.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+# A chosen clock and hand-built input in tests.
+rune = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+
+[lints]
+workspace = true
