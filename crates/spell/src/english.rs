@@ -8,10 +8,10 @@ use crate::letters::{spell, write};
 use crate::mixed::Mixed;
 use crate::near::{Beside, NUMBER, Near, OPEN, OTHER, PAUSE, STOP};
 use crate::own::{Heard, Own};
-use crate::slips::{Found, at_most, meant};
+use crate::slips::{self, Found, at_most, meant};
 use crate::split::{Piece, What, pieces};
 use crate::talk;
-use crate::tree::Entry;
+use crate::tree::{Entry, Tree};
 use crate::words::{self, AMERICAN, CAPITAL, CAPITALS, DOUBTFUL, DOUBTFUL_SMALL, SHY, Words};
 
 #[cfg(test)]
@@ -31,6 +31,9 @@ const NAME_LETTER: u32 = 17;
 const FIRST: u32 = 20;
 /// What a name costs when it was written small, and another word that has a capital in the middle of a sentence.
 const UNLIKE: i32 = 24;
+/// What the way from one word to another may cost at most to be a slip, and so much more for each letter.
+const SLIP: u32 = 45;
+const SLIP_LETTER: u32 = 14;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -52,6 +55,8 @@ pub struct Speller<'a> {
     pub words: Words<'a>,
     near: Near<'a>,
     mixed: Mixed<'a>,
+    /// A name nobody knows, which behaves like any other.
+    name: Beside,
 }
 
 /// How a word was written.
@@ -83,7 +88,9 @@ impl<'a> Speller<'a> {
     /// One for what [`Words::pack`] wrote.
     pub fn read(bytes: &'a [u8]) -> Self {
         let words = Words::read(bytes);
-        Self { near: Near::read(words.near), mixed: Mixed::read(words.mixed), words }
+        let name = spell("alex").and_then(|letters| words.tree.find(&letters));
+        let name = name.map_or(OTHER, |entry| Beside { kind: entry.kind, ..OTHER });
+        Self { near: Near::read(words.near), mixed: Mixed::read(words.mixed), words, name }
     }
 }
 
@@ -107,12 +114,16 @@ impl Speller<'_> {
         let mut found = HashMap::new();
         let letters = |n: usize| spell(&text[pieces[n].at.clone()]).unwrap_or_default();
         let asked = right.iter().map(|n| (*n, letters(*n)));
-        let asked = asked.filter(|(n, word)| self.mixed.has(word) && !is_short(&pieces[*n], word));
+        // “Wed” and “May” with a capital in the middle of a sentence are no slips. Only “Ill” and “Id” have one anyway.
+        let named = |n: usize, word: &[u8]| {
+            case(&text[pieces[n].at.clone()]) == Case::Capital && !is_first(pieces, n) && write(&word[..1]) != "i"
+        };
+        let asked = asked.filter(|(n, word)| self.mixed.has(word) && !is_short(&pieces[*n], word) && !named(*n, word));
         let asked: Vec<(usize, Vec<u8>)> = asked.collect();
         if asked.is_empty() {
             return found;
         }
-        let mut sides = self.sides(text, pieces);
+        let mut sides = self.sides(text, pieces, own);
         let rather = |sides: &[Beside], (n, word): &(usize, Vec<u8>)| -> Vec<(f32, Vec<u8>)> {
             let (before, after) = around(sides, *n);
             let all = self.mixed.rather(word, before, after).into_iter();
@@ -149,7 +160,7 @@ impl Speller<'_> {
     /// Listens to a text where every word is right, to be less sure of itself where it would have marked one.
     pub fn hear(&self, text: &str, heard: &mut Heard) {
         let pieces = pieces(text);
-        let sides = self.sides(text, &pieces);
+        let sides = self.sides(text, &pieces, &Own::default());
         for (n, piece) in pieces.iter().enumerate().filter(|(_, piece)| piece.what == What::Word) {
             if let Some(word) = spell(&text[piece.at.clone()]).filter(|word| self.mixed.has(word)) {
                 let (before, after) = around(&sides, n);
@@ -158,8 +169,23 @@ impl Speller<'_> {
         }
     }
 
-    fn sides(&self, text: &str, pieces: &[Piece]) -> Vec<Beside> {
-        pieces.iter().map(|piece| self.beside(text, piece).unwrap_or(OTHER)).collect()
+    /// Whether this is a word everybody knows, however it is written, and not only a name.
+    pub fn is_word(&self, word: &str) -> bool {
+        let no = CAPITAL | CAPITALS | words::NAME | DOUBTFUL | DOUBTFUL_SMALL;
+        let entry = spell(word).and_then(|letters| self.words.tree.find(&letters));
+        entry.is_some_and(|entry| entry.marks & no == 0)
+    }
+
+    /// Whether somebody who typed this may have meant that, going by the letters alone.
+    pub fn is_slip(&self, typed: &str, meant: &str) -> bool {
+        let (Some(typed), Some(meant)) = (spell(typed), spell(meant)) else { return false };
+        let only = Tree::from_iter([(meant.clone(), Entry { cost: 1, marks: 0, kind: 0 })]);
+        let most = SLIP + SLIP_LETTER * typed.len() as u32;
+        typed != meant && !slips::meant(&[&only], self.words.slips, &[], &typed, most).is_empty()
+    }
+
+    fn sides(&self, text: &str, pieces: &[Piece], own: &Own) -> Vec<Beside> {
+        pieces.iter().map(|piece| self.beside(text, piece, own).unwrap_or(OTHER)).collect()
     }
 
     fn is_right(&self, text: &str, pieces: &[Piece], n: usize, own: &Own, names: &mut HashMap<Vec<u8>, bool>) -> bool {
@@ -231,8 +257,8 @@ impl Speller<'_> {
         let Some(n) = pieces.iter().position(|piece| piece.at.start + from == at.start) else { return Vec::new() };
         let word = &line[pieces[n].at.clone()];
         let Some(letters) = spell(word) else { return Vec::new() };
-        let before = n.checked_sub(1).map_or(Some(STOP), |n| self.beside(line, &pieces[n]));
-        let after = pieces.get(n + 1).map_or(Some(OPEN), |piece| self.beside(line, piece));
+        let before = n.checked_sub(1).map_or(Some(STOP), |n| self.beside(line, &pieces[n], own));
+        let after = pieces.get(n + 1).map_or(Some(OPEN), |piece| self.beside(line, piece, own));
         let sides = [before, after];
         let mut names = HashMap::new();
         let mut guesses = if self.is_right(line, &pieces, n, own, &mut names) {
@@ -261,15 +287,19 @@ impl Speller<'_> {
     }
 
     /// A piece as something that stands beside a word, if it is known at all.
-    fn beside(&self, text: &str, piece: &Piece) -> Option<Beside> {
+    fn beside(&self, text: &str, piece: &Piece, own: &Own) -> Option<Beside> {
         match piece.what {
             What::Stop => Some(STOP),
             What::Pause => Some(PAUSE),
             What::Number => Some(NUMBER),
             What::Other => Some(OTHER),
             What::Word => {
-                let letters = spell(&text[piece.at.clone()])?;
-                Some(Beside::word(&letters, self.words.tree.find(&letters)?))
+                let word = &text[piece.at.clone()];
+                let letters = spell(word)?;
+                match self.words.tree.find(&letters) {
+                    Some(entry) => Some(Beside::word(&letters, entry)),
+                    None => (case(word) == Case::Capital || own.written(&letters).is_some()).then_some(self.name),
+                }
             }
         }
     }

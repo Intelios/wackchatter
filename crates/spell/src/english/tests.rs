@@ -1,6 +1,7 @@
 //! What is wrong and what isn't, by the words that go into the app.
 
 use super::*;
+use crate::split::lines;
 
 const NONE: [&str; 0] = [];
 
@@ -137,6 +138,16 @@ fn right_words_in_the_wrong_place_are_found() {
 }
 
 #[test]
+fn a_name_is_no_word_in_the_wrong_place() {
+    for text in
+        ["See you on Wed then, or on Thu.", "I think May knows Will well.", "Then Kaelthar smiled, then Ysolde did."]
+    {
+        assert_eq!(marked(text, &nobody())[1], NONE, "{text}");
+    }
+    assert_eq!(marked("I think Ill go home now.", &nobody())[1], ["Ill"]);
+}
+
+#[test]
 fn nobody_is_told_off_in_the_middle_of_a_sentence() {
     for text in ["They lost their", "I think your", "He gave it to", "She said she", "I saw the", "I think you're"] {
         assert_eq!(marked(text, &nobody())[1], NONE, "{text}");
@@ -178,6 +189,23 @@ fn what_was_left_stays_quiet_there_and_nowhere_else() {
     assert_eq!(marked(text, &nobody())[1], ["there"]);
     assert_eq!(marked(text, &own)[1], NONE);
     assert_eq!(marked("They left there coats here.", &own)[1], ["there"]);
+}
+
+#[test]
+fn a_slip_is_told_from_another_word() {
+    let speller = Speller::english();
+    for (typed, meant) in
+        [("teh", "the"), ("recieve", "receive"), ("Kaelthr", "Kaelthar"), ("wat", "what"), ("dont", "don't")]
+    {
+        assert!(speller.is_slip(typed, meant), "{typed}");
+    }
+    for (typed, meant) in [("teh", "teh"), ("teh", "wonderful"), ("sword", "blade"), ("happy", "sad"), ("你", "the")] {
+        assert!(!speller.is_slip(typed, meant), "{typed} {meant}");
+    }
+    assert!(speller.is_word("lamp") && speller.is_word("Lamp"));
+    assert!(
+        !speller.is_word("Sarah") && !speller.is_word("wyrmling") && !speller.is_word("teh") && !speller.is_word("")
+    );
 }
 
 /// Numbers that look random and are the same every time.
@@ -266,6 +294,11 @@ fn no_text_breaks_it() {
         let mut next = random(seed + 1);
         let text: String = (0..next(24)).map(|_| bits[next(bits.len())]).collect();
         let marks = Speller::english().check(&text, &own);
+        let lines = lines(&text).into_iter().flat_map(|line| {
+            let marks = Speller::english().check(&text[line.clone()], &own);
+            marks.into_iter().map(move |mark| Mark { at: line.start + mark.at.start..line.start + mark.at.end, ..mark })
+        });
+        assert_eq!(marks, lines.collect::<Vec<_>>(), "{text:?}, line by line");
         assert!(marks.is_sorted_by(|a, b| a.at.end <= b.at.start), "{text:?}: {marks:?}");
         for mark in marks {
             assert!(text.get(mark.at.clone()).is_some_and(|word| !word.is_empty()), "{text:?}: {mark:?}");

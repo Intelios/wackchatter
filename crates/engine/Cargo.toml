@@ -21,6 +21,7 @@ tokio.workspace = true
 tokio-util.workspace = true
 url.workspace = true
 wackcore.workspace = true
+wackspell.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

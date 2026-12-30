@@ -82,6 +82,34 @@ pub fn pieces(text: &str) -> Vec<Piece> {
     all
 }
 
+/// The lines of a text, each with what ends it. Nothing in one has to do with what is in another, so that they can be
+/// read one by one, and what goes on over several of them, like code, is one.
+pub fn lines(text: &str) -> Vec<Range<usize>> {
+    let mut all = Vec::new();
+    // Where the one begins that isn't over yet, and the last of its lines.
+    let (mut from, mut line, mut at) = (0, 0, 0);
+    while let Some(next) = text[at..].find(['\n', '{', '<', '`']) {
+        at += next;
+        let rest = &text[at..];
+        let skipped = match rest.as_bytes()[0] {
+            b'{' if rest.starts_with("{{") => macro_end(rest),
+            b'<' => tag_end(rest),
+            b'`' => code_end(rest, text[line..at].trim().is_empty()),
+            _ => None,
+        };
+        let ends = rest.starts_with('\n');
+        at += skipped.unwrap_or(1);
+        if ends {
+            all.push(from..at);
+            (from, line) = (at, at);
+        }
+    }
+    if from < text.len() {
+        all.push(from..text.len());
+    }
+    all
+}
+
 fn push(all: &mut Vec<Piece>, at: Range<usize>, what: What) {
     // One line after another is one stop, and nothing after a stop is a pause.
     let same = matches!(what, What::Stop | What::Pause)

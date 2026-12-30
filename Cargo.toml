@@ -63,6 +63,10 @@ debug = "line-tables-only"
 opt-level = 2
 debug = false
 
+# Neither does the speller, which looks at every word there is.
+[profile.dev.package.wackspell]
+opt-level = 2
+
 [profile.test]
 opt-level = 2
 debug = 0

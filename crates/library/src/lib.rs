@@ -27,6 +27,7 @@ pub mod png;
 pub mod sample;
 mod sessions;
 mod settings;
+mod spelling;
 mod tavern;
 mod vault;
 mod waiting;
@@ -55,6 +56,7 @@ pub use sessions::SessionFolder;
 use sessions::Sessions;
 pub use sessions::older::Older;
 pub use settings::{ArenaSettings, Contender, Cue, Job, Pick, Settings, Thinks};
+pub use spelling::{Fix, Spelling};
 pub use tavern::Tavern;
 pub use vault::backup_name;
 use wackchatter_story::card::Card;
@@ -167,6 +169,15 @@ impl Library {
 
     pub fn save_settings(&self, settings: &Settings) -> Result<()> {
         settings.write(&self.root.join("settings.json"))
+    }
+
+    /// Somebody's own words, and how they slip.
+    pub fn spelling(&self) -> Result<Spelling> {
+        Spelling::read(&self.root.join("spelling.json"))
+    }
+
+    pub fn save_spelling(&self, spelling: &Spelling) -> Result<()> {
+        spelling.write(&self.root.join("spelling.json"))
     }
 
     /// The key for the connection with this id. Read when it is needed, and not kept.
