@@ -20,8 +20,10 @@ WackChatter's speller learned from public typos. This teaches it the slips of on
    cargo run --release -p wackchatter-engine --example slips -- learn
    ```
 
-   That goes into `spelling.json` in your library, and nowhere else. “Forget it” in Settings › Text takes the slips out
-   again, and the words are listed there one by one.
+   That goes into `spelling.json` in your library and helps nobody but you. “Forget it” in Settings › Text takes the
+   slips out again, and the words are listed there one by one.
+
+4. Tell whoever works on WackChatter, so that everybody gets something from it. The end of this says how.
 
 You can do this again after a few months. Answers stay good as long as you keep `data/my-slips`, so only new words are
 asked about. If you don't want to, delete the folder.
@@ -98,3 +100,25 @@ Run `try` once more and tell the person what its table says. Whether it is kept 
 
 If several of you work at once, everybody writes a file of their own. Every file is read whose name begins with
 `answers` and ends in `.jsonl`.
+
+## For whoever works on WackChatter
+
+The speller itself comes first, and one library second. `try` and `learn` list in `for-everybody.tsv` what this library
+taught the speller and what that still gets wrong when it knows nobody. As long as there is anything in it they say so,
+and the job isn't done. Each line has what was typed, what is right and what the speller says to it, and where it stands
+if that is what misled it. Go through all of them:
+
+- What anybody may write goes into the lists in this folder, without names and without sentences: words into
+  `more.txt`, slips into `slips.tsv`, and also into `known.tsv` if they can hardly mean anything else.
+- If several have something in common, the speller has a weak spot. Mend that instead.
+- What is only theirs, or could mean anything, goes as it is into `only-theirs.tsv`, beside the other file. It isn't
+  listed again.
+
+Then build the words again, and see on the scoreboard that nothing got worse:
+
+```sh
+cargo run --release -p wackspell --example pack
+cargo run --release -p wackspell --example score
+```
+
+Run `try` once more. It says when nothing is left.

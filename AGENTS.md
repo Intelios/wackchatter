@@ -10,7 +10,7 @@ WackChatter 4 is a native macOS roleplay and character-chat app built in Rust, d
 - **`todo.md`:** Owned by the designer. Read it for context; never edit it.
 - **Git & neighbouring repos:** Commit verified work freely with clear commit messages. Ask before pushing, merging into `main`, or modifying sibling repositories (`WackCore`, `WackCode`, `TokenTrail`).
 - **Public repo & real libraries:** Commit synthetic fixtures only (`data/` is gitignored). 4.0 **never writes to a 3.x library** — it copies one (`crates/library/src/backup.rs`, stamped with `wackchatter.json`) and works on the copy. Reading lines of the designer's chats is fine where a job needs it, but never dump whole chats, and commit nothing from them. Never open an unstamped 3.x folder or create a fallback library over `Library::Away`.
-- **`data/my-slips/`:** Bits of the designer's chats, for whichever AI does [BRIEF.md](tools/spelling/BRIEF.md). It stays out of the repo. What everybody can use of it goes by hand into `tools/spelling/{more,known,slips}`, without names.
+- **`data/my-slips/`:** Bits of the designer's chats, for whichever AI does [BRIEF.md](tools/spelling/BRIEF.md). It stays out of the repo. The speller itself comes first and the designer's library second: once the AI is done, work through what `slips -- try` lists in `for-everybody.tsv` until nothing is left (end of the brief).
 - **Real-LLM tests:** Use only the **"For Agents to Use"** connection (never rename/delete it or read keys out of `secrets.json`). Ask first, with estimated cost, before running paid OpenRouter/Claude caching checks.
 
 ## Workspace map

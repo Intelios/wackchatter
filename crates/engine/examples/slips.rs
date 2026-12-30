@@ -13,8 +13,9 @@
 //! numbers is printed, and it can be deleted afterwards. The library is the one the app opens, or the one that
 //! `WACKCHATTER_LIBRARY` names.
 //!
-//! All of that is for this one person. What everybody can use of it, words and slips alike, goes into the lists in
-//! `tools/spelling` by hand, and from there into the speller itself.
+//! What is kept helps this one person. So that everybody gets something from it, `try` and `learn` also list what the
+//! speller still gets wrong when it knows nobody. That goes into the lists in `tools/spelling` by hand and from there
+//! into the speller itself, or somebody says that it is only theirs, until nothing is left.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -41,6 +42,9 @@ const OFTEN: &str = "often.txt";
 const MISSED: &str = "missed.jsonl";
 /// Every file with answers begins like this.
 const ANSWERS: &str = "answers";
+/// What the speller still gets wrong for everybody else, and what somebody decided is only theirs.
+const LACKING: &str = "for-everybody.tsv";
+const THEIRS: &str = "only-theirs.tsv";
 
 /// How many words are shown on each side of an odd one, how often the same one is asked about, and how many are listed.
 const AROUND: usize = 6;
@@ -487,6 +491,36 @@ fn study<'s>(
     Outcome { lesson, before, scores, said: [older, newest].concat(), knew }
 }
 
+/// What a library taught the speller and what that still gets wrong when it knows nobody, the most common slips first.
+/// A line says what was typed, what is right and what the speller makes of it, and what stands around a word that is
+/// only marked for its place. Those in [`THEIRS`] are left out, whatever the speller makes of them by now.
+fn lacking(folder: &Path, taught: &Spelling) -> Vec<String> {
+    let (speller, nobody) = (Speller::english(), Own::default());
+    let words = taught.words().map(|word| (word, word));
+    let mut slips: Vec<_> = taught.fixes().chain(taught.made_up()).collect();
+    slips.sort_by_key(|slip| std::cmp::Reverse(slip.times));
+    let slips = slips.into_iter().map(|slip| (slip.typed, slip.meant));
+    let unknown = words.chain(slips).filter(|(typed, _)| is_misspelled(typed, &nobody)).filter_map(|(typed, right)| {
+        // Names are nobody else's business.
+        let is_name = right.contains(char::is_uppercase) && is_misspelled(right, &nobody);
+        let says = speller.guess(typed, &nobody).into_iter().next().unwrap_or_default();
+        (!is_name && !speller.is_same(&says, right)).then(|| [typed, right, &says].join("\t"))
+    });
+    let marked = taught.left().filter_map(|[before, word, after]| {
+        let text = [before, word, after].join(" ");
+        let at = before.len() + 1..before.len() + 1 + word.len();
+        let is_marked = speller.check(&text, &nobody).iter().any(|mark| mark.at == at);
+        is_marked.then(|| [word, word, "marked", text.trim()].join("\t"))
+    });
+    let place = |line: &str| {
+        let row: Vec<&str> = line.split('\t').enumerate().filter(|(n, _)| *n != 2).map(|(_, text)| text).collect();
+        row.join("\t").to_lowercase()
+    };
+    let mut seen: HashSet<String> =
+        fs::read_to_string(folder.join(THEIRS)).unwrap_or_default().lines().map(place).collect();
+    unknown.chain(marked).filter(|line| seen.insert(place(line))).collect()
+}
+
 fn table(outcome: &Outcome) -> String {
     let all = outcome.before;
     let rows = [
@@ -586,6 +620,18 @@ fn judge(library: &Library, folder: &Path, keep: bool) -> Result<()> {
         library.save_spelling(&spelling)?;
         println!("\nKept in spelling.json: {}.", if kept.is_empty() { "nothing".into() } else { kept.join(", ") });
         println!("WackChatter knows it once it is started again.");
+    }
+
+    // All that it was ever taught here counts, and not only what is new.
+    [Part::Words, Part::Slips, Part::MadeUp].iter().for_each(|part| lesson.tell(*part, &mut spelling));
+    let lacking = lacking(folder, &spelling);
+    write(folder, LACKING, lacking.iter().cloned())?;
+    match lacking.len() {
+        0 => println!("\nThe speller itself has all of this as well, but for what is only theirs."),
+        n => {
+            println!("\nNOT DONE YET: the speller itself still gets {n} of these wrong for everybody else.");
+            println!("They are in {LACKING}. The end of tools/spelling/BRIEF.md says how they get into it.");
+        }
     }
     Ok(())
 }
@@ -714,7 +760,7 @@ mod tests {
             assert!(marks.iter().any(|mark| mark.at == suspect.at()), "{suspect:?} looks odd");
         }
         assert!(made_up.iter().all(|line| matches!(answer(line), Ok(Answer::MadeUp(_)))));
-        for file in [SUSPECTS, HELD_BACK, FIXED, OFTEN, MISSED] {
+        for file in [SUSPECTS, HELD_BACK, FIXED, OFTEN, MISSED, LACKING, THEIRS] {
             assert!(brief.contains(&format!("`{file}`")), "{file}");
         }
     }
@@ -751,6 +797,13 @@ mod tests {
 
         judge(&library, &slips, false).unwrap();
         assert_eq!(lines(&slips, MISSED), [json!({ "typed": "stiars", "meant": "stirs" })], "the other is known");
+        let lacking = || fs::read_to_string(slips.join(LACKING)).unwrap();
+        assert!(
+            lacking().contains("gremlock\tgremlock\t") && lacking().contains("stiars\tstirs\tstairs"),
+            "{}",
+            lacking()
+        );
+        assert!(!lacking().contains("definately"), "everybody has that");
         assert!(judge(&library, &slips, true).is_err(), "the test comes first");
         assert_eq!(library.spelling().unwrap(), Spelling::default(), "nothing is kept without it");
 
@@ -763,8 +816,37 @@ mod tests {
         assert_eq!((fixes["definately"], fixes["alot"]), (("definitely", 3), ("a lot", 1)));
         assert_eq!((fixes["there"], fixes["beleive"]), (("their", 1), ("believe", 1)), "from the test as well");
         assert_eq!(spelling.made_up().map(|fix| fix.typed).collect::<Vec<_>>(), ["stiars"]);
+        fs::copy(slips.join(LACKING), slips.join(THEIRS)).unwrap();
         judge(&library, &slips, true).unwrap();
         assert_eq!(library.spelling().unwrap(), spelling, "once more makes no difference");
+        assert_eq!(lacking(), "", "somebody looked at all of it");
+    }
+
+    #[test]
+    fn what_only_one_library_knows_is_listed_for_everybody() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut taught = Spelling::default();
+        ["gremlock", "Vaelith", "occasion"].iter().for_each(|word| _ = taught.add(word));
+        taught.note("stiars", "stirs");
+        // The right one comes first anyway, a name is their business, and a word says nothing without its place.
+        for [typed, meant] in [["definately", "definitely"], ["Valeith", "Vaelith"], ["there", "their"]] {
+            taught.note(typed, meant);
+        }
+        taught.note_times("wrods", "woods", 7);
+        taught.make_up([["Stiars", "stirs"], ["hosue", "hose"]]);
+        taught.leave(["lost", "there", "way"]);
+        taught.leave(["over", "there", "now"]);
+        let listed = || lacking(folder.path(), &taught);
+        let typed =
+            |all: &[String]| all.iter().map(|line| line.split('\t').next().unwrap().to_owned()).collect::<Vec<_>>();
+        assert_eq!(typed(&listed()), ["gremlock", "wrods", "stiars", "hosue", "there"], "{:?}", listed());
+        assert_eq!(listed()[1], "wrods\twoods\twords");
+        assert_eq!(listed()[4], "there\tthere\tmarked\tlost there way");
+
+        // Whatever the speller says to it by then, somebody has decided about it.
+        let theirs = "gremlock\tgremlock\tsomething else\nthere\tthere\tmarked\tlost there way\nwrods\tworlds\twords\n";
+        fs::write(folder.path().join(THEIRS), theirs).unwrap();
+        assert_eq!(typed(&listed()), ["wrods", "stiars", "hosue"], "that was about another word");
     }
 
     #[test]
