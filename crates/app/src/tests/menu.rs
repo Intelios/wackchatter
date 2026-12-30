@@ -238,7 +238,7 @@ fn at_the_bottom_it_opens_upwards_and_is_turned_round() {
     let mut real = chat();
     let field = crate::line::field(&real.chat().chat);
     real.window.click(&field);
-    real.type_in("a rare wird");
+    real.type_in("a rare word");
     real.draw(2);
     let (x, y) = real.window.find(&field).unwrap();
     assert_eq!(real.secondary(&field), ["Cut", "Copy", "Paste"]);

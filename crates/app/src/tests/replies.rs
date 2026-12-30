@@ -181,6 +181,8 @@ impl Real {
         let mut real = Self::begun(home.root(), home, |folders| folders, size);
         real.window.state.send(Command::OpenChat(chat.into()));
         real.until(|app| app.view.chat.as_ref().is_some_and(|open| *open.chat == *chat));
+        // Nobody is as quick as a test, so all of it has its height before anything is done with it.
+        real.until(|app| !app.is_busy());
         real.draw(30);
         real
     }
