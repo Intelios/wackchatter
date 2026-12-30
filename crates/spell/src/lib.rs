@@ -24,5 +24,5 @@ pub mod talk;
 pub mod tree;
 pub mod words;
 
-pub use english::{Kind, Mark, Speller};
+pub use english::{Kind, Mark, Speller, between};
 pub use own::{Heard, Own};

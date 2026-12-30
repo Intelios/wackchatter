@@ -23,7 +23,7 @@ use wackchatter_engine::session::sample as sessions;
 use wackchatter_engine::{
     Act, Amend, Arrange, Beginning, Cached, ChatLine, Command, Cut, Effect, Engine, Folders, Hang, Leaf, Live, Offer,
     Older, Picked, Pictures, Prompt, Reasoning, Recast, Row, Safe, Shelve, Sketching, Stage, State, Tome, Transcript,
-    Tune, View,
+    Tune, View, Vocabulary,
 };
 use wackchatter_library::{Binned, Job, Library, Parcel, Spot, Verdict, sample};
 use wackchatter_story::card::work::Section;
@@ -45,22 +45,22 @@ use crate::chat::Part;
 use crate::find::Area;
 use crate::home;
 use crate::margin::Tool;
+use crate::menu::{ADD_WORD, GUESS};
 use crate::personas::Page;
 use crate::popup::{Pane, Popup};
 use crate::settings::{Chapter, background_cut};
 
 pub type Scene = (&'static str, fn(&mut App));
 
-/// What Rune offers for a word it doesn't know, in a field where nothing else is selected.
+/// What is offered for a word that is misspelled.
 fn misspelled() -> PopupMenu {
     let guesses = ["occasion", "occasions", "occasional"].into_iter().enumerate();
-    let field = [("cut", "Cut", false), ("copy", "Copy", false), ("paste", "Paste", true)];
     PopupMenu::new()
-        .items(guesses.map(|(n, guess)| PopupItem::new(format!("suggestion-{n}"), guess)))
+        .items(guesses.map(|(n, guess)| PopupItem::new(format!("{GUESS}{n}"), guess)))
         .separator()
-        .item(PopupItem::new("learn-spelling", "Learn Spelling"))
+        .item(PopupItem::new(ADD_WORD, "Add to dictionary"))
         .separator()
-        .items(field.map(|(id, name, on)| PopupItem::new(id, name).enabled(on)))
+        .items([("cut", "Cut"), ("copy", "Copy"), ("paste", "Paste")].map(|(id, name)| PopupItem::new(id, name)))
 }
 
 pub const SCENES: &[Scene] = &[
@@ -94,6 +94,10 @@ pub const SCENES: &[Scene] = &[
     ("menu on a word at the bottom", |app| {
         app.show(read(sample::LAMP_ROOM, false));
         app.menu.show([640.0, 800.0], misspelled());
+    }),
+    ("misspelled", |app| {
+        app.show(read(sample::LAMP_ROOM, false));
+        app.line.begin("On ocasion {{char}} and Orsolya definately loose there way, but its *teh* lamp that maters.");
     }),
     ("chats", |app| {
         app.show(read(sample::LAMP_ROOM, false));
@@ -422,6 +426,7 @@ pub const SCENES: &[Scene] = &[
     }),
     ("studio, identity", |app| crafting::section(app, Section::Identity)),
     ("studio, definition", |app| crafting::section(app, Section::Definition)),
+    ("studio, misspelled", crafting::misspelled),
     ("studio, greetings", |app| crafting::section(app, Section::Greetings)),
     ("studio, another greeting", crafting::greeting),
     ("studio, reading", crafting::reading),
@@ -909,7 +914,11 @@ fn written(app: &mut App, script: Option<&str>) {
     let sample = "<status>Wet through.</status> The door stands open.";
     let tried = script.map(|id| Command::Script(Amend::Try(Some((id.into(), sample.into())))));
     app.margin.tool = Some(Tool::Settings);
-    app.show(read_after(sample::LAMP_ROOM, false, [hidden].into_iter().chain(tried)));
+    let mut view = read_after(sample::LAMP_ROOM, false, [hidden].into_iter().chain(tried));
+    let known =
+        Vocabulary { words: ["smol", "gloomwisp"].map(Into::into).into(), learned: 12, ..Vocabulary::default() };
+    view.vocabulary = Some(Arc::new(known));
+    app.show(view);
     app.open_chapter(Chapter::Text, &mut Tx::default());
     if let Some(id) = script {
         app.turn_script(id);
@@ -1180,6 +1189,7 @@ fn read_from(
         && view.inspection.is_some()
         && view.heard >= told
         && view.bench.weight.as_ref().is_some_and(|weight| weight.chat)
+        && view.vocabulary.is_some()
         && view.chat.as_ref().is_some_and(|open| *open.chat == *chat))
     {
         woken.recv_timeout(Duration::from_secs(30)).expect("the engine went quiet");

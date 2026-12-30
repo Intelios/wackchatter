@@ -16,6 +16,7 @@ use crate::controls::{
 };
 use crate::icons::{self, icon};
 use crate::inspect::grouped;
+use crate::spelling::spelled;
 use crate::theme::{Theme, body, display, mono};
 
 pub const MEMO: &str = "entry memo";
@@ -184,14 +185,20 @@ pub fn view(app: &App, editor: &Editor, entry: &Entry, place: El, window: f32) -
     let content = controls::written(&editor.text, TALL * window, theme)
         .key(TEXT)
         .placeholder("What the model is told when this entry fires.", theme.faint)
-        .label_static("Content")
-        .spellcheck(theme.spells)
-        .on_edit_opt(|app: &mut App| app.lorebooks.editor.as_mut().map(|editor| &mut editor.text))
-        .on_input_change(|app: &mut App, _: &mut Tx| {
-            if let Some(content) = app.lorebooks.editor.as_ref().map(|editor| editor.text.text.clone()) {
-                app.put_entry("content", &*content);
-            }
-        });
+        .label_static("Content");
+    let typed = |app: &mut App, _: &mut Tx| {
+        if let Some(content) = app.lorebooks.editor.as_ref().map(|editor| editor.text.text.clone()) {
+            app.put_entry("content", &*content);
+        }
+    };
+    let content = spelled(
+        content,
+        app,
+        TEXT,
+        &editor.text,
+        |app| app.lorebooks.editor.as_mut().map(|editor| &mut editor.text),
+        typed,
+    );
     whole.child(content).child(folds(app, editor, entry)).child(foot(app, entry, false, theme))
 }
 

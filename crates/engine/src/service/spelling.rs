@@ -84,13 +84,14 @@ impl Reader {
 
 /// Goes on from what was read with whatever is new, until there is nobody left to tell it.
 fn listen(mut read: Read, mut spelling: Spelling, queue: &Receiver<News>, tell: impl Fn(Vocabulary)) {
-    tell(read.vocabulary(&spelling));
+    let mut own = read.own();
+    tell(Vocabulary::new(own.clone(), &spelling));
     let mut unheard = 0;
     while let Ok(first) = queue.recv() {
-        let mut new = false;
+        let (mut told, mut new) = (false, false);
         for news in std::iter::once(first).chain(queue.try_iter()) {
             match news {
-                News::Told(told) => (spelling, new) = (told, true),
+                News::Told(what) => (spelling, told) = (what, true),
                 News::Names(names) => new |= read.names(names.iter().map(String::as_str)),
                 News::Said { text, yours } => {
                     new |= read.said(&text, yours);
@@ -98,9 +99,12 @@ fn listen(mut read: Read, mut spelling: Spelling, queue: &Receiver<News>, tell: 
                 }
             }
         }
-        if new || unheard >= PATIENCE {
-            unheard = 0;
-            tell(read.vocabulary(&spelling));
+        new |= unheard >= PATIENCE;
+        if new {
+            (own, unheard) = (read.own(), 0);
+        }
+        if new || told {
+            tell(Vocabulary::new(own.clone(), &spelling));
         }
     }
 }

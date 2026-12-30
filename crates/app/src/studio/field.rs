@@ -11,6 +11,7 @@ use crate::app::App;
 use crate::controls::refill;
 use crate::icons::{self, icon};
 use crate::inspect::grouped;
+use crate::spelling::spelled;
 use crate::theme::{Theme, body, display};
 
 /// Long texts, and those for a model or for people who read a card.
@@ -215,7 +216,7 @@ pub fn writes(app: &App, spot: Spot, label: impl Into<String>, way: Way, hint: &
     let (spans, unknown) = inked(&edit.text, own, theme);
     let wavy = unknown.into_iter().map(|at| TextDecoration::underline(at).wavy().color(theme.danger).offset(4.0));
     let (font, pad) = if way == Way::Prose { (PROSE, [20.0, 16.0]) } else { (NOTES, [16.0, 13.0]) };
-    text_input(edit, font)
+    let field = text_input(edit, font)
         .key(spot.key())
         .w_full()
         .min_w(0.0)
@@ -230,13 +231,12 @@ pub fn writes(app: &App, spot: Spot, label: impl Into<String>, way: Way, hint: &
         .spans(spans)
         .span_radius(5.0)
         .text_decorations(wavy)
-        .spellcheck(theme.spells)
         .return_inserts_newline(true)
         .focus_ring(1.0, -1.0, theme.accent_line)
         .focus_ring_always()
-        .label(label.into())
-        .on_edit_opt(move |app: &mut App| app.craft_field(spot))
-        .on_input_change(move |app: &mut App, _: &mut Tx| app.typed_on_card(spot))
+        .label(label.into());
+    let typed = move |app: &mut App, _: &mut Tx| app.typed_on_card(spot);
+    spelled(field, app, spot.key(), edit, move |app| app.craft_field(spot), typed)
 }
 
 /// Something short, on one line.

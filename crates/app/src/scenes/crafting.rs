@@ -45,6 +45,21 @@ pub fn section(app: &mut App, section: Section) {
     app.show(app.view.clone());
 }
 
+/// Shows a card with this about somebody.
+pub fn about(app: &mut App, says: &str) {
+    show(app, Some(ARCHIVIST), vec![Command::Studio(Craft::Edit(Edit::Text("description", says.into())))]);
+    app.show_section(Section::Definition);
+    app.show(app.view.clone());
+}
+
+/// Shows somebody who writes in a hurry, and a macro that nothing knows.
+pub fn misspelled(app: &mut App) {
+    let says = "She keeps the archive in the celler and has definately read all of it. People loose things and come to \
+                {{chr}}, whose memory is beter then its catalogue.\n\nShe wont lend {{user}} a book, but she will read \
+                it out loud, untill the candle is gone.";
+    about(app, says);
+}
+
 /// Shows far more cards than anybody has, or a part of one with at least twice as much on it as the
 /// largest there are.
 #[cfg(test)]
@@ -152,7 +167,8 @@ fn read(open: Option<&str>, does: Vec<Command>) -> (View, Arc<Pictures>) {
     let (mut seen, mut view) = (0, View::default());
     let drawn = |view: &View| view.people.iter().all(|person| person.who.portrait.is_some());
     let ready = |view: &View| {
-        drawn(view) && view.heard >= told && view.studio.last.is_some() && view.studio.open.is_some() == open.is_some()
+        let there = view.studio.last.is_some() && view.studio.open.is_some() == open.is_some();
+        there && drawn(view) && view.heard >= told && view.vocabulary.is_some()
     };
     while !ready(&view) {
         woken.recv_timeout(Duration::from_secs(30)).expect("the engine went quiet");

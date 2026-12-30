@@ -28,8 +28,8 @@ use crate::theme::{GLIDE, SETTLE, Theme, body, display};
 /// What somebody is changing about a message.
 #[derive(Clone, Copy, Default)]
 pub struct Edits<'a> {
-    pub words: Option<&'a TextEdit>,
-    pub thoughts: Option<&'a TextEdit>,
+    pub words: Option<(&'a App, &'a TextEdit)>,
+    pub thoughts: Option<(&'a App, &'a TextEdit)>,
 }
 
 /// What a message is drawn with, whichever message it is.
@@ -163,7 +163,7 @@ pub fn piece(said: &Arc<Row>, n: usize, stance: &Stance, edits: Edits<'_>, sight
     let above = if said.reasoning.is_some() { UNDER_REASONING } else { UNDER_HEAD };
     let before = n.checked_sub(1).and_then(|before| said.pieces[before].last());
     let words = match edits.words {
-        Some(edit) => vec![editor::view(said, Part::Words, edit, theme).mt(above)],
+        Some((app, edit)) => vec![editor::view(app, said, Part::Words, edit).mt(above)],
         None => setting.draw(blocks, before.map_or(After::Else(above), After::Block), last, width),
     };
     // A last paragraph keeps the room under it, and the buttons' own disappears into it.
@@ -353,7 +353,7 @@ fn reasoning(
     said: &Row,
     thoughts: &Reasoning,
     stance: &Stance,
-    edit: Option<&TextEdit>,
+    edit: Option<(&App, &TextEdit)>,
     Sight { theme, width, .. }: Sight<'_>,
 ) -> El {
     const TALLEST: f32 = 320.0;
@@ -376,8 +376,8 @@ fn reasoning(
                 .rotate_motion(Spring::new(0.35, 0.0)),
         );
     let mut block = col().w_full().child(fold);
-    if let Some(edit) = edit.filter(|_| unfolded) {
-        return block.child(editor::view(said, Part::Thoughts, edit, theme).mt(6.0));
+    if let Some((app, edit)) = edit.filter(|_| unfolded) {
+        return block.child(editor::view(app, said, Part::Thoughts, edit).mt(6.0));
     }
     if unfolded {
         let voice = Voice::new(&said.speaker.colors.speech, said.yours, theme).flat();

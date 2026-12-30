@@ -2506,6 +2506,7 @@ dependencies = [
  "wackchatter-engine",
  "wackchatter-library",
  "wackchatter-story",
+ "wackspell",
 ]
 
 [[package]]

@@ -417,7 +417,6 @@ fn fields(source: &Source, editor: &Editor, theme: &Theme) -> El {
         .on_edit_opt(|app: &mut App| app.settings.connections.open.as_mut().map(|editor| &mut editor.name));
     let address = leaves(field(&editor.address, ADDRESS, FIELD, editor.kind.address(), theme))
         .label_static("Endpoint")
-        .spellcheck(false)
         .on_edit_opt(|app: &mut App| app.settings.connections.open.as_mut().map(|editor| &mut editor.address));
     let kinds = Kind::ALL.map(|kind| (kind.name(), kind == editor.kind, false));
     let kinds = segments("Provider", kinds, theme, |app, n, _| {
@@ -471,13 +470,11 @@ fn fields(source: &Source, editor: &Editor, theme: &Theme) -> El {
         let number = header.number;
         let name = leaves(field(&header.name, format!("header name {number}"), FIELD, "Header name", theme))
             .label_static("Header name")
-            .spellcheck(false)
             .on_edit_opt(move |app: &mut App| {
                 app.settings.connections.open.as_mut()?.header(number).map(|header| &mut header.name)
             });
         let value = leaves(field(&header.value, format!("header value {number}"), FIELD, "Value", theme))
             .label_static("Header value")
-            .spellcheck(false)
             .on_edit_opt(move |app: &mut App| {
                 app.settings.connections.open.as_mut()?.header(number).map(|header| &mut header.value)
             });

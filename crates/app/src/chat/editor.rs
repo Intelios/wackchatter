@@ -11,7 +11,8 @@ use super::message::Part;
 use super::words::Voice;
 use crate::app::App;
 use crate::controls::{ghost, solid};
-use crate::theme::{Theme, body};
+use crate::spelling::spelled;
+use crate::theme::body;
 
 /// What somebody is changing and hasn't saved.
 #[derive(Debug)]
@@ -59,7 +60,8 @@ pub fn name(message: &str, part: Part) -> String {
 }
 
 /// The field, and under it what to do with it.
-pub fn view(said: &Row, part: Part, edit: &TextEdit, theme: &Theme) -> El {
+pub fn view(app: &App, said: &Row, part: Part, edit: &TextEdit) -> El {
+    let theme = &app.look.theme;
     let (accent, on_it, line) = if said.yours {
         (theme.me, theme.me_ink, theme.me_line)
     } else {
@@ -86,14 +88,10 @@ pub fn view(said: &Row, part: Part, edit: &TextEdit, theme: &Theme) -> El {
         .color(theme.text)
         .caret(accent, line)
         .spans(inked(&edit.text, &voice, None, theme))
-        .spellcheck(theme.spells)
         .return_inserts_newline(true)
         .reveal_caret_on_focus(true)
         .no_focus_ring()
         .label_static(if part == Part::Words { "Edit message" } else { "Edit reasoning" })
-        .on_edit_opt(move |app: &mut App| {
-            app.edits.iter_mut().find(|edit| edit.is_of(&id, part)).map(|edit| &mut edit.text)
-        })
         .on_submit(done(true))
         .on_input_key(move |app: &mut App, event: &KeyEvent, tx: &mut Tx| {
             let leave = event.key == Key::Escape;
@@ -102,6 +100,14 @@ pub fn view(said: &Row, part: Part, edit: &TextEdit, theme: &Theme) -> El {
             }
             leave
         });
+    let field = spelled(
+        field,
+        app,
+        name(&said.id, part),
+        edit,
+        move |app| app.edits.iter_mut().find(|edit| edit.is_of(&id, part)).map(|edit| &mut edit.text),
+        |_, _| {},
+    );
     let hint = text("⌘↵ saves · Esc cancels").font(body(12.0, 400.0)).color(theme.faint).nowrap();
     // The fonts a browser takes these two from. Left to itself, ↵ comes from one that has it tiny.
     let hint = hint.span_families([(0.."⌘".len(), "system-ui"), ("⌘".len().."⌘↵".len(), "Lucida Grande")]);

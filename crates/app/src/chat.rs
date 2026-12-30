@@ -189,7 +189,7 @@ fn build(app: &App, place: usize) -> El {
             .filter(|(greeting, _)| last && greeting.id == said.id)
             .map(|_| matches!(app.popup, Some(Popup::Notes(_)))),
     };
-    let edit = |part| app.edits.iter().find(|edit| edit.is_of(&said.id, part)).map(|edit| &edit.text);
+    let edit = |part| app.edits.iter().find(|edit| edit.is_of(&said.id, part)).map(|edit| (app, &edit.text));
     let edits = Edits { words: edit(Part::Words), thoughts: edit(Part::Thoughts) };
     if edits.words.is_some() || edits.thoughts.is_some() {
         // It is another with every key that is pressed.

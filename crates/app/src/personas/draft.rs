@@ -16,6 +16,7 @@ use crate::controls::{
 };
 use crate::faces::tile;
 use crate::island::count;
+use crate::spelling::spelled;
 use crate::theme::{Theme, body, mono};
 
 const SEARCH: &str = "search characters";
@@ -347,10 +348,15 @@ fn made(app: &App, card: &Arc<str>, page: El, back: El) -> El {
         .on_edit_opt(|app: &mut App| app.personas.drafting.take().map(|take| &mut take.name))
         .on_input_change(|app: &mut App, _: &mut Tx| app.change_draft(false));
     let called = labelled("Name", called, Some("What {{user}} expands to, and the label on your messages."), theme);
-    let about = lines(field(&take.text, TEXT, FIELD, "", theme), FIELD, 8.0, theme)
-        .label_static("Description")
-        .on_edit_opt(|app: &mut App| app.personas.drafting.take().map(|take| &mut take.text))
-        .on_input_change(|app: &mut App, _: &mut Tx| app.change_draft(true));
+    let about = lines(field(&take.text, TEXT, FIELD, "", theme), FIELD, 8.0).label_static("Description");
+    let about = spelled(
+        about,
+        app,
+        TEXT,
+        &take.text,
+        |app| app.personas.drafting.take().map(|take| &mut take.text),
+        |app, _| app.change_draft(true),
+    );
     let about = labelled("Description", about, Some("Available as {{persona}} wherever it is positioned."), theme);
     let tokens = take.tokens.map(|tokens| {
         let tokens = count(tokens, "token");

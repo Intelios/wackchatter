@@ -65,8 +65,6 @@ pub fn tint(colors: &[Rgb]) -> Tint {
 /// Every colour on screen.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Theme {
-    /// Whether words that are misspelled are marked where somebody writes them.
-    pub spells: bool,
     pub character: Tint,
     pub you: Tint,
     /// Behind everything.
@@ -99,6 +97,8 @@ pub struct Theme {
     pub danger: Color,
     pub danger_soft: Color,
     pub danger_line: Color,
+    /// Under a word that is right by itself, and wrong where it stands.
+    pub odd: Color,
     /// Lore that went into a reply.
     pub lore: Color,
     pub lore_soft: Color,
@@ -129,7 +129,6 @@ impl Theme {
         let white = |alpha| oklcha(1.0, 0.0, 0.0, alpha);
         let black = |alpha| oklcha(0.0, 0.0, 0.0, alpha);
         Self {
-            spells: true,
             background: character.at(0.15, 0.02, 1.0),
             island: character.at(0.095, 0.012, 1.0),
             island_edge: white(0.07),
@@ -154,6 +153,7 @@ impl Theme {
             danger: oklcha(0.74, 0.15, 30.0, 1.0),
             danger_soft: oklcha(0.74, 0.15, 30.0, 0.1),
             danger_line: oklcha(0.74, 0.15, 30.0, 0.38),
+            odd: oklcha(0.83, 0.15, 82.0, 1.0),
             lore: oklcha(0.84, 0.11, 150.0, 1.0),
             lore_soft: oklcha(0.8, 0.11, 150.0, 0.14),
             lore_line: oklcha(0.8, 0.11, 150.0, 0.5),

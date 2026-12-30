@@ -37,6 +37,7 @@ use crate::popup::Popup;
 use crate::preset::Preset;
 use crate::reader::Reader;
 use crate::settings::Settings;
+use crate::spelling::Spelling;
 use crate::studio::Studio;
 use crate::theme::Theme;
 
@@ -121,6 +122,8 @@ pub struct App {
     pub choosing: Option<Choosing>,
     /// What a right click opened, which is over everything.
     pub menu: Menus,
+    /// What is wrong in what somebody writes.
+    pub spelling: Spelling,
     /// What is held over the window.
     pub drops: Drops,
     pub links: Links,
@@ -145,6 +148,7 @@ pub mod timers {
     pub const ARENA: WakeKey = WakeKey::new(11);
     pub const LEAVES: WakeKey = WakeKey::new(12);
     pub const FIND: WakeKey = WakeKey::new(13);
+    pub const SPELLING: WakeKey = WakeKey::new(14);
 }
 
 impl App {
@@ -197,6 +201,7 @@ impl App {
             popup: None,
             choosing: None,
             menu: Menus::default(),
+            spelling: Spelling::default(),
             drops: Drops::default(),
             links: Links::default(),
         }
@@ -206,6 +211,7 @@ impl App {
     pub fn start(&mut self, library: Option<PathBuf>, folders: Folders, wake: Waker) {
         self.backdrop.start(Arc::clone(&wake));
         self.plan.start(Arc::clone(&wake));
+        self.spelling.start(Arc::clone(&wake));
         self.waker = Some(Arc::clone(&wake));
         let engine = Engine::start(folders, move || wake());
         if let Some(root) = library {
@@ -282,6 +288,7 @@ impl App {
         self.wait(tx);
         self.light_line(tx);
         changed |= self.fade(tx);
+        changed |= self.follow_spelling(tx);
         changed |= self.move_island(tx);
         changed |= self.follow_find(tx);
         changed |= self.follow_looks(tx);
@@ -422,7 +429,7 @@ impl App {
             None => self.somebody().map(|you| light(&you.who)),
         };
         let you = you.unwrap_or_default();
-        let theme = Theme { spells: self.view.desk.spells, ..Theme::new(&character, &you) };
+        let theme = Theme::new(&character, &you);
         if theme != self.look.theme {
             self.look = Look { theme, revision: self.look.revision + 1 };
         }

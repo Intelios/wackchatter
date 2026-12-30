@@ -171,9 +171,17 @@ impl Speller<'_> {
 
     /// Whether this is a word everybody knows, however it is written, and not only a name.
     pub fn is_word(&self, word: &str) -> bool {
+        spell(word).is_some_and(|letters| self.is_known(&letters))
+    }
+
+    fn is_known(&self, letters: &[u8]) -> bool {
         let no = CAPITAL | CAPITALS | words::NAME | DOUBTFUL | DOUBTFUL_SMALL;
-        let entry = spell(word).and_then(|letters| self.words.tree.find(&letters));
-        entry.is_some_and(|entry| entry.marks & no == 0)
+        self.words.tree.find(letters).is_some_and(|entry| entry.marks & no == 0)
+    }
+
+    /// How somebody writes a word of theirs that isn't all small. There is a “the” in many a name, and it stays one.
+    fn theirs<'o>(&self, letters: &[u8], own: &'o Own) -> Option<&'o str> {
+        own.written(letters).filter(|_| !self.is_known(letters))
     }
 
     /// Whether somebody who typed this may have meant that, going by the letters alone.
@@ -347,7 +355,7 @@ impl Speller<'_> {
                 guess.cost -= self.near.together(word, after);
             }
             let name = |(word, entry): &(Vec<u8>, Entry)| {
-                entry.marks & (CAPITAL | CAPITALS | words::NAME) != 0 || own.written(word).is_some()
+                entry.marks & (CAPITAL | CAPITALS | words::NAME) != 0 || self.theirs(word, own).is_some()
             };
             if named.is_some_and(|named| guess.words.first().is_some_and(|word| name(word) != named)) {
                 guess.cost += UNLIKE;
@@ -392,7 +400,7 @@ impl Speller<'_> {
             if !whole.is_empty() {
                 whole.push(' ');
             }
-            match own.written(letters) {
+            match self.theirs(letters, own) {
                 Some(word) => whole.push_str(word),
                 None if entry.marks & CAPITALS != 0 => whole.push_str(&write(letters).to_uppercase()),
                 None if entry.marks & CAPITAL != 0 => whole.push_str(&capital(&write(letters))),
@@ -424,6 +432,12 @@ fn is_first(pieces: &[Piece], n: usize) -> bool {
 /// Whether an apostrophe stands for the rest of this word.
 fn is_short(piece: &Piece, letters: &[u8]) -> bool {
     piece.tick[0] && talk::is_clipped(letters) || piece.tick[1] && talk::is_dropped(letters)
+}
+
+/// The word at this place with the one before and the one after it, which is how [`Own::left`] knows it.
+pub fn between<'t>(text: &'t str, at: &Range<usize>) -> [&'t str; 3] {
+    let pieces = pieces(text);
+    pieces.iter().position(|piece| piece.at.start == at.start).map_or([""; 3], |n| three(text, &pieces, n))
 }
 
 /// A word with the one before and the one after it, or nothing where there is none.

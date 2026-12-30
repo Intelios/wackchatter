@@ -2,7 +2,7 @@
 
 use rune::{Cursor, El, FileDialogOptions, Key, KeyEvent, TextEdit, TextStyle, Tx, col, el, row, text, text_input};
 use serde_json::json;
-use wackchatter_engine::{Amend, Command};
+use wackchatter_engine::{Amend, Command, Spell};
 use wackchatter_story::js;
 use wackchatter_story::random::Random;
 use wackchatter_story::regex::{Script, Substitute, placement};
@@ -32,6 +32,8 @@ pub struct Text {
     sure: bool,
     /// A tag that isn't hidden yet.
     tag: TextEdit,
+    /// Another press forgets what the speller learned.
+    forgets: bool,
 }
 
 /// What is in the fields of a script.
@@ -244,11 +246,6 @@ impl App {
 pub fn view(app: &App) -> El {
     let theme = &app.look.theme;
     let scripts = &app.view.rules.scripts;
-    let spells = theme.spells;
-    let about = "Wherever you write. A right click on one offers what you may have meant.";
-    let marks = toggle("Mark misspelled words", about, spells, theme, move |app| app.set_to("spellcheck", !spells));
-    let spelling = group(app, Place::Spelling, "Spelling", None).child(marks);
-
     let on = scripts.iter().filter(|script| !script.disabled).count();
     let about = "Rewrite message text on its way to the screen, on its way to the model, or both. SillyTavern’s format: \
                  script files move between the two apps untouched.";
@@ -262,9 +259,52 @@ pub fn view(app: &App) -> El {
         .w_full()
         .gap(20.0)
         .child(lede("What happens to text on its way in and out.", theme))
-        .child(spelling)
+        .child(spelling(app))
         .child(regex)
         .child(hidden)
+}
+
+/// Whether words are marked where somebody writes, and what the speller has from them.
+fn spelling(app: &App) -> El {
+    let theme = &app.look.theme;
+    let on = app.view.desk.spells;
+    let about = "Red is misspelled. Amber is a real word in the wrong place, like “there” for “their”. Right-click one \
+                 to fix it.";
+    let marks = toggle("Mark misspelled words", about, on, theme, move |app| app.set_to("spellcheck", !on));
+    let group = group(app, Place::Spelling, "Spelling", None).child(marks);
+    let Some(known) = app.view.vocabulary.as_ref().filter(|_| on) else { return group };
+
+    let words = known.words.iter().map(|word| {
+        let (one, label) = (word.to_string(), format!("Take {word} out"));
+        chip("word", word, label, theme, move |app| app.send(Command::Spelling(Spell::Remove(one.clone()))))
+    });
+    let words = (!known.words.is_empty()).then(|| {
+        let words = row().w_full().flex_wrap().items_center().gap(5.0).children(words);
+        labelled("Your words", words, None, theme)
+    });
+    let about =
+        "Words you add with a right click are listed here. Names and words from your library are known already.";
+    let about = words.is_none().then(|| hint(about, theme));
+
+    let learned = (known.learned > 0).then(|| {
+        let armed = app.settings.text.forgets;
+        let button = if armed {
+            quiet(&icons::TRASH, "Click again to forget", theme.danger, theme).border(1.0, theme.danger_line)
+        } else {
+            quiet(&icons::TRASH, "Forget it", theme.muted, theme).help("Your words stay")
+        };
+        let button = controls::disarms(button.key("forget"), |app| app.settings.text.forgets = false);
+        let button = button.on_press(|app: &mut App, _: &mut Tx| {
+            if std::mem::replace(&mut app.settings.text.forgets, true) {
+                app.settings.text.forgets = false;
+                app.send(Command::Spelling(Spell::Forget));
+            }
+        });
+        let times = if known.learned == 1 { "once".into() } else { format!("{} times", known.learned) };
+        let told = format!("It learned from you {times}. That never leaves this Mac.");
+        row().w_full().items_center().justify_between().gap(12.0).child(hint(told, theme)).child(button)
+    });
+    group.children(words).children(about).children(learned)
 }
 
 /// What can be done with all of them.
@@ -384,7 +424,7 @@ fn form(app: &App, script: &Script, editor: &Editor) -> El {
     let find = field(&editor.find, "script pattern", code, "/pattern/flags", theme);
     let find = typed(find.label_static("Find"), |editor| &mut editor.find);
     let replace = field(&editor.replace, "script replacement", FIELD, "Leave empty to delete the match", theme);
-    let replace = lines(replace, FIELD, 2.0, theme).spellcheck(false).label_static("Replace with");
+    let replace = lines(replace, FIELD, 2.0).label_static("Replace with");
     let replace = typed(replace, |editor| &mut editor.replace);
 
     let (id, aim) = (script.id.clone(), target(script));
@@ -440,7 +480,7 @@ fn form(app: &App, script: &Script, editor: &Editor) -> El {
         .child(hint("0 is the newest message. Both ends are included.", theme));
 
     let trims = field(&editor.trims, "script trims", FIELD, "One per line", theme);
-    let trims = lines(trims, FIELD, 2.0, theme).spellcheck(false).label_static("Trim from matches");
+    let trims = lines(trims, FIELD, 2.0).label_static("Trim from matches");
     let trims = typed(trims, |editor| &mut editor.trims);
 
     let (id, how) = (script.id.clone(), MACROS.iter().position(|(how, _)| *how == script.substitute_regex));
@@ -481,8 +521,7 @@ fn tried(app: &App, script: &Script, editor: &Editor) -> El {
     let theme = &app.look.theme;
     let sample = "Paste a message to see what this script does to it";
     let edit = field(&editor.sample, "script sample", FIELD, sample, theme);
-    let edit = lines(edit, FIELD, 2.0, theme)
-        .spellcheck(false)
+    let edit = lines(edit, FIELD, 2.0)
         .label_static("Try it")
         .on_edit_opt(|app: &mut App| app.settings.text.editor.as_mut().map(|editor| &mut editor.sample))
         .on_input_change(|app: &mut App, _: &mut Tx| app.try_script());
@@ -531,24 +570,13 @@ fn foot(app: &App, script: &Script) -> El {
 /// The tags nobody wants to see, and room for another.
 fn tags(app: &App) -> El {
     let theme = &app.look.theme;
-    let font = TextStyle { line_height: 18.0, ..body(12.0, 400.0) };
     let chips = app.view.desk.hidden_tags.iter().map(|tag| {
         let shown = tag.clone();
-        let show = el()
-            .w(18.0)
-            .h(18.0)
-            .center()
-            .radius(5.0)
-            .hover_group()
-            .cursor(Cursor::Pointer)
-            .label(format!("Stop hiding {tag}"))
-            .on_press(move |app: &mut App, _: &mut Tx| app.hide_tags(|tags| tags.retain(|one| *one != shown)))
-            .child(icon(&icons::CLOSE, icons::TINY, theme.faint).group_color(theme.text));
-        let words = text(tag.as_str()).font(font).color(theme.soft).truncate().shrink().min_w(0.0);
-        let chip = row().key(format!("tag {tag}")).h(26.0).max_w_frac(1.0).items_center().gap(4.0);
-        chip.pr(4.0).pl(10.0).radius(8.0).fill(theme.raised).child(words).child(show)
+        chip("tag", tag, format!("Stop hiding {tag}"), theme, move |app| {
+            app.hide_tags(|tags| tags.retain(|one| *one != shown));
+        })
     });
-    let add = dashed(&app.settings.text.tag, font, 110.0, "Add a tag", theme)
+    let add = dashed(&app.settings.text.tag, CHIP, 110.0, "Add a tag", theme)
         .key(ADDING)
         .label_static("Add a tag to hide")
         .on_edit(|app: &mut App| &mut app.settings.text.tag)
@@ -559,6 +587,25 @@ fn tags(app: &App) -> El {
             }
         });
     row().w_full().flex_wrap().items_center().gap(5.0).children(chips).child(add)
+}
+
+const CHIP: TextStyle = TextStyle { line_height: 18.0, ..body(12.0, 400.0) };
+
+/// One of the words that are listed here, with a way to be rid of it, which is called `label`.
+fn chip(kind: &str, word: &str, label: String, theme: &Theme, drop: impl Fn(&mut App) + 'static) -> El {
+    let close = el()
+        .w(18.0)
+        .h(18.0)
+        .center()
+        .radius(5.0)
+        .hover_group()
+        .cursor(Cursor::Pointer)
+        .label(label)
+        .on_press(move |app: &mut App, _: &mut Tx| drop(app))
+        .child(icon(&icons::CLOSE, icons::TINY, theme.faint).group_color(theme.text));
+    let words = text(word.to_owned()).font(CHIP).color(theme.soft).truncate().shrink().min_w(0.0);
+    let chip = row().key(format!("{kind} {word}")).h(26.0).max_w_frac(1.0).items_center().gap(4.0);
+    chip.pr(4.0).pl(10.0).radius(8.0).fill(theme.raised).child(words).child(close)
 }
 
 /// A small field at the end of what there is, for one more.

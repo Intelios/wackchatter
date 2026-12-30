@@ -28,6 +28,7 @@ frame-log = ["rune/frame-profile"]
 wackchatter-engine.workspace = true
 wackchatter-library.workspace = true
 wackchatter-story.workspace = true
+wackspell.workspace = true
 jiff.workspace = true
 rune.workspace = true
 rune-kit.workspace = true

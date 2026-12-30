@@ -122,6 +122,21 @@ fn a_card_is_written_by_hand_and_put_back() {
 }
 
 #[test]
+fn a_word_that_is_put_right_is_saved_with_the_card() {
+    let mut real = Real::crafting(Some(MIRA));
+    real.until(|app| app.view.vocabulary.is_some());
+    real.section(Section::Definition);
+    let field = "studio Text(\"personality\")".to_owned();
+    real.retype(&field, "Patient, and a litle lonely.");
+    assert_eq!(real.marked(&field), ["litle"]);
+    real.goes_left("tle lonely.".len());
+    real.secondary_at_caret(&field);
+    real.picks("little");
+    assert_eq!(real.marked(&field), [""; 0]);
+    assert_eq!(real.saved_card().text("personality"), "Patient, and a little lonely.");
+}
+
+#[test]
 fn a_card_is_renamed_when_it_is_saved() {
     let mut real = Real::crafting(Some(MIRA));
     real.retype("studio Name", "Mira of the Light ");

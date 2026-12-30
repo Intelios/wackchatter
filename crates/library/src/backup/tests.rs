@@ -213,6 +213,10 @@ fn a_renewed_copy_keeps_what_was_done_here() {
     settings.note_key("mine");
     here.set_key("mine", Key::new("sk-made-here").as_ref()).unwrap();
     here.save_settings(&settings).unwrap();
+    let mut spelling = here.spelling().unwrap();
+    spelling.add("smol");
+    spelling.note("teh", "the");
+    here.save_spelling(&spelling).unwrap();
     let theirs = both.from.join("settings.json");
     let changed = fs::read_to_string(&theirs).unwrap().replace("\"sam\"", "\"nobody\"").replace("0.55", "0.3");
     fs::write(&theirs, changed).unwrap();
@@ -239,6 +243,7 @@ fn a_renewed_copy_keeps_what_was_done_here() {
         assert_eq!((settings.persona(), settings.background_dim()), (Some("wren"), 0.3));
         assert_eq!(settings.connections().last().unwrap().name, "Made here");
         assert_eq!(library.key("mine").unwrap().unwrap().reveal(), "sk-made-here", "round {round}");
+        assert_eq!(library.spelling().unwrap(), spelling, "round {round}");
         assert_eq!(fs::read_dir(both.to.join("backups")).unwrap().count(), 1, "the bin came along");
     }
     assert!(before == contents(&both.from), "3.x's own library is as it was");

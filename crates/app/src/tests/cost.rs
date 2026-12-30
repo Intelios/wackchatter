@@ -110,7 +110,9 @@ enum Input {
     /// The same somewhere else than in the middle: so far from the left.
     WheelAt(f32, f32),
     Pointer(f32, f32),
+    Secondary(f32, f32),
     Letter(char),
+    Key(Key),
 }
 
 /// A stretch of frames, and what each cost in milliseconds.
@@ -134,10 +136,15 @@ impl Stretch {
                 Input::Wheel(by) => window.runtime_mut().wheel(WINDOW.0 / 2.0, WINDOW.1 / 2.0, by),
                 Input::WheelAt(x, by) => window.runtime_mut().wheel(x, WINDOW.1 / 2.0, by),
                 Input::Pointer(x, y) => window.runtime_mut().pointer_move(x, y),
+                Input::Secondary(x, y) => {
+                    window.runtime_mut().secondary_down(x, y);
+                    window.runtime_mut().secondary_up(x, y);
+                }
                 Input::Letter(letter) => {
                     let key = Key::Text(letter.to_string());
                     window.runtime_mut().key(KeyEvent { key, mods: Mods::default() });
                 }
+                Input::Key(key) => window.runtime_mut().key(KeyEvent { key, mods: Mods::default() }),
             }
             let input = started.elapsed().as_secs_f64() * 1000.0;
             let timings = window.step_frame().expect("a frame");
@@ -471,6 +478,53 @@ fn studio_cost() {
             }
         });
         kept &= typing.report("writing there");
+    }
+    println!("{}", if kept { "all kept" } else { "some missed" });
+}
+
+/// Writes on a card that is far longer than any, with something wrong in every line: once with nobody looking after the
+/// words, and once as it is.
+#[test]
+#[ignore = "a benchmark; needs a GPU"]
+fn spell_cost() {
+    const FIELD: &str = "studio Text(\"description\")";
+    const PROSE: &str = "She keeps teh *good* ink for people who lie well. “You’ll want the grey paper, {{user}},” says \
+                         {{char}}, and has it out befor anybody has said what for. They lost there way, she wont. ";
+    let mut window = crate::window(crate::spec()).headless_stepper(config()).expect("a GPU");
+    window.step_frames(10).expect("frames");
+    println!("\nms a frame: the middle one, 99 in 100, and the worst; for the graphics chip, on average");
+    let mut kept = true;
+    for (what, text) in [("many lines", format!("{PROSE}\n\n").repeat(200)), ("one line", PROSE.repeat(30))] {
+        println!("{} KB in {what}", text.len() / 1024);
+        for looks in [false, true] {
+            let name = |what: &str| format!("{what}{}", if looks { "" } else { ", no speller" });
+            window.update(|app, _| {
+                crafting::about(app, &text);
+                app.view.vocabulary = app.view.vocabulary.take().filter(|_| looks);
+            });
+            let opening = Stretch::of(&mut window, |window, step| (0..60).for_each(|_| step(window, Input::None)));
+            opening.report(&name("opening it"));
+            let marks = window.state().spelling.seen(FIELD).len();
+            assert_eq!(marks > 80, looks, "{marks} marks");
+            window.runtime_mut().click(FIELD);
+            window.step_frames(10).expect("frames");
+            let typing = Stretch::of(&mut window, |window, step| {
+                for letter in "Teh lamp is out, and sombody has to go up. ".repeat(6).chars() {
+                    step(window, Input::Letter(letter));
+                }
+            });
+            kept &= typing.report(&name("writing"));
+        }
+        let [left, top, _, tall] = window.runtime_mut().input_caret(FIELD).expect("a caret");
+        // The last word but three, which is wrong.
+        let menu = Stretch::of(&mut window, |window, step| {
+            for _ in 0..20 {
+                step(window, Input::Secondary(left - 160.0, top + tall / 2.0));
+                step(window, Input::None);
+                step(window, Input::Key(Key::Escape));
+            }
+        });
+        kept &= menu.report("a right click");
     }
     println!("{}", if kept { "all kept" } else { "some missed" });
 }

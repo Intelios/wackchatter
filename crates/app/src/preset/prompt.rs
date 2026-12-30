@@ -14,6 +14,7 @@ use crate::controls::{
 };
 use crate::inspect::grouped;
 use crate::line::Offers;
+use crate::spelling::spelled;
 use crate::theme::{Theme, body, display, mono};
 
 pub const NAME: &str = "prompt name";
@@ -236,7 +237,7 @@ pub fn view(app: &App, editor: &Editor, place: El, cx: &Cx<App>) -> El {
         let words = text(words).font(font).color(theme.muted).wrap().shrink().min_w(0.0);
         row().w_full().px(14.0).py(12.0).radius(14.0).fill(theme.raised).child(words)
     } else {
-        written(editor, notes, cx.window_height(), theme)
+        written(app, editor, notes, cx.window_height())
     };
     let whole = place
         .on_escape(|app: &mut App, _: &mut Tx| app.close_prompt())
@@ -262,24 +263,17 @@ pub fn view(app: &App, editor: &Editor, place: El, cx: &Cx<App>) -> El {
 }
 
 /// What it says.
-fn written(editor: &Editor, notes: bool, window: f32, theme: &Theme) -> El {
+fn written(app: &App, editor: &Editor, notes: bool, window: f32) -> El {
+    let theme = &app.look.theme;
     let field = controls::written(&editor.text, TALL * window, theme)
         .key(TEXT)
-        .spellcheck(theme.spells)
         .label_static(if notes { "Notes" } else { "Text" })
-        .on_edit_opt(|app: &mut App| app.preset.editor.as_mut().map(|editor| &mut editor.text))
         .on_input_key(move |app: &mut App, event: &KeyEvent, tx: &mut Tx| {
             let mut done = false;
             if !notes {
                 app.write_prompt(|editor| done = editor.offers.key(&mut editor.text, false, event, tx));
             }
             done
-        })
-        .on_input_change(|app: &mut App, _: &mut Tx| {
-            let Some(editor) = &mut app.preset.editor else { return };
-            editor.offers.typed();
-            let text = editor.text.text.clone();
-            app.change_prompt("content", &*text);
         })
         .on_input_selection(|app: &mut App, _: &mut Tx| {
             if let Some(editor) = &mut app.preset.editor {
@@ -291,6 +285,14 @@ fn written(editor: &Editor, notes: bool, window: f32, theme: &Theme) -> El {
                 editor.writing = on;
             }
         });
+    let typed = |app: &mut App, _: &mut Tx| {
+        let Some(editor) = &mut app.preset.editor else { return };
+        editor.offers.typed();
+        let text = editor.text.text.clone();
+        app.change_prompt("content", &*text);
+    };
+    let field =
+        spelled(field, app, TEXT, &editor.text, |app| app.preset.editor.as_mut().map(|editor| &mut editor.text), typed);
     let about =
         if notes { "Plain text or Markdown for people reading the preset." } else { "Type {{ for the macro list." };
     let about = text(about).font(body(11.0, 400.0)).color(theme.faint).wrap();

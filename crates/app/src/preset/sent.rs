@@ -15,6 +15,7 @@ use crate::controls::{
 };
 use crate::icons::{self, icon};
 use crate::island::level;
+use crate::spelling::spelled;
 use crate::theme::{Theme, body};
 
 /// A number that goes with every request, on a slider.
@@ -355,14 +356,18 @@ fn written(app: &App, key: &'static str) -> El {
         match setting.kind {
             Kind::Text => {
                 let long = matches!(key, "new_chat_prompt" | "continue_nudge_prompt" | "impersonation_prompt");
-                let field = if long { lines(field, FIELD, 3.0, theme) } else { field.single_line() };
-                field.on_edit_opt(move |app: &mut App| app.preset.fields.get_mut(key)).on_input_change(
-                    move |app: &mut App, _: &mut Tx| {
-                        if let Some(text) = app.preset.fields.get(key).map(|field| field.text.clone()) {
-                            app.put(key, Value::from(&*text));
-                        }
-                    },
-                )
+                let typed = move |app: &mut App, _: &mut Tx| {
+                    if let Some(text) = app.preset.fields.get(key).map(|field| field.text.clone()) {
+                        app.put(key, Value::from(&*text));
+                    }
+                };
+                if long {
+                    let field = lines(field, FIELD, 3.0);
+                    spelled(field, app, key, edit, move |app| app.preset.fields.get_mut(key), typed)
+                } else {
+                    let field = field.single_line().on_input_change(typed);
+                    field.on_edit_opt(move |app: &mut App| app.preset.fields.get_mut(key))
+                }
             }
             _ => numeric(field.single_line(), setting),
         }

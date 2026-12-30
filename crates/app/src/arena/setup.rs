@@ -16,6 +16,7 @@ use crate::app::App;
 use crate::choice::{Choices, opens};
 use crate::controls::{QUICK, disarms, off, refill, scrolls, seek, small_switch};
 use crate::icons::{self, icon};
+use crate::spelling::spelled;
 use crate::studio::small;
 use crate::theme::{Theme, body, display, mono};
 
@@ -356,10 +357,9 @@ fn cues(app: &App, shown: &Shown, used: usize, width: f32) -> El {
         .placeholder("Add a cue. Macros like {{char}} work.", theme.faint)
         .caret(theme.text, theme.selection)
         .no_focus_ring()
-        .spellcheck(theme.spells)
         .label_static("New cue")
-        .on_edit(|app: &mut App| &mut app.arena.setup.add)
         .on_submit(|app: &mut App, _: &mut Tx| app.add_cue());
+    let field = spelled(field, app, "new cue", &setup.add, |app| Some(&mut app.arena.setup.add), |_, _| {});
     let add = small(None, "Add", false, theme).key("add the cue").preserve_focus_on_press(true);
     let add = if setup.add.text.trim().is_empty() {
         off(add)
@@ -385,18 +385,24 @@ fn cues(app: &App, shown: &Shown, used: usize, width: f32) -> El {
 fn cue(app: &App, at: usize, id: &Arc<str>, edit: &TextEdit, on: bool) -> El {
     let theme = &app.look.theme;
     let number = row().w(24.0).pt(3.0).child(figure(format!("{:02}", at + 1), 11.0, 400.0, theme.faint));
+    let key = format!("cue {id}");
     let field = text_input(edit, PROSE)
-        .key(format!("cue {id}"))
+        .key(key.clone())
         .grow(1.0)
         .min_w(0.0)
         .wrap_anywhere()
         .color(theme.soft)
         .caret(theme.text, theme.selection)
         .no_focus_ring()
-        .spellcheck(theme.spells)
-        .label(format!("Cue {}", at + 1))
-        .on_edit_opt(move |app: &mut App| app.arena.setup.cues.get_mut(at).map(|(_, edit)| edit))
-        .on_input_change(move |app: &mut App, _: &mut Tx| app.typed_cue(at));
+        .label(format!("Cue {}", at + 1));
+    let field = spelled(
+        field,
+        app,
+        key,
+        edit,
+        move |app| app.arena.setup.cues.get_mut(at).map(|(_, edit)| edit),
+        move |app, _| app.typed_cue(at),
+    );
     let turn = {
         let id = Arc::clone(id);
         small_switch(on, theme)

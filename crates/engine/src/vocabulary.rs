@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use wackchatter_library::{Library, Spelling};
 use wackchatter_story::card::Card;
@@ -19,12 +19,17 @@ use wackspell::{Heard, Own, Speller};
 /// What the speller knows of a library and whoever writes in it.
 #[derive(Clone, Debug, Default)]
 pub struct Vocabulary {
+    /// No other one has this number, and none has 0.
+    pub number: u64,
     pub own: Own,
     /// The words somebody added, in that order.
     pub words: Vec<Arc<str>>,
     /// How many things were learned from what they fixed and what they left.
     pub learned: usize,
 }
+
+/// The number the next one gets.
+static NUMBER: AtomicU64 = AtomicU64::new(1);
 
 /// In so many messages a word has to be to be right.
 const VOTES: u32 = 2;
@@ -214,18 +219,26 @@ impl Read {
         })
     }
 
-    /// All that is known now, with what somebody told it themselves.
-    pub fn vocabulary(&self, spelling: &Spelling) -> Vocabulary {
+    /// All that is known from that.
+    pub fn own(&self) -> Own {
         let strange = self.strange.iter().filter(|(small, word)| word.is_right() && !self.is_copied(small, word));
-        let own = Own::default()
+        Own::default()
             .words(strange.map(|(_, word)| (word.written(), word.times)), self.all)
             .words(self.names.iter().map(|name| (&**name, 1)), 1000)
+            .heard(&self.right, &self.yours)
+    }
+}
+
+impl Vocabulary {
+    /// What was read, and what somebody told the speller themselves.
+    pub fn new(read: Own, spelling: &Spelling) -> Self {
+        let own = read
             .words(spelling.words().map(|word| (word, 1)), 1000)
             .fixes(spelling.fixes().map(|fix| (fix.typed, fix.meant, fix.times)))
-            .left(spelling.left())
-            .heard(&self.right, &self.yours);
+            .left(spelling.left());
         let learned = spelling.fixes().count() + spelling.left().count();
-        Vocabulary { own, words: spelling.words().map(Into::into).collect(), learned }
+        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+        Self { number, own, words: spelling.words().map(Into::into).collect(), learned }
     }
 }
 
@@ -234,7 +247,7 @@ mod tests {
     use super::*;
 
     fn wrong(text: &str, read: &Read, spelling: &Spelling) -> Vec<String> {
-        let marks = Speller::english().check(text, &read.vocabulary(spelling).own);
+        let marks = Speller::english().check(text, &Vocabulary::new(read.own(), spelling).own);
         marks.into_iter().map(|mark| text[mark.at].to_owned()).collect()
     }
 
@@ -278,8 +291,7 @@ mod tests {
         assert_eq!(wrong("then kaelthar smiles", &read, &nothing()), ["kaelthar"]);
         assert!(read.names(["Kaelthar Vexholm", "Mira"]) && !read.names(["Mira"]));
         assert_eq!(wrong("then kaelthar of vexholm smiles", &read, &nothing()), [""; 0]);
-        let own = read.vocabulary(&nothing()).own;
-        assert_eq!(Speller::english().guess("kaeltar", &own)[0], "Kaelthar");
+        assert_eq!(Speller::english().guess("kaeltar", &read.own())[0], "Kaelthar");
         let book = serde_json::json!({ "entries": {
             "0": { "uid": 0, "key": ["aetherbloom", "/zzyzx\\d+/"], "keysecondary": ["duskfen"], "content": "It glimmers." },
         }});
@@ -312,7 +324,7 @@ mod tests {
         spelling.leave(["lost", "there", "way"]);
         spelling.note("qblr", "umbrella");
         assert!(wrong("a smol cat lost there way", &read, &spelling).is_empty());
-        let vocabulary = read.vocabulary(&spelling);
+        let vocabulary = Vocabulary::new(read.own(), &spelling);
         assert_eq!((vocabulary.words, vocabulary.learned), (vec!["smol".into()], 2));
         assert_eq!(Speller::english().guess("qblr", &vocabulary.own)[0], "umbrella");
     }

@@ -19,6 +19,7 @@ use crate::faces::tile;
 use crate::icons::{self, icon};
 use crate::island::Notice;
 use crate::island::count;
+use crate::spelling::spelled;
 use crate::theme::{Theme, body, display, mono};
 
 pub const NAME: &str = "persona name";
@@ -117,7 +118,7 @@ pub fn view(app: &App, page: El) -> El {
         return page.child(hint("This persona is no longer in your library.", theme));
     };
     page.child(identity(app, one, editor))
-        .child(part(heading("Description", None, theme)).children(description(one, editor, theme)))
+        .child(part(heading("Description", None, theme)).children(description(app, one, editor)))
         .child(part(heading("Colour", None, theme)).children(colors::view(app)))
         .child(part(heading("In the prompt", None, theme)).child(place(app, one)))
         .child(part(heading("Lorebook", None, theme)).children(book(app, one)))
@@ -224,7 +225,8 @@ fn identity(app: &App, one: &Somebody, editor: &Editor) -> El {
     row().w_full().items_center().gap(14.0).child(face).child(fields)
 }
 
-fn description(one: &Somebody, editor: &Editor, theme: &Theme) -> [El; 2] {
+fn description(app: &App, one: &Somebody, editor: &Editor) -> [El; 2] {
+    let theme = &app.look.theme;
     let field = field(&editor.description, DESCRIPTION, TextStyle { line_height: 22.4, ..body(14.0, 400.0) }, theme)
         .w_full()
         .min_h(170.0)
@@ -232,13 +234,19 @@ fn description(one: &Somebody, editor: &Editor, theme: &Theme) -> [El; 2] {
         .py(12.0)
         .radius(13.0)
         .wrap_anywhere()
-        .spellcheck(theme.spells)
         .placeholder("Who you are in the story.", theme.faint)
-        .label_static("Description")
-        .on_edit_opt(|app: &mut App| app.personas.editor.as_mut().map(|editor| &mut editor.description))
-        .on_input_change(|app: &mut App, _: &mut Tx| {
-            app.change_persona(|editor| Some(Recast::Describe(editor.description.text.clone())));
-        });
+        .label_static("Description");
+    let typed = |app: &mut App, _: &mut Tx| {
+        app.change_persona(|editor| Some(Recast::Describe(editor.description.text.clone())));
+    };
+    let field = spelled(
+        field,
+        app,
+        DESCRIPTION,
+        &editor.description,
+        |app| app.personas.editor.as_mut().map(|editor| &mut editor.description),
+        typed,
+    );
     let small = TextStyle { line_height: 15.0, ..mono(10.0) };
     let becomes = row().min_w(0.0).shrink().child(text("{{user}}").font(small).color(theme.soft).nowrap()).child(
         text(format!(" becomes {}", one.who.name)).font(small).color(theme.faint).truncate().shrink().min_w(0.0),

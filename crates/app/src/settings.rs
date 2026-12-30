@@ -124,7 +124,11 @@ const PLACES: [(Place, &str, &str); 16] = [
     (Place::Dim, "Dim", "background dark"),
     (Place::Effect, "Background effect", "rain snow petals leaves fireflies embers dust particles animated"),
     (Place::Speech, "Dialogue colour", "quotes color speech"),
-    (Place::Spelling, "Spelling", "spell check misspelled words typos mistakes red line"),
+    (
+        Place::Spelling,
+        "Spelling",
+        "spell check misspelled words typos mistakes red amber line dictionary learned forget",
+    ),
     (Place::Regex, "Regex scripts", "find replace"),
     (Place::HiddenTags, "Hidden tags", "cards"),
     (Place::Backup, "Back up the library", "backup zip export"),

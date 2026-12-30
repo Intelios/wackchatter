@@ -19,6 +19,7 @@ use super::{Armed, caps, figure, ghost, one_line, people, pill};
 use crate::app::App;
 use crate::controls::{disarms, off, scrolls};
 use crate::icons::{self, icon};
+use crate::spelling::spelled;
 use crate::studio::small;
 use crate::theme::{Theme, body, display};
 
@@ -611,8 +612,9 @@ fn asks(app: &App, shown: &Shown, size: usize, n: usize, stage: &(Option<Arc<str
     let name = text(stage_name(size, n)).font(display(16.0, 700.0)).color(theme.text).nowrap();
     let name = col().w(150.0).pt(10.0).child(name).child(figure(worth(n), 10.5, 400.0, theme.faint));
     let font = TextStyle { line_height: 18.9, ..body(13.5, 400.0) };
+    let key = format!("cue of stage {n}");
     let cue = text_input(&stage.1, font)
-        .key(format!("cue of stage {n}"))
+        .key(key.clone())
         .w_full()
         .min_w(0.0)
         .min_h(2.0 * font.line_height + 20.0)
@@ -626,9 +628,15 @@ fn asks(app: &App, shown: &Shown, size: usize, n: usize, stage: &(Option<Arc<str
         .caret(theme.text, theme.selection)
         .focus_ring(1.0, -1.0, theme.accent_line)
         .focus_ring_always()
-        .spellcheck(theme.spells)
-        .label(format!("{} cue", stage_name(size, n)))
-        .on_edit_opt(move |app: &mut App| app.arena.cups.making.as_mut()?.stages.get_mut(n).map(|(_, cue)| cue));
+        .label(format!("{} cue", stage_name(size, n)));
+    let cue = spelled(
+        cue,
+        app,
+        key,
+        &stage.1,
+        move |app| app.arena.cups.making.as_mut()?.stages.get_mut(n).map(|(_, cue)| cue),
+        |_, _| {},
+    );
     let ready = shown.settings.cues.iter().take(6).map(|cue| {
         const LONG: usize = 32;
         let short: String = cue.text.chars().take(LONG).collect();

@@ -16,6 +16,7 @@ use crate::app::App;
 use crate::controls::{QUICK, off, scrolls, small_switch};
 use crate::icons::{self, icon};
 use crate::popup::Pane;
+use crate::spelling::spelled;
 use crate::studio::small;
 use crate::theme::{Theme, body, display};
 
@@ -253,10 +254,9 @@ fn labelled(app: &App, shown: &Arc<Shown>, whole: El, room: f32) -> El {
         .grow(1.0)
         .min_w(0.0)
         .placeholder("Write the cue they both answer, e.g. *I say nothing, and wait.*", theme.faint)
-        .spellcheck(theme.spells)
         .label_static("Cue")
-        .on_edit(|app: &mut App| &mut app.arena.room.cue)
         .on_submit(|app: &mut App, _: &mut Tx| app.run_cue());
+    let cue = spelled(cue, app, CUE, &state.cue, |app| Some(&mut app.arena.room.cue), |_, _| {});
     let first = [super::people::picks(app, None, state.card.as_deref()), cue];
     let last = shown.bench.len().saturating_sub(1);
     let at = state.at.unwrap_or(last);

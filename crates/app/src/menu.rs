@@ -32,7 +32,11 @@ pub const COPY_ALL: &str = "copy message";
 const PASTE: &str = "paste";
 const OPEN_LINK: &str = "open-link";
 const COPY_LINK: &str = "copy-link";
-const GUESS: &str = "suggestion-";
+/// What can be done about a marked word: put in one of a few others, by their number, add it, or leave it as it is.
+pub const GUESS: &str = "guess ";
+pub const NO_GUESSES: &str = "no guesses";
+pub const ADD_WORD: &str = "add word";
+pub const LEAVE_IT: &str = "leave it";
 
 /// How wide one is, and the most it gets for a long name in it.
 const WIDE: [f32; 2] = [224.0, 340.0];
@@ -70,7 +74,8 @@ fn sign(id: &str) -> Option<&'static Icon> {
         PASTE => &icons::PASTE,
         OPEN_LINK => &icons::LEAVE,
         COPY_LINK => &icons::LINK,
-        "learn-spelling" => &icons::BOOK,
+        ADD_WORD => &icons::BOOK,
+        LEAVE_IT => &icons::CHECK,
         "edit" => &icons::PENCIL,
         "reply" => &icons::REFRESH,
         "another" => &icons::CHEVRON_RIGHT,
@@ -94,8 +99,6 @@ fn name(item: &PopupItem) -> &str {
     match item.id() {
         OPEN_LINK => "Open link",
         COPY_LINK => "Copy link",
-        "learn-spelling" => "Add to dictionary",
-        "no-guesses" => "No suggestions",
         _ => item.title(),
     }
 }

@@ -37,6 +37,7 @@ mod reader;
 #[cfg(any(debug_assertions, test))]
 mod scenes;
 mod settings;
+mod spelling;
 mod studio;
 #[cfg(test)]
 mod tests;
@@ -179,6 +180,7 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
     app.enlarge(cx);
     app.note(cx);
     app.look_again();
+    app.spelling.begin();
     cx.foreground(app.look.theme.text);
     cx.press_cursor(Cursor::Pointer);
     cx.focus_ring(2.0, 2.0, app.look.theme.accent);

@@ -138,6 +138,14 @@ fn right_words_in_the_wrong_place_are_found() {
 }
 
 #[test]
+fn a_word_in_a_name_is_still_a_word() {
+    let own = nobody().words(["The", "Keeper", "Of", "Ysolde"].map(|word| (word, 1)), 1000);
+    assert_eq!(offered("I saw teh cat", "teh", &own)[0], "the");
+    assert_eq!(offered("a kepeer", "kepeer", &own)[0], "keeper");
+    assert_eq!(offered("I saw ysodle", "ysodle", &own)[0], "Ysolde");
+}
+
+#[test]
 fn a_name_is_no_word_in_the_wrong_place() {
     for text in
         ["See you on Wed then, or on Thu.", "I think May knows Will well.", "Then Kaelthar smiled, then Ysolde did."]
@@ -185,7 +193,9 @@ fn what_was_meant_before_is_meant_again() {
 #[test]
 fn what_was_left_stays_quiet_there_and_nowhere_else() {
     let text = "They lost there way.";
-    let own = nobody().left([["lost", "there", "way"]]);
+    let three = between(text, &(10..15));
+    assert_eq!((three, between(text, &(11..15)), between("", &(0..0))), (["lost", "there", "way"], [""; 3], [""; 3]));
+    let own = nobody().left([three]);
     assert_eq!(marked(text, &nobody())[1], ["there"]);
     assert_eq!(marked(text, &own)[1], NONE);
     assert_eq!(marked("They left there coats here.", &own)[1], ["there"]);

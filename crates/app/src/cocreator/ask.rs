@@ -17,6 +17,7 @@ use crate::controls::{QUICK, words};
 use crate::icons::{self, icon};
 use crate::island::Notice;
 use crate::popup::Popup;
+use crate::spelling::spelled;
 use crate::theme::{Theme, body};
 
 /// The field.
@@ -98,11 +99,10 @@ pub fn view(app: &App, session: &Arc<Session>, tall: f32) -> El {
         .placeholder(hint, theme.faint)
         .caret(theme.accent, theme.selection)
         .spans(inked(&edit.text, &Voice::Plain, None, theme))
-        .spellcheck(theme.spells)
         .no_focus_ring()
         .label_static("What you want")
-        .on_edit(|app: &mut App| &mut app.cocreator.said)
         .on_submit(|app: &mut App, tx: &mut Tx| app.say_to_cocreator(tx));
+    let field = spelled(field, app, ASK, edit, |app| Some(&mut app.cocreator.said), |_, _| {});
     let field = col().w_full().max_h(TALLEST * tall).scroll(ScrollSpec { stick_bottom: false }).child(field);
     let foot = row().w_full().items_center().gap(4.0).children(helpers(app, session)).child(el().grow(1.0));
     let foot = foot.child(round(session, edit.text.trim().is_empty(), theme));
@@ -247,7 +247,7 @@ pub struct Small<'a> {
 
 pub fn small(app: &App, it: Small<'_>, tall: f32) -> El {
     let theme = &app.look.theme;
-    let Small { key, edit, says, stops, .. } = it;
+    let Small { key, edit, edits, says, stops, .. } = it;
     let field = text_input(edit, WRITING)
         .key(key)
         .w_full()
@@ -257,11 +257,10 @@ pub fn small(app: &App, it: Small<'_>, tall: f32) -> El {
         .placeholder(it.hint, theme.faint)
         .caret(theme.accent, theme.selection)
         .spans(inked(&edit.text, &Voice::Plain, None, theme))
-        .spellcheck(theme.spells)
         .no_focus_ring()
         .label_static(it.label)
-        .on_edit(it.edits)
         .on_submit(says);
+    let field = spelled(field, app, key, edit, move |app| Some(edits(app)), |_, _| {});
     let field = col().grow(1.0).min_w(0.0).max_h(0.2 * tall).scroll(ScrollSpec { stick_bottom: false }).child(field);
     let round = el().key("say it here").size(34.0, 34.0).center().radius(17.0).cursor(Cursor::Pointer);
     let round = round.preserve_focus_on_press(true).hover_motion(QUICK, QUICK);

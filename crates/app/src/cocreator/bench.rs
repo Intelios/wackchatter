@@ -23,6 +23,7 @@ use crate::controls::{self, QUICK, chip, disarms, scrolls, seek, small_switch, s
 use crate::faces::{Size, face, tile};
 use crate::icons::{self, icon};
 use crate::popup::{self, Popup};
+use crate::spelling::spelled;
 use crate::theme::{Theme, body, display, tint};
 
 const PROSE: TextStyle = TextStyle { line_height: 23.25, ..TextStyle::new(15.0, 400.0) };
@@ -467,7 +468,7 @@ fn after(app: &App, trials: &Trials, chat: &Transcript, said: &Row, width: f32) 
         row().w_full().items_center().gap(8.0).child(el().size(6.0, 6.0).radius(3.0).fill(theme.accent)).child(words)
     });
     if let Some(note) = &state.giving {
-        return behind.into_iter().chain([giving(note, state.with(), trials, theme)]).collect();
+        return behind.into_iter().chain([giving(app, note, state.with(), trials)]).collect();
     }
     let mine: Vec<usize> = (0..trials.ran.len()).filter(|take| trials.ran[*take].side == side).collect();
     let at = mine.iter().position(|take| *take == trials.showing).unwrap_or_default();
@@ -513,7 +514,8 @@ fn swipes(at: usize, count: usize, all: Vec<usize>, theme: &Theme) -> El {
 }
 
 /// What goes to the Co-Creator with a reply.
-fn giving(note: &TextEdit, with: With, trials: &Trials, theme: &Theme) -> El {
+fn giving(app: &App, note: &TextEdit, with: With, trials: &Trials) -> El {
+    let theme = &app.look.theme;
     let field = text_input(note, PROSE)
         .key(NOTE)
         .w_full()
@@ -522,11 +524,10 @@ fn giving(note: &TextEdit, with: With, trials: &Trials, theme: &Theme) -> El {
         .color(theme.text)
         .placeholder("What about it?", theme.faint)
         .caret(theme.accent, theme.selection)
-        .spellcheck(theme.spells)
         .no_focus_ring()
         .label_static("What to tell the Co-Creator about it")
-        .on_edit_opt(|app: &mut App| app.cocreator.bench.giving.as_mut())
         .on_submit(|app: &mut App, tx: &mut Tx| app.give_reply(tx));
+    let field = spelled(field, app, NOTE, note, |app| app.cocreator.bench.giving.as_mut(), |_, _| {});
     let part = |name: &'static str, on: bool, turn: fn(&mut With)| {
         chip(name, on, theme).preserve_focus_on_press(true).on_press(move |app: &mut App, _: &mut Tx| {
             let mut with = app.cocreator.bench.with();
