@@ -2538,6 +2538,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "wackchatter-story",
+ "wackspell",
 ]
 
 [[package]]
@@ -2612,6 +2613,10 @@ dependencies = [
  "tokio",
  "wackcore-identity",
 ]
+
+[[package]]
+name = "wackspell"
+version = "4.0.0-dev"
 
 [[package]]
 name = "want"

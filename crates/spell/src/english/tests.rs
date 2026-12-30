@@ -1,0 +1,279 @@
+//! What is wrong and what isn't, by the words that go into the app.
+
+use super::*;
+
+const NONE: [&str; 0] = [];
+
+fn nobody() -> Own {
+    Own::default()
+}
+
+/// The words of a text that are marked, by how they are wrong.
+fn marked<'t>(text: &'t str, own: &Own) -> [Vec<&'t str>; 2] {
+    let marks = Speller::english().check(text, own);
+    [Kind::Misspelled, Kind::WrongWord]
+        .map(|kind| marks.iter().filter(|mark| mark.kind == kind).map(|mark| &text[mark.at.clone()]).collect())
+}
+
+/// What is offered for a word of a text.
+fn offered(text: &str, word: &str, own: &Own) -> Vec<String> {
+    let at = text.find(word).unwrap();
+    Speller::english().suggest(text, &(at..at + word.len()), own)
+}
+
+fn best(text: &str, word: &str) -> String {
+    offered(text, word, &nobody()).into_iter().next().unwrap_or_default()
+}
+
+#[test]
+fn every_kind_of_slip_is_found_and_put_right() {
+    let slips = [
+        // Two letters the wrong way round.
+        "teh the, thier their, becuase because, recieve receive, freind friend, wierd weird",
+        // One too few, and one too many.
+        "goverment government, begining beginning, adress address, writting writing, untill until, occassion occasion",
+        "tommorow tomorrow, neccessary necessary, embarass embarrass, realy really",
+        // The key beside it.
+        "wprld world, hpuse house, thougjt thought",
+        // Another vowel, and as it sounds.
+        "seperate separate, definately definitely, existance existence, grammer grammar, calender calendar",
+        "fone phone, enuf enough, rythm rhythm, concious conscious, nife knife, skool school",
+        // No room between two, and no apostrophe.
+        "alot a_lot, infront in_front, dont don't, couldnt couldn't, youre you're, cant can't",
+    ];
+    for pair in slips.iter().flat_map(|some| some.split(", ")) {
+        let (typed, meant) = pair.split_once(' ').unwrap();
+        let text = format!("{typed} ");
+        assert_eq!(marked(&text, &nobody())[0], [typed], "{typed}");
+        assert_eq!(Speller::english().guess(typed, &nobody())[0], meant.replace('_', " "), "{typed}");
+    }
+}
+
+#[test]
+fn a_guess_is_written_like_what_it_stands_for() {
+    assert_eq!([best("Teh end", "Teh"), best("TEH END", "TEH")], ["The", "THE"]);
+    assert!(marked("The TEH and the KGBX.", &nobody())[0].is_empty(), "a few large letters stand for something");
+    assert_eq!(best("Dont go", "Dont"), "Don't");
+    assert_eq!(best("I saw him on wendsday", "wendsday"), "Wednesday");
+    assert_eq!([best("a big smike", "smike"), best("and then Wiliam came", "Wiliam")], ["smile", "William"]);
+}
+
+#[test]
+fn what_stands_beside_a_word_says_which_one_was_meant() {
+    assert_eq!(best("a peice of cake", "peice"), "piece");
+    assert_eq!(best("on this ocasion", "ocasion"), "occasion");
+    let far = Speller::english().guess("ther", &nobody());
+    assert!(["the", "there", "their", "they"].iter().filter(|word| far.iter().any(|one| one == *word)).count() >= 3);
+    assert_eq!(best("over ther by the door", "ther"), "there");
+    assert_eq!(best("they took off ther coats", "ther"), "their");
+}
+
+#[test]
+fn both_ways_to_spell_are_right_and_the_british_comes_first() {
+    let both = "The colour of the gray sky, the color of the grey theatre and the theater. He realised, she realized.";
+    assert_eq!(marked(both, &nobody()), [NONE; 2]);
+    assert_eq!(best("a warm coluor", "coluor"), "colour");
+    assert_eq!(best("she relised it", "relised"), "realised");
+    assert_eq!(best("she relized it", "relized"), "realized", "whoever writes a z means it");
+}
+
+#[test]
+fn people_who_talk_are_let_be() {
+    for text in [
+        "W-what? N-no, I- I didn't... d-don't look at me like that!",
+        "Nooooo! Sooo good. Yesss. Pleeeease, stooop.",
+        "Mhm. Hmm, ugh... Tch. Ahh, oof. Hahaha! Shhh. Pfft. Aaaargh!",
+        "I'm goin' home, an' you're comin' with me. Get 'em, y'all! 'Cause I ain't stayin'.",
+        "gonna wanna gotta kinda dunno lemme gimme",
+        "*smirks* \"okay...\" (whispers) ~teasingly~ **no**",
+        "Everyone'll see. Mira's cat, the girls' room, James's coat.",
+    ] {
+        assert_eq!(marked(text, &nobody()), [NONE; 2], "{text}");
+    }
+}
+
+#[test]
+fn names_are_let_be_unless_they_are_a_slip() {
+    for text in [
+        "Kaelthar walks to Vexholm with Ysolde and Zorblax.",
+        "She smiles at Xiulan. Nyxaria smiles back.",
+        "Sarah, Hiroshi and Oluwaseun met in Ljubljana.",
+    ] {
+        assert_eq!(marked(text, &nobody())[0], NONE, "{text}");
+    }
+    assert_eq!(marked("Freind or foe? Becuase I can't tell.", &nobody())[0], ["Freind", "Becuase"]);
+}
+
+#[test]
+fn what_is_no_text_is_no_mistake() {
+    for text in [
+        "{{chra}} and {{getvar::teh}} and <teh> and </teh>",
+        "Look at `let teh = 1;` or https://teh.example/recieve?wierd=1 or teh@example.org",
+        "```\nteh\n```",
+        "/impersonte",
+        "snake_csae camelCsae teh_file.json 3rd 20kg 4x4 v1.2.3b",
+        "Привет, как дела? こんにちは。你好！ Γειά σου. שלום",
+    ] {
+        assert_eq!(marked(text, &nobody()), [NONE; 2], "{text}");
+    }
+}
+
+#[test]
+fn right_words_in_the_wrong_place_are_found() {
+    for (text, word, meant) in [
+        ("This game is in a league of it's own.", "it's", "its"),
+        ("They lost there way in the woods.", "there", "their"),
+        ("I don't want to loose you.", "loose", "lose"),
+        ("Your going to regret this.", "Your", "You're"),
+        ("You should of told me.", "of", "have"),
+        ("He is taller then his brother.", "then", "than"),
+        ("Whose there? she calls into the dark.", "Whose", "Who's"),
+    ] {
+        assert_eq!(marked(text, &nobody()), [vec![], vec![word]], "{text}");
+        assert_eq!(best(text, word), meant, "{text}");
+        let right = text.replacen(word, meant, 1);
+        assert_eq!(marked(&right, &nobody()), [NONE; 2], "{right}");
+    }
+}
+
+#[test]
+fn nobody_is_told_off_in_the_middle_of_a_sentence() {
+    for text in ["They lost their", "I think your", "He gave it to", "She said she", "I saw the", "I think you're"] {
+        assert_eq!(marked(text, &nobody())[1], NONE, "{text}");
+    }
+    assert_eq!(marked("They lost their. ", &nobody())[1], ["their"]);
+}
+
+#[test]
+fn nothing_is_offered_for_what_is_right() {
+    assert!(offered("The lamp is lit.", "lamp", &nobody()).is_empty());
+    assert!(offered("The lamp is lit.", " ", &nobody()).is_empty());
+    assert!(Speller::english().suggest("", &(0..0), &nobody()).is_empty());
+}
+
+#[test]
+fn their_own_words_are_right_and_are_offered() {
+    let own = nobody().words([("Kaelthar", 40), ("wyrmling", 5)], 100_000);
+    assert_eq!(marked("Kaelthar feeds the wyrmling, and kaelthar smiles.", &own)[0], NONE);
+    assert_eq!(marked("The wyrmling sleeps.", &nobody())[0], ["wyrmling"]);
+    assert_eq!(marked("Then Kaelthr feeds the wyrmlin.", &own)[0], ["Kaelthr", "wyrmlin"]);
+    assert_eq!(offered("Then Kaelthr feeds it", "Kaelthr", &own)[0], "Kaelthar");
+    assert_eq!(offered("Then kaeltar feeds it", "kaeltar", &own)[0], "Kaelthar", "it has a capital wherever it is");
+    assert_eq!(offered("feeds the wyrmlin", "wyrmlin", &own)[0], "wyrmling");
+}
+
+#[test]
+fn what_was_meant_before_is_meant_again() {
+    let text = "Take your brolly";
+    let own = nobody().fixes([("qblr", "umbrella", 1), ("ther", "three", 6)]);
+    assert_eq!(offered("Take a qblr", "qblr", &own)[0], "umbrella");
+    assert_eq!(offered("ther", "ther", &own)[0], "three");
+    assert_eq!(marked(text, &own)[0], NONE);
+}
+
+#[test]
+fn what_was_left_stays_quiet_there_and_nowhere_else() {
+    let text = "They lost there way.";
+    let own = nobody().left([["lost", "there", "way"]]);
+    assert_eq!(marked(text, &nobody())[1], ["there"]);
+    assert_eq!(marked(text, &own)[1], NONE);
+    assert_eq!(marked("They left there coats here.", &own)[1], ["there"]);
+}
+
+/// Numbers that look random and are the same every time.
+fn random(seed: u64) -> impl FnMut(usize) -> usize {
+    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    move |below| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 11) as usize % below
+    }
+}
+
+#[test]
+fn no_text_breaks_it() {
+    let bits = [
+        "a",
+        "e",
+        "i",
+        "t",
+        "h",
+        "s",
+        "z",
+        "T",
+        "A",
+        "'",
+        "’",
+        "-",
+        "_",
+        "*",
+        "\"",
+        " ",
+        " ",
+        " ",
+        "\n",
+        ".",
+        ",",
+        "…",
+        "{{",
+        "}}",
+        "<",
+        ">",
+        "/",
+        "`",
+        "```",
+        "http://",
+        "@",
+        "0",
+        "7",
+        "é",
+        "ñ",
+        "ß",
+        "ø",
+        "İ",
+        "ı",
+        "ŉ",
+        "e\u{301}",
+        "\u{200b}",
+        "\u{200d}",
+        "\u{ad}",
+        "👍",
+        "👩‍🚀",
+        "ж",
+        "Ω",
+        "ا",
+        "ש",
+        "你",
+        "の",
+        "한",
+        "\r\n",
+        "\t",
+        "\u{feff}",
+        "\u{202e}",
+        "ﬁ",
+        "Ⅷ",
+        "teh ",
+        "it's ",
+        "their ",
+        "your ",
+        "Kael",
+        "n't",
+        "-what",
+    ];
+    let own = nobody().words([("Kaelthar", 3)], 100).fixes([("teh", "the", 2)]).left([["a", "it's", "a"]]);
+    for seed in 0..3_000 {
+        let mut next = random(seed + 1);
+        let text: String = (0..next(24)).map(|_| bits[next(bits.len())]).collect();
+        let marks = Speller::english().check(&text, &own);
+        assert!(marks.is_sorted_by(|a, b| a.at.end <= b.at.start), "{text:?}: {marks:?}");
+        for mark in marks {
+            assert!(text.get(mark.at.clone()).is_some_and(|word| !word.is_empty()), "{text:?}: {mark:?}");
+            let offered = Speller::english().suggest(&text, &mark.at, &own);
+            assert!(
+                offered.len() <= 3 && offered.iter().all(|word| *word != text[mark.at.clone()]),
+                "{text:?}: {offered:?}"
+            );
+        }
+    }
+}

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/story", "crates/library", "crates/engine", "crates/app"]
+members = ["crates/spell", "crates/story", "crates/library", "crates/engine", "crates/app"]
 
 [workspace.package]
 version = "4.0.0-dev"
@@ -12,6 +12,7 @@ repository = "https://github.com/Intelios/WackChatter"
 publish = false
 
 [workspace.dependencies]
+wackspell = { path = "crates/spell" }
 wackchatter-story = { path = "crates/story" }
 wackchatter-library = { path = "crates/library" }
 wackchatter-engine = { path = "crates/engine" }
