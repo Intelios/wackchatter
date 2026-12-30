@@ -72,6 +72,7 @@ pub fn view(app: &App, chat: &Arc<Transcript>, cx: &Cx<App>) -> El {
         .key("messages")
         .w(width)
         .selection_group(true)
+        .on_selection_change(|app: &mut App, change, tx: &mut Tx| app.let_go_of_word(change, tx))
         .growth(GrowthSpec::default())
         .virtual_rows(plan.len() + 1, SHORTEST, move |app: &App, place| key(app, place, &end), build)
         .virtual_rows_version(version)

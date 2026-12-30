@@ -12,7 +12,7 @@ use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
-use rune::Tx;
+use rune::{PopupItem, PopupMenu, Tx};
 use wackchatter_engine::cocreator::Kind as Making;
 use wackchatter_engine::inspect::{Block, Change, Gone, Inspection, Line, Look, Mark, Outcome, Sheet, Sign, Source};
 use wackchatter_engine::memory::{Recap, Remembering};
@@ -51,12 +51,49 @@ use crate::settings::{Chapter, background_cut};
 
 pub type Scene = (&'static str, fn(&mut App));
 
+/// What Rune offers for a word it doesn't know, in a field where nothing else is selected.
+fn misspelled() -> PopupMenu {
+    let guesses = ["occasion", "occasions", "occasional"].into_iter().enumerate();
+    let field = [("cut", "Cut", false), ("copy", "Copy", false), ("paste", "Paste", true)];
+    PopupMenu::new()
+        .items(guesses.map(|(n, guess)| PopupItem::new(format!("suggestion-{n}"), guess)))
+        .separator()
+        .item(PopupItem::new("learn-spelling", "Learn Spelling"))
+        .separator()
+        .items(field.map(|(id, name, on)| PopupItem::new(id, name).enabled(on)))
+}
+
 pub const SCENES: &[Scene] = &[
     ("chat", |app| app.show(read(sample::LAMP_ROOM, false))),
     ("unfolded", |app| {
         app.show(read(sample::LAMP_ROOM, false));
         let rows = app.view.chat.iter().flat_map(|chat| chat.rows.iter());
         app.unfolded = rows.filter(|row| row.reasoning.is_some()).map(|row| row.id.clone()).collect();
+    }),
+    ("menu", |app| {
+        app.show(read(sample::LAMP_ROOM, false));
+        app.show_message_menu("lamp-16", [640.0, 420.0]);
+    }),
+    ("menu in the list", |app| {
+        app.margin.tool = Some(Tool::Characters);
+        meet(app, sample::FORM);
+        app.show_person_menu("Mira Vale.png", [200.0, 610.0]);
+    }),
+    ("menu at an older message", |app| {
+        app.show(read(sample::LAMP_ROOM, false));
+        app.show_message_menu("lamp-15", [640.0, 420.0]);
+    }),
+    ("menu at the bottom", |app| {
+        app.show(read(sample::LAMP_ROOM, false));
+        app.show_message_menu("lamp-16", [640.0, 700.0]);
+    }),
+    ("menu on a word", |app| {
+        app.show(read(sample::LAMP_ROOM, false));
+        app.menu.show([640.0, 420.0], misspelled());
+    }),
+    ("menu on a word at the bottom", |app| {
+        app.show(read(sample::LAMP_ROOM, false));
+        app.menu.show([640.0, 800.0], misspelled());
     }),
     ("chats", |app| {
         app.show(read(sample::LAMP_ROOM, false));

@@ -17,6 +17,7 @@ use crate::app::App;
 use crate::controls::QUICK;
 use crate::icons::{self, icon};
 use crate::island::{Notice, count};
+use crate::menu::quick;
 use crate::settings::Chapter;
 use crate::theme::{Tint, body, display, tint};
 
@@ -385,7 +386,7 @@ fn dots(color: Color, still: bool) -> El {
     row().gap(2.0).children(dots)
 }
 
-const CONTINUE: &str = "continue";
+const GO_ON: &str = "go on";
 const NEW: &str = "new";
 const ABOUT: &str = "about";
 const DELETE: &str = "delete";
@@ -396,31 +397,34 @@ fn offers(strip: El, guest: &Guest) -> El {
     strip.on_secondary_press(move |app: &mut App, at: PointerPress, tx: &mut Tx| {
         let Some(guest) = app.home.line.iter().find(|guest| guest.card == card) else { return };
         let there = guest.person.is_some();
-        let go = if guest.last.is_some() { "Continue" } else { "Start a Chat" };
-        let mut menu = PopupMenu::new().item(PopupItem::new(CONTINUE, go));
+        let go = if guest.last.is_some() { "Continue" } else { "Start" };
+        let mut menu = PopupMenu::new().item(quick(GO_ON, go));
         if guest.last.is_some() {
-            menu = menu.item(PopupItem::new(NEW, "New Chat").enabled(there));
+            menu = menu.item(quick(NEW, "New chat").enabled(there));
         }
-        menu = menu.separator().item(PopupItem::new(ABOUT, format!("About {}", guest.who.name)).enabled(there));
+        menu = menu.item(quick(ABOUT, "About").enabled(there));
         if let Some(last) = &guest.last {
             let which = left(app, last.at);
-            // It goes to the bin, and still is never where a click could land by accident.
-            let sure = PopupItem::new(DELETE, format!("Delete the Chat ({which})")).destructive(true);
-            menu = menu.separator().submenu("Delete", PopupMenu::new().item(sure));
+            menu =
+                menu.separator().item(PopupItem::new(DELETE, format!("Delete the chat ({which})")).destructive(true));
         }
         let (card, last) = (Arc::clone(&card), guest.last.as_ref().map(|last| last.id.clone()));
-        tx.popup_menu(menu, at, move |app: &mut App, picked, tx: &mut Tx| match picked {
-            Some(CONTINUE) => app.visit_guest(&card, tx),
-            Some(NEW) => app.start_with(&card, tx),
-            Some(ABOUT) => app.read_about(&card, tx),
-            Some(DELETE) => {
-                if let Some(chat) = last {
-                    app.send(Command::DeleteChat(chat));
-                    let told = Notice::new(&icons::TRASH, "Chat deleted", "it is in the trash bin for now");
-                    app.tell(told.leads(Some(|app, tx| app.open_chapter(Chapter::Library, tx))), tx.clock());
+        app.home.asked = Some(Arc::clone(&card));
+        tx.popup_menu(menu, at, move |app: &mut App, picked, tx: &mut Tx| {
+            app.home.asked = None;
+            match picked {
+                Some(GO_ON) => app.visit_guest(&card, tx),
+                Some(NEW) => app.start_with(&card, tx),
+                Some(ABOUT) => app.read_about(&card, tx),
+                Some(DELETE) => {
+                    if let Some(chat) = last {
+                        app.send(Command::DeleteChat(chat));
+                        let told = Notice::new(&icons::TRASH, "Chat deleted", "it is in the trash bin for now");
+                        app.tell(told.leads(Some(|app, tx| app.open_chapter(Chapter::Library, tx))), tx.clock());
+                    }
                 }
+                _ => {}
             }
-            _ => {}
         });
     })
 }

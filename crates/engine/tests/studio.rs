@@ -333,6 +333,17 @@ fn new_cards_come_in_and_go_out() {
 }
 
 #[test]
+fn a_card_that_is_duplicated_from_elsewhere_doesnt_open() {
+    let mut studio = Studio::new();
+    studio.craft(Craft::Look(false));
+    let before = studio.view().people.len();
+    let view = studio.craft(Craft::Duplicate(ARCHIVIST.into()));
+    assert!(view.studio.open.is_none() && view.problem.is_none());
+    assert_eq!(view.people.len(), before + 1);
+    assert!(view.people.iter().any(|person| *person.card == *"The Archivist1.png"));
+}
+
+#[test]
 fn a_card_has_its_own_lorebook_to_work_on() {
     let mut studio = Studio::open(MIRA);
     assert_eq!(studio.read(None).unwrap().entries.len(), 0);

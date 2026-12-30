@@ -1,4 +1,4 @@
-//! What happens to text on its way in and out: regex scripts, and tags nobody has to see.
+//! What happens to text on its way in and out: misspelled words, regex scripts, and tags nobody has to see.
 
 use rune::{Cursor, El, FileDialogOptions, Key, KeyEvent, TextEdit, TextStyle, Tx, col, el, row, text, text_input};
 use serde_json::json;
@@ -244,6 +244,11 @@ impl App {
 pub fn view(app: &App) -> El {
     let theme = &app.look.theme;
     let scripts = &app.view.rules.scripts;
+    let spells = theme.spells;
+    let about = "Wherever you write. A right click on one offers what you may have meant.";
+    let marks = toggle("Mark misspelled words", about, spells, theme, move |app| app.set_to("spellcheck", !spells));
+    let spelling = group(app, Place::Spelling, "Spelling", None).child(marks);
+
     let on = scripts.iter().filter(|script| !script.disabled).count();
     let about = "Rewrite message text on its way to the screen, on its way to the model, or both. SillyTavern’s format: \
                  script files move between the two apps untouched.";
@@ -257,6 +262,7 @@ pub fn view(app: &App) -> El {
         .w_full()
         .gap(20.0)
         .child(lede("What happens to text on its way in and out.", theme))
+        .child(spelling)
         .child(regex)
         .child(hidden)
 }

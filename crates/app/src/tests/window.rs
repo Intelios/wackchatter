@@ -1,4 +1,4 @@
-//! What a browser gave for nothing: zoom, the menu under a right click, and files let go anywhere.
+//! What a browser gave for nothing: zoom, and files let go anywhere.
 
 use std::path::PathBuf;
 
@@ -15,26 +15,6 @@ use crate::margin::Tool;
 const MIDDLE: (f32, f32) = (640.0, 500.0);
 
 impl Real {
-    pub fn secondary(&mut self, key: &str) -> Vec<String> {
-        let (x, y) = self.window.find(key).unwrap_or_else(|| panic!("{key} isn't there"));
-        self.window.secondary_down(x, y);
-        self.window.secondary_up(x, y);
-        self.draw(1);
-        let menu = self.window.popup_menu().expect("a menu");
-        let offers =
-            ["copy message", "edit", "reply", "another", "continue", "new", "about", "branch", "hide", "delete"];
-        offers
-            .iter()
-            .filter(|id| menu.find(id).is_some_and(|item| item.is_enabled()))
-            .map(|&id| id.to_owned())
-            .collect()
-    }
-
-    pub fn picks(&mut self, id: &str) {
-        self.window.resolve_popup(Some(id)).expect("an open menu");
-        self.draw(1);
-    }
-
     fn holds(&mut self, files: &[PathBuf], at: Option<(f32, f32)>) {
         match at {
             Some(at) => self.window.drag_files(files.to_vec(), Some(at)),
@@ -79,25 +59,6 @@ fn a_window_that_gets_narrow_is_drawn_smaller_and_not_cut_off() {
     real.window.set_viewport((760.0, 860.0), 2.0);
     real.draw(3);
     assert!((real.window.state.window.get() - 560.0).abs() < 0.5, "{}", real.window.state.window.get());
-}
-
-#[test]
-fn a_right_click_offers_what_the_buttons_do() {
-    let mut real = Real::new(LAMP_ROOM);
-    let last = real.chat().rows.last().unwrap().clone();
-    let id = last.id.to_string();
-    let all = ["copy message", "edit", "reply", "another", "continue", "branch", "hide", "delete"];
-    assert!(!last.yours);
-    assert_eq!(real.secondary(&id), all);
-    real.picks("hide");
-    real.until_chat(|chat| chat.rows.last().unwrap().hidden.is_some());
-    real.secondary(&id);
-    real.picks("hide");
-    real.until_chat(|chat| chat.rows.last().unwrap().hidden.is_none());
-    real.secondary(&id);
-    let before = real.chat().rows.len();
-    real.picks("delete");
-    real.until_chat(|chat| chat.rows.len() == before - 1);
 }
 
 #[test]

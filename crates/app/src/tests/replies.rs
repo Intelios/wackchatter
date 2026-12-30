@@ -190,7 +190,7 @@ impl Real {
         let (wake, woken) = channel();
         let mut app = App::new();
         app.start(Some(root), change(home.folders()), Arc::new(move || _ = wake.send(())));
-        let window = crate::ending(crate::spec().with_init(move || app)).headless_runtime(size, Env::new(true, 2.0));
+        let window = crate::wired(crate::spec().with_init(move || app)).headless_runtime(size, Env::new(true, 2.0));
         Self { window, home, woken }
     }
 

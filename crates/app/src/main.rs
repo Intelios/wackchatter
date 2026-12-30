@@ -28,6 +28,7 @@ mod links;
 mod lorebooks;
 mod margin;
 mod memory;
+mod menu;
 mod menus;
 mod personas;
 mod popup;
@@ -131,7 +132,7 @@ fn bundled() -> bool {
 
 /// How the window is drawn, on a screen or for a picture.
 fn window(spec: AppSpec<App>) -> rune::App<App> {
-    menus::add(ending(spec.with_init(App::new)))
+    menus::add(wired(spec.with_init(App::new)))
         // Colours were picked in a browser, which mixes them this way.
         .srgb_blend(true)
         // And it drew letters as they are, where a Mac makes them a little heavier.
@@ -141,6 +142,11 @@ fn window(spec: AppSpec<App>) -> rune::App<App> {
         // memory of one more picture of the window, only that part of it is drawn each time.
         .retain_large_damage(true)
         .on_open_url(App::follow_link)
+}
+
+/// What the window leaves to the app, in tests as well.
+fn wired(app: rune::App<App>) -> rune::App<App> {
+    menu::ours(ending(app))
 }
 
 /// What has to be done before the app is gone: a Mac ends it without another word.
@@ -217,8 +223,8 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
     // Whoever looks for something in what is open over the page does that from there.
     let above = if app.looks_through_sheet() { 5 } else { 3 };
     drops::takes(el().w_full().h_full())
-        .on_spellcheck(app.view.desk.spells, |app: &mut App, on, _| app.set_to("spellcheck", on))
         .child(backdrop::view(app, cx).key("backdrop"))
+        .children(menu::view(app, cx).into_iter().flatten().map(|part| part.paint_order(7)))
         .children(backdrop::weather(app, false))
         // Whatever stands beside the page has a bar of its own.
         .child(bar_between(left, cx.window_width() - left - room + SCROLLS).paint_order(1))

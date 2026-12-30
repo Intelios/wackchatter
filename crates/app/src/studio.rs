@@ -100,9 +100,11 @@ pub enum Armed {
 /// What to say once it is done.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Told {
-    Duplicated,
+    /// The card that has this name.
+    Duplicated(String),
     Imported(usize),
-    Deleted(String),
+    /// The card in this file, which had this name.
+    Deleted(String, String),
     /// Somebody went away from this card, which has this name, and may not have saved it.
     Left(Arc<str>, String),
 }
@@ -359,11 +361,10 @@ impl App {
     fn tell_craft(&mut self, told: Told, now: f64) {
         let name = self.crafted().map(|card| card.work.name().to_owned());
         let notice = match told {
-            Told::Deleted(name) if self.crafted().is_none() => Notice::new(&icons::TRASH, "Deleted", name),
-            Told::Duplicated => match name {
-                Some(name) => Notice::new(&icons::COPY, "Duplicated", name),
-                None => return,
-            },
+            Told::Deleted(card, name) if self.person(&card).is_none() => Notice::new(&icons::TRASH, "Deleted", name),
+            Told::Duplicated(of) if self.view.problem.is_none() => {
+                Notice::new(&icons::COPY, "Duplicated", name.unwrap_or(of))
+            }
             Told::Imported(many) if self.view.problem.is_none() => match name {
                 Some(name) if many == 1 => Notice::new(&icons::UPLOAD, "Imported", name),
                 Some(_) => Notice::new(&icons::UPLOAD, "Imported", crate::island::count(many, "card")),
@@ -386,8 +387,15 @@ impl App {
 
     pub fn duplicate_card(&mut self, card: String) {
         self.leave_section();
+        let name = self.person(&card).map(|person| person.who.name.clone()).unwrap_or_default();
         let sent = self.order(Command::Studio(Craft::Duplicate(card)));
-        self.studio.tells = Some((sent, Told::Duplicated));
+        self.studio.tells = Some((sent, Told::Duplicated(name)));
+    }
+
+    /// Deletes a card from wherever it is listed, once that asked twice.
+    pub fn delete_person(&mut self, who: &Person) {
+        let sent = self.order(Command::Studio(Craft::Delete(who.card.to_string())));
+        self.studio.tells = Some((sent, Told::Deleted(who.card.to_string(), who.who.name.clone())));
     }
 
     /// Deletes the card that is open, once it was asked twice.
@@ -401,8 +409,8 @@ impl App {
             if let Some(mark) = self.studio.marked.take() {
                 self.leave_card_book(mark);
             }
-            let sent = self.order(Command::Studio(Craft::Delete(card)));
-            self.studio.tells = Some((sent, Told::Deleted(name)));
+            let sent = self.order(Command::Studio(Craft::Delete(card.clone())));
+            self.studio.tells = Some((sent, Told::Deleted(card, name)));
         }
     }
 

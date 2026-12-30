@@ -38,6 +38,8 @@ pub struct Home {
     /// Whom the pointer is on, and whom the keyboard.
     pointed: Option<Arc<str>>,
     focused: Option<Arc<str>>,
+    /// Whom the menu that is open is about.
+    asked: Option<Arc<str>>,
     /// Somebody nobody has talked to, who stands in front for now.
     met: Option<Arc<str>>,
     /// Where each strip is on its way to, by its key.
@@ -133,7 +135,7 @@ impl App {
     }
 
     /// Starts over with somebody.
-    fn start_with(&mut self, card: &str, tx: &mut Tx) {
+    pub fn start_with(&mut self, card: &str, tx: &mut Tx) {
         self.popup = None;
         self.home.writes |= tx.focus_visible();
         self.send(Command::NewChat(card.to_owned()));

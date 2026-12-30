@@ -14,6 +14,7 @@ mod line;
 mod links;
 mod lorebooks;
 mod memory;
+mod menu;
 mod models;
 mod personas;
 mod preset;

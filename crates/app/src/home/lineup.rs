@@ -7,7 +7,7 @@ use rune::{Cx, El, FocusGroupAxis, Live, col, row};
 use wackchatter_engine::{ChatLine, Person, Speaker, State};
 use wackchatter_story::random::Random;
 
-use super::{Moves, foot, ground, strip, welcome};
+use super::{Home, Moves, foot, ground, strip, welcome};
 use crate::app::App;
 
 /// Between two of them.
@@ -191,7 +191,9 @@ pub fn view(app: &App, cx: &Cx<App>) -> El {
     let (fit, ways) = (app.fit(), app.ways());
     // What was “just now” isn't for long.
     cx.wake_at_unix((Timestamp::now().as_millisecond() / QUARTER + 1) * QUARTER);
-    let open = app.home.pointed.as_ref().or(app.home.focused.as_ref());
+    // The pointer is in the menu then, and whoever it is about still stands open.
+    let Home { asked, pointed, focused, .. } = &app.home;
+    let open = asked.as_ref().or(pointed.as_ref()).or(focused.as_ref());
     let open = open.filter(|card| line.iter().skip(1).take(fit.many).any(|guest| guest.card == **card));
 
     // The window is dragged to another size, and they go along with it. Anything else they glide to.

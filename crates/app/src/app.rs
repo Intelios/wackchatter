@@ -31,6 +31,7 @@ use crate::links::Links;
 use crate::lorebooks::Lorebooks;
 use crate::margin::{Margin, Tool};
 use crate::memory::Memory;
+use crate::menu::Menus;
 use crate::personas::Personas;
 use crate::popup::Popup;
 use crate::preset::Preset;
@@ -118,6 +119,8 @@ pub struct App {
     pub popup: Option<Popup>,
     /// The list somebody is choosing from, which may be over that.
     pub choosing: Option<Choosing>,
+    /// What a right click opened, which is over everything.
+    pub menu: Menus,
     /// What is held over the window.
     pub drops: Drops,
     pub links: Links,
@@ -193,6 +196,7 @@ impl App {
             settings: Settings::default(),
             popup: None,
             choosing: None,
+            menu: Menus::default(),
             drops: Drops::default(),
             links: Links::default(),
         }
@@ -274,6 +278,7 @@ impl App {
             self.arrive_by_link(tx);
             changed = true;
         }
+        self.tend_menu();
         self.wait(tx);
         self.light_line(tx);
         changed |= self.fade(tx);
