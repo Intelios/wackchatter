@@ -5,6 +5,8 @@
 //! cargo run --release -p wackspell --example pack            # slips, words, and what goes together
 //! cargo run --release -p wackspell --example pack -- near    # one of slips, words and near, and the rest as it is
 //! ```
+//!
+//! The first time, nobody can tell yet which of the slips are none, because there are no words. So it takes two.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -14,10 +16,22 @@ use wackspell::letters::{spell, write};
 use wackspell::near::{Beside, KINDS, NUMBER, Near, OTHER, PAUSE, STOP, key, stored};
 use wackspell::slips::{NAT, Slips, meant};
 use wackspell::tree::{Entry, Tree};
-use wackspell::words::{AMERICAN, BRITISH, CAPITAL, CAPITALS, DOUBTFUL, DOUBTFUL_SMALL, NAME, SHY, Words};
+use wackspell::words::{AMERICAN, BRITISH, CAPITAL, CAPITALS, DOUBTFUL, DOUBTFUL_SMALL, NAME, PARTS, SHY, Words};
+use wackspell::{Kind, Own, Speller};
 
 fn data() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/spelling")
+}
+
+/// Where a part of the whole is kept.
+fn part(name: &str) -> PathBuf {
+    data().join(format!("{name}.part"))
+}
+
+/// What was written down by hand.
+fn by_hand(name: &str) -> String {
+    std::fs::read_to_string(data().join("../../tools/spelling").join(name))
+        .unwrap_or_else(|error| panic!("{name}: {error}"))
 }
 
 fn read(name: &str) -> String {
@@ -97,7 +111,7 @@ fn words(slips: &[u8]) -> [Vec<u8>; 2] {
         }
     }
     // Words that no list has, chosen by hand.
-    let more = std::fs::read_to_string(data().join("../../tools/spelling/more.txt")).unwrap_or_default();
+    let more = by_hand("more.txt");
     for written in more.lines().filter(|line| !line.starts_with('#')).flat_map(str::split_whitespace) {
         let marks = if written.starts_with(char::is_uppercase) { CAPITAL } else { 0 };
         let Some(letters) = spell(written) else { continue };
@@ -200,7 +214,7 @@ fn words(slips: &[u8]) -> [Vec<u8>; 2] {
     let tree: Tree = entries.iter().cloned().collect();
     let costs = Slips::new(slips);
     let list: HashMap<&[u8], &Word> = list.iter().map(|(letters, word)| (&letters[..], word)).collect();
-    let doubt = std::fs::read_to_string(data().join("../../tools/spelling/doubt.txt")).unwrap();
+    let doubt = by_hand("doubt.txt");
     let doubt: HashSet<Vec<u8>> =
         doubt.lines().filter(|line| !line.starts_with('#')).flat_map(str::split_whitespace).filter_map(spell).collect();
     let doubts = spread(&entries, |(letters, entry)| {
@@ -255,8 +269,16 @@ fn words(slips: &[u8]) -> [Vec<u8>; 2] {
 
 /// How people slip.
 fn slips() -> Vec<u8> {
-    let pairs = pairs();
-    let mut slips = Learner { whole: true, ..Learner::default() }.learn(&pairs);
+    let mut pairs = pairs();
+    let learn = |pairs: &[(Pair, bool)]| {
+        let pairs: Vec<Pair> = pairs.iter().map(|one| one.0.clone()).collect();
+        Learner { whole: true, ..Learner::default() }.learn(&pairs)
+    };
+    let mut slips = learn(&pairs);
+    if let Ok(tree) = std::fs::read(part("tree")) {
+        pairs = without_edits(pairs, &Tree::read(&tree), &Slips::pack(&mut slips));
+        slips = learn(&pairs);
+    }
     println!("{} slips learned from {} words", slips.len(), pairs.len());
     let mut cheap: Vec<_> = slips.clone();
     cheap.sort_by_key(|(_, cost)| *cost);
@@ -270,6 +292,55 @@ fn slips() -> Vec<u8> {
             .join(", ")
     );
     Slips::pack(&mut slips)
+}
+
+/// How much likelier another word is than the one it was changed to, before that was no slip.
+const EDITED: u32 = 12;
+
+/// People change words for many reasons, and not only because there was a slip in them. Whoever made “actual” of
+/// “actualy” would teach that a y comes out of nowhere. So nothing is learned where another word is both commoner and
+/// nearer, nor where the first one was right already. Where the lists only have slips, all of them stay.
+fn without_edits(pairs: Vec<(Pair, bool)>, tree: &Tree, slips: &[u8]) -> Vec<(Pair, bool)> {
+    let fine = spread(&pairs, |(pair, edited)| {
+        if !edited {
+            return true;
+        }
+        if tree.find(&pair.typed).is_some_and(|entry| entry.marks & (DOUBTFUL | DOUBTFUL_SMALL) == 0) {
+            return false;
+        }
+        let found = meant(&[tree], Slips::new(slips), &pair.typed, 260);
+        let this = found.iter().find(|one| one.letters == pair.meant);
+        let (cost, way) = this.map_or((u32::MAX, u32::MAX), |one| (one.cost, one.slips.into()));
+        let nearer = |cost_: u32, way_: u32| cost_ + EDITED < cost && way_ + EDITED / 2 < way;
+        !found.iter().any(|one| one.letters != pair.typed && nearer(one.cost, one.slips.into()))
+    });
+    let all = pairs.len();
+    let left: Vec<_> = pairs.into_iter().zip(fine).filter_map(|(pair, fine)| fine.then_some(pair)).collect();
+    println!("{} of {all} were no slips", all - left.len());
+    left
+}
+
+/// What people mean where the letters alone don't tell. Those that the speller would get right by itself are in it, too,
+/// because what stands around them could still mislead it.
+fn known(speller: &Speller) -> Vec<u8> {
+    let nobody = Own::default();
+    let lists = [by_hand("known.tsv"), by_hand("everyday.tsv")];
+    let mut known: BTreeMap<Vec<Vec<u8>>, Vec<Vec<u8>>> = BTreeMap::new();
+    let mut right = 0;
+    for (typed, meant) in lists.iter().flat_map(|list| list.lines()).filter_map(|line| line.split_once('\t')) {
+        // Two that are never right together are both right by themselves.
+        if !typed.contains(' ') && !speller.check(typed, &nobody).iter().any(|mark| mark.kind == Kind::Misspelled) {
+            println!("  {typed} is let be");
+            continue;
+        }
+        right += usize::from(speller.guess(typed, &nobody).first().is_some_and(|guess| speller.is_same(guess, meant)));
+        let letters = |some: &str| some.split(' ').map(spell).collect::<Option<Vec<_>>>();
+        if let (Some(typed), Some(meant)) = (letters(typed), letters(meant)) {
+            known.entry(typed).or_insert(meant);
+        }
+    }
+    println!("{} known by heart, {right} of them needlessly", known.len());
+    Words::pack_known(&known.into_iter().map(<[_; 2]>::from).collect::<Vec<_>>())
 }
 
 /// Forms of one word don't make each other doubtful, and neither do two ways to spell it.
@@ -316,43 +387,41 @@ fn kinds() -> impl Fn(&[u8], u8) -> u8 {
     }
 }
 
-/// Words people really got wrong, without those that are only tested on.
-fn pairs() -> Vec<Pair> {
-    let tested: HashSet<String> = std::fs::read_to_string(data().join("../../tools/spelling/everyday.tsv"))
-        .unwrap()
-        .lines()
-        .filter_map(|line| Some(line.split_once('\t')?.0.to_owned()))
-        .collect();
-    let mut all: BTreeMap<(String, String), f32> = BTreeMap::new();
+/// Words people really got wrong, without those that are only tested on, and whether they may have changed them for
+/// another reason.
+fn pairs() -> Vec<(Pair, bool)> {
+    let tested: HashSet<String> =
+        by_hand("everyday.tsv").lines().filter_map(|line| Some(line.split_once('\t')?.0.to_owned())).collect();
+    let mut all: BTreeMap<(String, String), (f32, bool)> = BTreeMap::new();
     let text = read("github.tsv");
     let mut times: HashMap<(&str, &str), u32> = HashMap::new();
     for row in rows(&text) {
         *times.entry((row[0], row[1])).or_default() += 1;
     }
     for ((typed, meant), times) in times.into_iter().filter(|((_, meant), _)| !held_back(meant)) {
-        all.insert((typed.to_owned(), meant.to_owned()), 0.3 * (1.0 + (times as f32).ln()));
+        all.insert((typed.to_owned(), meant.to_owned()), (0.3 * (1.0 + (times as f32).ln()), true));
     }
     let mut meant = String::new();
     for line in read("from/wikipedia.dat").lines() {
         match line.strip_prefix('$') {
             Some(word) => meant = word.to_lowercase(),
-            None if !held_back(&meant) => _ = all.insert((line.to_lowercase(), meant.clone()), 2.0),
+            None if !held_back(&meant) => _ = all.insert((line.to_lowercase(), meant.clone()), (2.0, false)),
             None => {}
         }
     }
-    let by_hand = std::fs::read_to_string(data().join("../../tools/spelling/slips.tsv")).unwrap();
-    for (typed, meant) in by_hand.lines().filter_map(|line| line.split_once('\t')) {
-        *all.entry((typed.to_owned(), meant.to_lowercase())).or_default() += 3.0;
+    for (typed, meant) in by_hand("slips.tsv").lines().filter_map(|line| line.split_once('\t')) {
+        let one = all.entry((typed.to_owned(), meant.to_lowercase())).or_default();
+        *one = (one.0 + 3.0, false);
     }
     let mut out = String::new();
     let mut pairs = Vec::new();
-    for ((typed, meant), weight) in all {
+    for ((typed, meant), (weight, edited)) in all {
         if tested.contains(&typed) || typed == meant {
             continue;
         }
         let (Some(from), Some(to)) = (spell(&typed), spell(&meant)) else { continue };
         out.push_str(&format!("{typed}\t{meant}\t{weight}\n"));
-        pairs.push(Pair { typed: from, meant: to, weight });
+        pairs.push((Pair { typed: from, meant: to, weight }, edited));
     }
     std::fs::write(data().join("learned.tsv"), out).unwrap();
     pairs
@@ -426,7 +495,6 @@ fn main() {
     let wants: Vec<String> = std::env::args().skip(1).collect();
     let wants = |part: &str| wants.is_empty() || wants.iter().any(|one| one == part);
     let to = Path::new(env!("CARGO_MANIFEST_DIR")).join("words/en.words");
-    let part = |name: &str| data().join(format!("{name}.part"));
     if wants("slips") {
         std::fs::write(part("slips"), slips()).unwrap();
     }
@@ -439,12 +507,18 @@ fn main() {
         let tree = std::fs::read(part("tree")).unwrap();
         std::fs::write(part("near"), near(&Tree::read(&tree))).unwrap();
     }
-    let parts =
-        ["tree", "slips", "twins", "near", "mixed"].map(|name| (name, std::fs::read(part(name)).unwrap_or_default()));
+    let whole = |known: &[u8]| {
+        let parts = PARTS.map(|name| std::fs::read(part(name)).unwrap_or_default());
+        Words::pack(PARTS.map(|name| {
+            if name == "known" { known } else { &parts[PARTS.iter().position(|one| *one == name).unwrap()] }
+        }))
+    };
+    std::fs::write(part("known"), known(&Speller::read(&whole(&[])))).unwrap();
+    let parts = PARTS.map(|name| (name, std::fs::read(part(name)).unwrap_or_default()));
     println!(
         "{}",
         parts.iter().map(|(name, bytes)| format!("{name} {} kB", bytes.len() / 1000)).collect::<Vec<_>>().join(", ")
     );
-    std::fs::write(&to, Words::pack(parts.each_ref().map(|(_, bytes)| &bytes[..]))).unwrap();
+    std::fs::write(&to, whole(&parts[PARTS.len() - 1].1)).unwrap();
     println!("{} kB in all", std::fs::metadata(&to).unwrap().len() / 1000);
 }

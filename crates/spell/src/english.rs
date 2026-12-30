@@ -22,7 +22,11 @@ static ENGLISH: &[u8] = include_bytes!("../words/en.words");
 /// How many guesses somebody gets.
 const GUESSES: usize = 3;
 /// What it costs to leave out the room between two words.
-const JOINED: u32 = 60;
+const JOINED: i32 = 34;
+/// What it costs to leave out the apostrophe in whose it is, of somebody with a name and of anything else.
+const WHOSE: [i32; 2] = [30, 64];
+/// How often what is known by heart counts as having been meant before, which is for sure.
+const BY_HEART: f32 = 1.0;
 /// A word with a capital that nobody knows is a name, unless what was meant costs no more than this, and so much more
 /// for each letter, because long names are less often like another word.
 const NAME: u32 = 48;
@@ -59,8 +63,17 @@ pub struct Speller<'a> {
     pub words: Words<'a>,
     near: Near<'a>,
     mixed: Mixed<'a>,
+    /// Two words that are never right together, by the second.
+    never: HashMap<Vec<u8>, Vec<Never>>,
     /// A name nobody knows, which behaves like any other.
     name: Beside,
+}
+
+/// The first of two words that are never right together, and the two that are meant.
+#[derive(Clone, Debug)]
+struct Never {
+    first: Vec<u8>,
+    meant: [Vec<u8>; 2],
 }
 
 /// How a word was written.
@@ -94,11 +107,21 @@ impl<'a> Speller<'a> {
         let words = Words::read(bytes);
         let name = spell("alex").and_then(|letters| words.tree.find(&letters));
         let name = name.map_or(OTHER, |entry| Beside { kind: entry.kind, ..OTHER });
-        Self { near: Near::read(words.near), mixed: Mixed::read(words.mixed), words, name }
+        let mut never: HashMap<Vec<u8>, Vec<Never>> = HashMap::new();
+        for [[first, second], meant] in words.never() {
+            never.entry(second).or_default().push(Never { first, meant });
+        }
+        Self { near: Near::read(words.near), mixed: Mixed::read(words.mixed), never, words, name }
     }
 }
 
 impl Speller<'_> {
+    /// The same without what it knows by heart, to see how well it does with what nobody told it.
+    #[must_use]
+    pub fn by_itself(self) -> Self {
+        Self { words: self.words.unknown(), never: HashMap::new(), ..self }
+    }
+
     /// Everything that is wrong in a text, in order.
     pub fn check(&self, text: &str, own: &Own) -> Vec<Mark> {
         let pieces = pieces(text);
@@ -117,7 +140,15 @@ impl Speller<'_> {
     fn misplaced(&self, text: &str, pieces: &[Piece], right: &[usize], own: &Own) -> HashMap<usize, Vec<Vec<u8>>> {
         let mut found = HashMap::new();
         let letters = |n: usize| spell(&text[pieces[n].at.clone()]).unwrap_or_default();
-        let asked = right.iter().map(|n| (*n, letters(*n)));
+        let asked: Vec<(usize, Vec<u8>)> = right.iter().map(|n| (*n, letters(*n))).collect();
+        for two in asked.windows(2).filter(|two| two[0].0 + 1 == two[1].0) {
+            let never = self.never.get(&two[1].1).into_iter().flatten().find(|never| never.first == two[0].1);
+            let wrong = never.and_then(|never| two.iter().zip(&never.meant).find(|((_, word), meant)| word != *meant));
+            if let Some(((n, _), meant)) = wrong.filter(|((n, _), _)| !own.is_left(three(text, pieces, *n))) {
+                found.insert(*n, vec![meant.clone()]);
+            }
+        }
+        let asked = asked.into_iter().filter(|(n, _)| !found.contains_key(n));
         // “Wed” and “May” with a capital in the middle of a sentence are no slips. Only “Ill” and “Id” have one anyway.
         let named = |n: usize, word: &[u8]| {
             case(&text[pieces[n].at.clone()]) == Case::Capital && !is_first(pieces, n) && write(&word[..1]) != "i"
@@ -128,7 +159,7 @@ impl Speller<'_> {
             return found;
         }
         let mut sides = self.sides(text, pieces, own);
-        let rather = |sides: &[Beside], (n, word): &(usize, Vec<u8>)| -> Vec<(f32, Vec<u8>)> {
+        let rather = |sides: &[Option<Beside>], (n, word): &(usize, Vec<u8>)| -> Vec<(f32, Vec<u8>)> {
             let (before, after) = around(sides, *n);
             let all = self.mixed.rather(word, before, after).into_iter();
             let mut all: Vec<_> = all
@@ -149,7 +180,7 @@ impl Speller<'_> {
                 continue;
             }
             if let Some(entry) = self.words.tree.find(&others[0]) {
-                sides[n] = Beside::word(&others[0], entry);
+                sides[n] = Some(Beside::word(&others[0], entry));
             }
             found.insert(n, others);
             for (at, one) in asked.iter().enumerate() {
@@ -217,8 +248,14 @@ impl Speller<'_> {
         typed != meant && !slips::meant(&[&only], self.words.slips, &typed, most).is_empty()
     }
 
-    fn sides(&self, text: &str, pieces: &[Piece], own: &Own) -> Vec<Beside> {
-        pieces.iter().map(|piece| self.beside(text, piece, own).unwrap_or(OTHER)).collect()
+    /// Every piece as something that stands beside a word, but nothing for what isn't said yet.
+    fn sides(&self, text: &str, pieces: &[Piece], own: &Own) -> Vec<Option<Beside>> {
+        let side = |n: usize| match n {
+            _ if is_stammered(text, pieces, n) => None,
+            _ if trails_off(text, pieces, n) => Some(OPEN),
+            _ => Some(self.beside(text, &pieces[n], own).unwrap_or(OTHER)),
+        };
+        (0..pieces.len()).map(side).collect()
     }
 
     fn is_right(&self, text: &str, pieces: &[Piece], n: usize, own: &Own, names: &mut HashMap<Vec<u8>, bool>) -> bool {
@@ -282,13 +319,12 @@ impl Speller<'_> {
     /// Whether somebody stops in the middle of a word here, or can't get it out: “W-what”, “I th... that”, “wa—”.
     fn breaks_off(&self, text: &str, pieces: &[Piece], n: usize, letters: &[u8]) -> bool {
         let piece = &pieces[n];
-        let next = || pieces.get(n + 1).filter(|next| next.joined).and_then(|next| spell(&text[next.at.clone()]));
         // Whether a word begins like this that is as common as that.
         let begins =
             |least: u8| self.words.tree.walk(self.words.tree.root(), letters).is_some_and(|node| node.least <= least);
         piece.cut && letters.len() <= 6 && begins(BROKEN_OFF)
             || piece.trails && letters.len() <= 5 && begins(TRAILS_OFF)
-            || next().is_some_and(|next| next.starts_with(letters))
+            || is_stammered(text, pieces, n)
     }
 
     /// What this may have been meant to be, the likeliest first.
@@ -301,8 +337,9 @@ impl Speller<'_> {
         let Some(n) = pieces.iter().position(|piece| piece.at.start + from == at.start) else { return Vec::new() };
         let word = &line[pieces[n].at.clone()];
         let Some(letters) = spell(word) else { return Vec::new() };
-        let before = n.checked_sub(1).map_or(Some(STOP), |n| self.beside(line, &pieces[n], own));
-        let after = pieces.get(n + 1).map_or(Some(OPEN), |piece| self.beside(line, piece, own));
+        let said = |n: &usize| !is_stammered(line, &pieces, *n);
+        let before = (0..n).rev().find(said).map_or(Some(STOP), |n| self.beside(line, &pieces[n], own));
+        let after = (n + 1..pieces.len()).find(said).map_or(Some(OPEN), |n| self.beside(line, &pieces[n], own));
         let sides = [before, after];
         let mut names = HashMap::new();
         let mut guesses = if self.is_right(line, &pieces, n, own, &mut names) {
@@ -364,6 +401,15 @@ impl Speller<'_> {
                 all.push(Guess { words: vec![(whole, entry)], cost: cost as i32 + 60 });
             }
         }
+        // And if there was none, it may be missing: “everybody elses”.
+        if let Some(before) = letters.strip_suffix(&spell("s").unwrap_or_default()[..]).filter(|word| word.len() > 2)
+            && let Some(entry) = own.tree().find(before).or(self.words.tree.find(before))
+            && entry.marks & (SHY | DOUBTFUL) == 0
+        {
+            let named = entry.marks & CAPITAL != 0 || self.theirs(before, own).is_some();
+            let whole = [before, &spell("'s").unwrap_or_default()].concat();
+            all.push(Guess { words: vec![(whole, entry)], cost: i32::from(entry.cost) + WHOSE[usize::from(!named)] });
+        }
         // Two words without room between them.
         for at in 1..letters.len() {
             let halves = [&letters[..at], &letters[at..]].map(|half| {
@@ -372,14 +418,18 @@ impl Speller<'_> {
             });
             if let [Some(one), Some(two)] = halves {
                 let both = i32::from(one.1.cost) + i32::from(two.1.cost);
-                let cost =
-                    JOINED as i32 + both - self.near.together(Beside::word(&one.0, one.1), Beside::word(&two.0, two.1));
+                let cost = JOINED + both - self.near.together(Beside::word(&one.0, one.1), Beside::word(&two.0, two.1));
                 all.push(Guess { words: vec![one, two], cost });
             }
         }
+        // What stands before “else's” goes by “else”, if that was never seen with an ending.
+        let bare = |letters: &[u8]| match talk::before_ending(letters) {
+            Some((before, _)) if self.words.tree.find(letters).is_none() => before.len(),
+            _ => letters.len(),
+        };
         for guess in &mut all {
-            let ends = [guess.words.first(), guess.words.last()]
-                .map(|word| word.map(|(letters, entry)| Beside::word(letters, *entry)));
+            let first = guess.words.first().map(|(letters, entry)| Beside::word(&letters[..bare(letters)], *entry));
+            let ends = [first, guess.words.last().map(|(letters, entry)| Beside::word(letters, *entry))];
             if let (Some(before), Some(word)) = (sides[0], ends[0]) {
                 guess.cost -= self.near.together(before, word);
             }
@@ -396,7 +446,10 @@ impl Speller<'_> {
         // What was meant by it before is as likely as everything else together, once for each time.
         let likely = |cost: i32| (-f64::from(cost) / f64::from(NAT)).exp();
         let whole = if all.is_empty() { 1.0 } else { all.iter().map(|guess| likely(guess.cost)).sum::<f64>() };
-        for (meant, times) in own.fixed(letters) {
+        // Whoever fixed it before knows better than any list.
+        let is_theirs = own.fixed(letters).iter().any(|(_, times)| *times >= 1.0);
+        let by_heart = self.words.known(letters).filter(|_| !is_theirs).map(|meant| (meant, BY_HEART));
+        for (meant, times) in own.fixed(letters).iter().chain(&by_heart) {
             let known = all.iter().position(|guess| guess.words.iter().map(|word| &word.0).eq(meant));
             let share = known.map_or(0.0, |n| likely(all[n].cost)) + f64::from(*times) * whole;
             let cost = (-share.ln() * f64::from(NAT)).floor() as i32 - 1;
@@ -442,12 +495,18 @@ impl Speller<'_> {
             if !whole.is_empty() {
                 whole.push(' ');
             }
-            match self.theirs(letters, own) {
+            // Whose it is has nothing to do with how it is written.
+            let (word, ending) = match talk::before_ending(letters) {
+                Some((word, ending)) if self.words.tree.find(letters).is_none() => (word, format!("'{ending}")),
+                _ => (&letters[..], String::new()),
+            };
+            match self.theirs(word, own) {
                 Some(word) => whole.push_str(word),
-                None if entry.marks & CAPITALS != 0 => whole.push_str(&write(letters).to_uppercase()),
-                None if entry.marks & CAPITAL != 0 => whole.push_str(&capital(&write(letters))),
-                None => whole.push_str(&write(letters)),
+                None if entry.marks & CAPITALS != 0 => whole.push_str(&write(word).to_uppercase()),
+                None if entry.marks & CAPITAL != 0 => whole.push_str(&capital(&write(word))),
+                None => whole.push_str(&write(word)),
             }
+            whole.push_str(&ending);
         }
         match case(instead_of) {
             Case::Small => whole,
@@ -460,10 +519,26 @@ impl Speller<'_> {
 
 /// The four before a word and the four after it, the nearest first. A text begins with a sentence, but whether its last
 /// one is over only a stop can say.
-fn around(sides: &[Beside], n: usize) -> ([Beside; 4], [Beside; 4]) {
-    let before = |far: usize| n.checked_sub(far).map_or(STOP, |n| sides[n]);
-    let after = |far: usize| sides.get(n + far).copied().unwrap_or(OPEN);
-    ([1, 2, 3, 4].map(before), [1, 2, 3, 4].map(after))
+fn around(sides: &[Option<Beside>], n: usize) -> ([Beside; 4], [Beside; 4]) {
+    let mut before = sides[..n].iter().rev().flatten().copied();
+    let mut after = sides[n + 1..].iter().flatten().copied();
+    // Nobody knows either what is beyond something that nobody knows.
+    let four = |sides: &mut dyn Iterator<Item = Beside>, end: Beside| {
+        let mut open = false;
+        [(); 4].map(|()| {
+            let side = if open { OPEN } else { sides.next().unwrap_or(end) };
+            open |= side == OPEN;
+            side
+        })
+    };
+    (four(&mut before, STOP), four(&mut after, OPEN))
+}
+
+/// Whether this is only the beginning of the next one, which somebody can't get out: “W-what”.
+fn is_stammered(text: &str, pieces: &[Piece], n: usize) -> bool {
+    let word = |piece: &Piece| spell(&text[piece.at.clone()]).filter(|_| piece.what == What::Word);
+    let next = pieces.get(n + 1).filter(|next| next.joined).and_then(word);
+    next.is_some_and(|next| word(&pieces[n]).is_some_and(|this| next.starts_with(&this)))
 }
 
 /// Whether a sentence begins with this one, or something that somebody says.
@@ -490,6 +565,15 @@ fn three<'t>(text: &'t str, pieces: &[Piece], n: usize) -> [&'t str; 3] {
             .map_or("", |piece| &text[piece.at.clone()])
     };
     [word(n.checked_sub(1)), word(Some(n)), word(Some(n + 1))]
+}
+
+/// Whether these are dots that somebody goes on after, maybe in the same sentence and maybe in another. A line that ends
+/// with some is over.
+fn trails_off(text: &str, pieces: &[Piece], n: usize) -> bool {
+    let at = pieces[n].at.start;
+    let end = pieces.get(n + 1).map_or(text.len(), |next| next.at.start);
+    let after_word = n.checked_sub(1).is_some_and(|before| pieces[before].what == What::Word);
+    after_word && ["..", "…"].iter().any(|dots| text[at..].starts_with(dots)) && !text[at..end].contains('\n')
 }
 
 /// One or two words that may have been meant.

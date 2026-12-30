@@ -1,0 +1,505 @@
+# What people mean by what they type where the letters alone don't tell, by hand. The speller knows this by heart, and
+# everyday.tsv, too, so only what can hardly mean anything else belongs in here. How people slip it learns from slips.tsv.
+# verbs that don't go like the others
+sayed	said
+heared	heard
+shaked	shook
+sweeped	swept
+catched	caught
+teached	taught
+runned	ran
+breaked	broke
+drived	drove
+feeled	felt
+keeped	kept
+leaved	left
+sleeped	slept
+goed	went
+knowed	knew
+throwed	threw
+growed	grew
+drawed	drew
+choosed	chose
+freezed	froze
+stealed	stole
+winned	won
+swimmed	swam
+sitted	sat
+standed	stood
+holded	held
+finded	found
+buyed	bought
+bringed	brought
+thinked	thought
+fighted	fought
+seeked	sought
+telled	told
+selled	sold
+layed	laid
+hurted	hurt
+cutted	cut
+putted	put
+shutted	shut
+hitted	hit
+letted	let
+splitted	split
+spreaded	spread
+weared	wore
+teared	tore
+sweared	swore
+rided	rode
+hided	hid
+slided	slid
+bited	bit
+leaded	led
+meeted	met
+feeded	fed
+bleeded	bled
+creeped	crept
+weeped	wept
+dealed	dealt
+meaned	meant
+lended	lent
+sended	sent
+spended	spent
+bended	bent
+builded	built
+shooted	shot
+sinked	sank
+drinked	drank
+stinked	stank
+shrinked	shrank
+begined	began
+sticked	stuck
+striked	struck
+swinged	swung
+clinged	clung
+flinged	flung
+stinged	stung
+digged	dug
+gived	gave
+forgived	forgave
+comed	came
+becomed	became
+getted	got
+forgetted	forgot
+writed	wrote
+speaked	spoke
+waked	woke
+taked	took
+mistaked	mistook
+falled	fell
+flied	flew
+blowed	blew
+hanged	hung
+readed	read
+bursted	burst
+costed	cost
+quitted	quit
+betted	bet
+kneeled	knelt
+lighted	lit
+springed	sprang
+ringed	rang
+singed	sang
+strided	strode
+understanded	understood
+overcomed	overcame
+withdrawed	withdrew
+grinded	ground
+binded	bound
+winded	wound
+shined	shone
+maked	made
+doed	did
+beated	beat
+eatten	eaten
+stoled	stole
+broked	broke
+tooken	taken
+boughten	bought
+brang	brought
+thunk	thought
+# two words, written as one
+infront	in front
+aswell	as well
+atleast	at least
+eachother	each other
+incase	in case
+everytime	every time
+highschool	high school
+livingroom	living room
+bestfriend	best friend
+thankyou	thank you
+ofcourse	of course
+eventhough	even though
+alittle	a little
+rightnow	right now
+asif	as if
+icecream	ice cream
+somuch	so much
+toomuch	too much
+frontdoor	front door
+inbetween	in between
+bestfriends	best friends
+goodmorning	good morning
+infact	in fact
+outloud	out loud
+afew	a few
+lastnight	last night
+sofar	so far
+evenif	even if
+atall	at all
+atfirst	at first
+atlast	at last
+eitherway	either way
+forsure	for sure
+hotdog	hot dog
+overthere	over there
+sortof	sort of
+kindof	kind of
+tobe	to be
+usedto	used to
+ofthe	of the
+inthe	in the
+onthe	on the
+tothe	to the
+andthe	and the
+forthe	for the
+atthe	at the
+itwas	it was
+iwas	I was
+ihave	I have
+iam	I am
+idont	I don't
+iwill	I will
+itis	it is
+thatis	that is
+friendgroup	friend group
+blindspot	blind spot
+roadbumps	road bumps
+circuitboard	circuit board
+bedroomdoor	bedroom door
+parkinglot	parking lot
+phonecall	phone call
+realtime	real time
+sidenote	side note
+eyecontact	eye contact
+deepbreath	deep breath
+firstplace	first place
+nextdoor	next door
+allnight	all night
+allofthe	all of the
+wholetime	whole time
+longtime	long time
+ofher	of her
+inher	in her
+onher	on her
+withher	with her
+tohim	to him
+athim	at him
+ofhis	of his
+inhis	in his
+andshe	and she
+andhe	and he
+shewas	she was
+hewas	he was
+hesaid	he said
+shesaid	she said
+# an apostrophe left out
+mustnt	mustn't
+neednt	needn't
+couldve	could've
+wouldve	would've
+shouldve	should've
+theyd	they'd
+theyll	they'll
+theyve	they've
+youd	you'd
+youll	you'll
+youve	you've
+weve	we've
+thatll	that'll
+itll	it'll
+yall	y'all
+isnt	isn't
+arent	aren't
+wasnt	wasn't
+werent	weren't
+doesnt	doesn't
+didnt	didn't
+havent	haven't
+hasnt	hasn't
+hadnt	hadn't
+couldnt	couldn't
+wouldnt	wouldn't
+elses	else's
+everyones	everyone's
+someones	someone's
+anyones	anyone's
+noones	no one's
+nobodys	nobody's
+everybodys	everybody's
+somebodys	somebody's
+todays	today's
+tomorrows	tomorrow's
+yesterdays	yesterday's
+tonights	tonight's
+mightve	might've
+mustve	must've
+whod	who'd
+whove	who've
+shouldnt	shouldn't
+dont't	don't
+cant't	can't
+# what people write all the time
+fourty	forty
+definatly	definitely
+tommorrow	tomorrow
+tomorow	tomorrow
+occured	occurred
+occuring	occurring
+freind	friend
+whcih	which
+hte	the
+wether	whether
+wierdo	weirdo
+excercise	exercise
+embarassed	embarrassed
+embarassing	embarrassing
+unconcious	unconscious
+expecially	especially
+allright	alright
+suprised	surprised
+throught	through
+thorugh	through
+vaccuum	vacuum
+writen	written
+comming	coming
+runing	running
+stoping	stopping
+puting	putting
+droped	dropped
+huged	hugged
+peice	piece
+peices	pieces
+themselfs	themselves
+ourselfs	ourselves
+riskest	riskiest
+pallete	palette
+pallette	palette
+rewrire	rewire
+becuz	because
+definately	definitely
+wierd	weird
+seperate	separate
+untill	until
+tommorow	tomorrow
+recieve	receive
+beleive	believe
+wich	which
+teh	the
+thier	their
+alot	a lot
+tounge	tongue
+rythm	rhythm
+wheter	whether
+embarass	embarrass
+concious	conscious
+conciousness	consciousness
+spining	spinning
+shity	shitty
+buton	button
+closr	closer
+mummble	mumble
+exept	except
+suprise	surprise
+supprised	surprised
+gaurd	guard
+gaurds	guards
+althought	although
+enought	enough
+eyebrown	eyebrow
+vaccum	vacuum
+choosen	chosen
+writting	writing
+gettin	getting
+steped	stepped
+noded	nodded
+grined	grinned
+rubed	rubbed
+sieze	seize
+bodys	bodies
+ladys	ladies
+babys	babies
+storys	stories
+partys	parties
+citys	cities
+countrys	countries
+familys	families
+memorys	memories
+enemys	enemies
+wifes	wives
+knifes	knives
+lifes	lives
+shelfs	shelves
+leafs	leaves
+thiefs	thieves
+wolfs	wolves
+halfs	halves
+selfs	selves
+themself	themselves
+theirself	themselves
+theirselves	themselves
+hisself	himself
+yourselfs	yourselves
+childs	children
+childrens	children's
+mans	man's
+womans	woman's
+# by sound and by finger
+fite	fight
+rench	wrench
+rist	wrist
+akes	aches
+eigth	eighth
+hite	height
+sord	sword
+shef	chef
+specialy	specially
+facinate	fascinate
+leasure	leisure
+momento	memento
+neice	niece
+personel	personnel
+potatoe	potato
+preceed	precede
+prepair	prepare
+restraunt	restaurant
+soilder	soldier
+subtley	subtly
+thurough	thorough
+toung	tongue
+yaht	yacht
+rly	really
+dotn	don't
+shant	shan't
+ommited	omitted
+aint	ain't
+itd	it'd
+inspite	in spite
+noone	no one
+abit	a bit
+ontop	on top
+aslong	as long
+# an AI made these up for the words somebody writes most
+cmon	c'mon
+centraly	centrally
+classicaly	classically
+cleand	cleaned
+clickd	clicked
+commercialy	commercially
+criticsd	criticised
+cruccialy	crucially
+crucialy	crucially
+diggitaly	digitally
+digitaly	digitally
+electricaly	electrically
+electriccaly	electrically
+federaly	federally
+federraly	federally
+functionaly	functionally
+functionnaly	functionally
+happly	happily
+haressed	harassed
+haressing	harassing
+harmfuly	harmfully
+hermfuly	harmfully
+helpfuly	helpfully
+hurtfuly	hurtfully
+industrialy	industrially
+industrily	industrially
+interect	interact
+internationaly	internationally
+internattionaly	internationally
+irresponsibley	irresponsibly
+licnce	licence
+localy	locally
+loccaly	locally
+loyaly	loyally
+matterialy	materially
+medicaly	medically
+mediccaly	medically
+memorais	memories
+memorse	memorise
+memorsd	memorised
+modeld	modelled
+musicaly	musically
+mussicaly	musically
+nationaly	nationally
+nattionaly	nationally
+neutraly	neutrally
+ommiting	omitting
+operationaly	operationally
+opperationaly	operationally
+organisationaly	organisationally
+organisationly	organisationally
+organnisationaly	organisationally
+pranctise	practise
+pranctising	practising
+reasure	reassure
+reasurre	reassure
+reggionaly	regionally
+regionaly	regionally
+royaly	royally
+signald	signalled
+silencd	silenced
+sincre	sincere
+soccialy	socially
+socialy	socially
+speccialy	specially
+straightn	straighten
+supportr	supporter
+tacticaly	tactically
+tacticcaly	tactically
+thatd	that'd
+transforing	transferring
+understatd	understated
+valuabls	valuables
+visualse	visualise
+vocaly	vocally
+voccaly	vocally
+vulnerabley	vulnerably
+wheres	where's
+wordlss	wordless
+workd	worked
+workr	worker
+# two words that are never right together
+per say	per se
+sneak peak	sneak peek
+sneak peaks	sneak peeks
+free reign	free rein
+deep seeded	deep seated
+mute point	moot point
+baited breath	bated breath
+vise versa	vice versa
+each others	each other's
+no ones	no one's
+bare with	bear with
+bear minimum	bare minimum
+wondering around	wandering around
+wondered around	wandered around
+reek havoc	wreak havoc
+wreck havoc	wreak havoc
+wrecking havoc	wreaking havoc
+reeking havoc	wreaking havoc
+make due	make do
+making due	making do
+made due	made do
+nerve wrecking	nerve wracking
+soul purpose	sole purpose
+sole mate	soul mate
+sole mates	soul mates
+break pedal	brake pedal
+do diligence	due diligence
+isle seat	aisle seat

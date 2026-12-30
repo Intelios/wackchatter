@@ -20,5 +20,8 @@ together. All of it was counted or learned from these, by `bun tools/spelling/ru
   https://titan.dcs.bbk.ac.uk/~roger/corpora.html, and corrections on GitHub from the GitHub Typo Corpus by Masato
   Hagiwara and Masato Mita, https://github.com/mhagiwara/github-typo-corpus. Only likelihoods were learned from them.
 
+- **What people mean where the letters alone don't tell**, words that no list has, and words that people mix up: by hand,
+  in `tools/spelling`.
+
 No text of any of them is in here. The scoreboard also uses Mitton's other collections (Aspell, Holbrook, Birkbeck).
 Nothing was learned from those.

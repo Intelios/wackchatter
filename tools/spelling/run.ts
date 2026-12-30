@@ -9,7 +9,8 @@
  *
  * - `more.txt`: words no list has. `doubt.txt`: words that lists let pass, and that are slips to most people.
  * - `slips.tsv`: how people slip. `mixed.txt`: right words they take for each other.
- * - `everyday.tsv`, `places.tsv`, `right.txt`: only for the scoreboard, nothing is learned from them.
+ * - `known.tsv`: what they mean where the letters alone don't tell. The speller knows it by heart.
+ * - `everyday.tsv`, `places.tsv`, `right.txt`: only for the scoreboard, which asks a speller that knows nothing by heart.
  */
 
 import { join } from 'node:path';
@@ -24,7 +25,8 @@ const STEPS: Record<string, () => Promise<unknown>> = {
   texts: () => $`bun tools/spelling/texts.ts`,
   count: () => example('count'),
   kinds: () => example('kinds'),
-  pack: () => example('pack'),
+  // Twice, because only with words can it tell which of the slips are none.
+  pack: () => example('pack', 'slips', 'words').then(() => example('pack')),
   mix: () => example('mix'),
   // Once more, with what the last step learned.
   whole: () => example('pack', 'whole'),

@@ -96,6 +96,16 @@ fn people_who_talk_are_let_be() {
 }
 
 #[test]
+fn what_somebody_stammers_does_not_stand_between_words() {
+    assert_eq!(marked("Y-y-your crazy, you know.", &nobody())[1], ["your"]);
+    assert_eq!(
+        marked("I d-d-don't kn-kn-know. I...got... got in a fight. Is... there like a test?", &nobody()),
+        [NONE; 2]
+    );
+    assert_eq!(best("She smiles at her fr-fr-freind.", "freind"), "friend");
+}
+
+#[test]
 fn only_what_breaks_off_is_let_be() {
     assert_eq!(marked("Teh... end. Adn... then definatly... recieve…", &nobody())[0].len(), 4);
     assert_eq!(marked("It is th, and wh is it", &nobody())[0], ["th", "wh"]);
@@ -358,4 +368,64 @@ fn no_text_breaks_it() {
             );
         }
     }
+}
+
+#[test]
+fn words_without_room_between_them_come_apart() {
+    for (text, meant) in [
+        ("We meet inthe park.", "in the"),
+        ("She laughs outloud at it.", "out loud"),
+        ("He says that everytime we meet.", "every time"),
+        ("They hang out alot these days.", "a lot"),
+        ("It is somewhere inbetween them.", "in between"),
+        ("It fell offthe table.", "off the"),
+    ] {
+        assert_eq!(best(text, &meant.replace(' ', "")), meant, "{text}");
+    }
+}
+
+#[test]
+fn it_knows_by_heart_what_letters_do_not_tell() {
+    assert_eq!(best("He shaked his head.", "shaked"), "shook");
+    assert_eq!(best("She sweeped the floor.", "sweeped"), "swept");
+    assert_eq!(best("It is one fourty in the morning.", "fourty"), "forty");
+    let by_itself = Speller::english().clone().by_itself();
+    assert_ne!(by_itself.guess("shaked", &nobody())[0], "shook", "that is what the list is for");
+    // Somebody who means something else by it knows better, even once.
+    let own = nobody().fixes([("shaked", "shaken", 1.0), ("teh", "tech", 1.0)]);
+    assert_eq!(["shaked", "teh"].map(|typed| Speller::english().guess(typed, &own)[0].clone()), ["shaken", "tech"]);
+}
+
+#[test]
+fn whose_it_is_may_lack_its_apostrophe() {
+    assert_eq!(best("It is different from everyone elses.", "elses"), "else's");
+    assert_eq!(best("That is everybodys fault.", "everybodys"), "everybody's");
+    let own = nobody().words([("Kaelthar", 50)], 10_000);
+    let text = "She takes kaelthars sword.";
+    assert_eq!(Speller::english().suggest(text, &(10..19), &own)[0], "Kaelthar's");
+    // More of something there is only one of is no apostrophe.
+    assert_eq!(best("She buys new furnitures.", "furnitures"), "furniture");
+}
+
+#[test]
+fn two_words_that_never_belong_together_are_found() {
+    for (text, wrong, meant) in [
+        ("I'm not a fan per say.", "say", "se"),
+        ("Here is a sneak peak of it.", "peak", "peek"),
+        ("Bare with me.", "Bare", "Bear"),
+        ("They hold each others hands.", "others", "other's"),
+    ] {
+        assert_eq!(marked(text, &nobody()), [&[][..], &[wrong]], "{text}");
+        assert_eq!(offered(text, wrong, &nobody()), [meant], "{text}");
+    }
+    let own = nobody().left([["per", "say", ""]]);
+    assert_eq!(marked("I'm not a fan per say.", &own), [NONE; 2]);
+    assert_eq!(marked("They say it once per day, and others say it twice.", &nobody()), [NONE; 2]);
+}
+
+#[test]
+fn words_of_today_are_words() {
+    let text =
+        "lmk in like ten mins, imma be doomscrolling. He's defo a normie, lowkey, and that retcon was a shitshow.";
+    assert_eq!(marked(text, &nobody()), [NONE; 2]);
 }

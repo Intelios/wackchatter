@@ -8,7 +8,7 @@
 //! ```
 //!
 //! None of the words in here were learned from, except where people make the same slip in two collections, and those
-//! are left out.
+//! are left out. What the speller knows by heart doesn't count either: here it has to find everything by itself.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
@@ -150,7 +150,7 @@ fn placed(typing: bool) -> Vec<(String, Range<usize>, String)> {
             typed.entry(meant.to_lowercase()).or_default().push(wrong.to_lowercase());
         }
     }
-    let speller = Speller::english();
+    let speller = &Speller::english().clone().by_itself();
     let mut all = Vec::new();
     let mut times: HashMap<String, usize> = HashMap::new();
     for (name, step) in [("text/talk-test.txt", 97), ("text/stories-test.txt", 7)] {
@@ -186,7 +186,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let show = args.iter().any(|arg| arg == "show");
     let wants = |name: &str| args.iter().all(|arg| arg == "show") || args.iter().any(|arg| arg == name);
-    let speller = Speller::english();
+    let speller = &Speller::english().clone().by_itself();
     let own = Own::default();
     if args.iter().any(|arg| arg == "sets") {
         write_sets();

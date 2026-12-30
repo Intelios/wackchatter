@@ -9,9 +9,12 @@
 //! says what the answers are worth so far. `learn` keeps what is worth it in the `spelling.json` of the library, where
 //! the app finds it when it starts.
 //!
-//! It all goes through `data/my-slips`, which git leaves alone. That is somebody's private writing, so nobody else opens
-//! it, nothing but numbers is ever printed, and it can be deleted afterwards. The library is the one the app opens, or
-//! the one that `WACKCHATTER_LIBRARY` names.
+//! It all goes through `data/my-slips`, which git leaves alone. That is somebody's private writing, so nothing but
+//! numbers is printed, and it can be deleted afterwards. The library is the one the app opens, or the one that
+//! `WACKCHATTER_LIBRARY` names.
+//!
+//! All of that is for this one person. What everybody can use of it, words and slips alike, goes into the lists in
+//! `tools/spelling` by hand, and from there into the speller itself.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;

@@ -47,8 +47,11 @@ const WORSE: [f64; 2] = [1.0, 2.0];
 const LOUD: f32 = 2.5;
 /// It has to find so many of them, or nothing is said about that word.
 const WORTH: f64 = 0.1;
-/// What is mixed up all the time.
+/// What is mixed up all the time, and what everybody mixes up. About those it may be said so much less loudly than all of
+/// this comes to, because the texts it is set on have hardly a slip in them, and somebody in a hurry makes far more.
 const OFTEN: f64 = 0.01;
+const ALWAYS: f64 = 0.02;
+const HURRY: f32 = 1.0;
 /// What is said that loudly about a few that are right could be said a bit louder about others that weren't seen. Less
 /// care is taken with those that are mixed up all the time.
 const BEYOND: f32 = 0.7;
@@ -249,7 +252,7 @@ fn main() {
                         // The best place to stop: one more false mark isn't worth the few that are found for it.
                         let each = count[from] / right.len().max(1) as f64;
                         let often = often[from];
-                        let beyond = if often >= 0.02 { BEYOND_OFTEN } else { BEYOND };
+                        let beyond = if often >= ALWAYS { BEYOND_OFTEN } else { BEYOND };
                         let worse = WORSE[usize::from(often < OFTEN)];
                         let worth = |loud: f32| {
                             let missed = wrong.iter().filter(|one| **one * sign < loud).count() as f64
@@ -269,6 +272,7 @@ fn main() {
                 }
                 // What finds hardly any of them had better say nothing at all.
                 for from in 0..2 {
+                    least[from] -= if often[from] >= ALWAYS { HURRY } else { 0.0 };
                     let sign = if from == 0 { 1.0 } else { -1.0 };
                     let wrong = || tested.iter().flat_map(|(said, _)| &said[1 - from]);
                     let found = wrong().filter(|one| **one * sign >= least[from]).count() as f64;
