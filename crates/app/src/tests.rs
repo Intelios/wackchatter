@@ -208,7 +208,9 @@ fn copying_across_messages_says_who_spoke() {
     window.frame(FRAME);
     assert_eq!(copied(&mut window), BOTH);
 
-    // Out of one message, only the words.
+    // Out of one message, only the words. A drag that starts inside an existing selection drags it out, so clear first.
+    window.update(|_, tx| tx.clear_text_selection());
+    window.frame(FRAME);
     select(&mut window, answer, answer);
     assert_eq!(copied(&mut window), "\"Polite,\" Mira repeats, trying it out. \"It wiped its feet.\"");
 }

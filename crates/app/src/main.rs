@@ -59,13 +59,21 @@ const APP_ID: &str = "com.intelios.wackchatter";
 
 /// Rune's own flags for drawing without a window, which a release doesn't have. Those runs draw
 /// made-up chats, never a library.
-const HEADLESS: &[&str] =
-    &["--snap", "--tree", "--script", "--list-scenes", "--strip", "--video", "--trace", "--html", "--list-windows"];
+const HEADLESS: &[&str] = &["snap", "tree", "script", "list-scenes", "strip", "video", "trace", "html", "list-windows"];
+
+fn is_headless(args: impl IntoIterator<Item = String>) -> bool {
+    cfg!(debug_assertions)
+        && args.into_iter().take_while(|arg| arg != "--").any(|arg| {
+            let flag = arg.split('=').next().unwrap_or("");
+            let flag = flag.strip_prefix("--rune-").or_else(|| flag.strip_prefix("--"));
+            flag.is_some_and(|flag| HEADLESS.contains(&flag))
+        })
+}
 
 fn main() {
     rune::set_app_id(APP_ID);
     rune::url_schemes([wackchatter_engine::links::SCHEME]);
-    let headless = cfg!(debug_assertions) && std::env::args().any(|arg| HEADLESS.contains(&arg.as_str()));
+    let headless = is_headless(std::env::args().skip(1));
     if !headless && !rune::single_instance(APP_ID) {
         return;
     }
