@@ -2496,7 +2496,7 @@ checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 
 [[package]]
 name = "wackchatter"
-version = "4.0.0-dev"
+version = "4.1.0"
 dependencies = [
  "jiff",
  "rune",
@@ -2511,7 +2511,7 @@ dependencies = [
 
 [[package]]
 name = "wackchatter-engine"
-version = "4.0.0-dev"
+version = "4.1.0"
 dependencies = [
  "async-trait",
  "jiff",
@@ -2530,7 +2530,7 @@ dependencies = [
 
 [[package]]
 name = "wackchatter-library"
-version = "4.0.0-dev"
+version = "4.1.0"
 dependencies = [
  "dirs",
  "flate2",
@@ -2544,7 +2544,7 @@ dependencies = [
 
 [[package]]
 name = "wackchatter-story"
-version = "4.0.0-dev"
+version = "4.1.0"
 dependencies = [
  "comrak",
  "finl_unicode",

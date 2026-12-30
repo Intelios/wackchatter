@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/spell", "crates/story", "crates/library", "crates/engine", "crates/app"]
 
 [workspace.package]
-version = "4.0.0-dev"
+version = "4.1.0"
 edition = "2024"
 rust-version = "1.99"
 authors = ["Intelios"]
