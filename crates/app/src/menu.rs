@@ -52,6 +52,8 @@ const GAP: f32 = 9.0;
 const SIGN: f32 = 16.0;
 /// How near it gets to the edge of the window.
 const EDGE: f32 = 8.0;
+/// How far one that is about a word stays above or below the pointer, so that the word can still be read.
+const AWAY: f32 = 16.0;
 
 const NAME: TextStyle = TextStyle { line_height: 18.0, ..body(13.0, 400.0) };
 const WORD: TextStyle = TextStyle { line_height: 14.0, ..body(11.0, 400.0) };
@@ -154,6 +156,10 @@ impl Menu {
         !self.selected && self.offers.find(COPY_ALL).is_some()
     }
 
+    fn is_about_word(&self) -> bool {
+        [ADD_WORD, LEAVE_IT].iter().any(|id| self.offers.find(id).is_some())
+    }
+
     /// Everything in it, as it is when it opens downwards.
     fn blocks(&self) -> Vec<Block<'_>> {
         let writes = self.offers.find(PASTE).is_some();
@@ -212,13 +218,13 @@ fn style(item: &PopupItem) -> TextStyle {
     if item.id().strip_prefix(GUESS) == Some("0") { BEST } else { NAME }
 }
 
-/// Where one of this size goes when the pointer is here: beside it, on the side there is room. The last says whether
-/// that is above it.
-fn place(at: [f32; 2], size: [f32; 2], window: [f32; 2]) -> ([f32; 2], bool) {
-    let fits = |n: usize| at[n] + size[n] + EDGE <= window[n];
-    let left = if fits(0) { at[0] } else { at[0] - size[0] };
-    let up = !fits(1) && at[1] > window[1] / 2.0;
-    let top = if up { at[1] - size[1] } else { at[1] };
+/// Where one of this size goes when the pointer is here: beside it, on the side there is room, and so far above or below
+/// it. The last says whether that is above.
+fn place(at: [f32; 2], size: [f32; 2], window: [f32; 2], away: f32) -> ([f32; 2], bool) {
+    let fits = |n: usize, from: f32| from + size[n] + EDGE <= window[n];
+    let left = if fits(0, at[0]) { at[0] } else { at[0] - size[0] };
+    let up = !fits(1, at[1] + away) && at[1] > window[1] / 2.0;
+    let top = if up { at[1] - away - size[1] } else { at[1] + away };
     let inside = |from: f32, n: usize| from.min(window[n] - size[n] - EDGE).max(EDGE);
     ([inside(left, 0), inside(top, 1)], up)
 }
@@ -349,7 +355,8 @@ pub fn view(app: &App, cx: &Cx<App>) -> Option<[El; 2]> {
     let theme = &app.look.theme;
     let mut blocks = menu.blocks();
     let [wide, tall] = size(&blocks);
-    let ([left, top], up) = place(menu.at, [wide, tall], [cx.window_width(), cx.window_height()]);
+    let away = if menu.is_about_word() { AWAY } else { 0.0 };
+    let ([left, top], up) = place(menu.at, [wide, tall], [cx.window_width(), cx.window_height()], away);
     if up {
         blocks.reverse();
         blocks.iter_mut().for_each(|block| match block {
@@ -481,14 +488,17 @@ mod tests {
 
     #[test]
     fn it_opens_beside_the_pointer_where_there_is_room() {
-        let size = [224.0, 200.0];
-        assert_eq!(place([100.0, 100.0], size, WINDOW), ([100.0, 100.0], false));
+        let place = |at: [f32; 2], window: [f32; 2], away: f32| place(at, [224.0, 200.0], window, away);
+        assert_eq!(place([100.0, 100.0], WINDOW, 0.0), ([100.0, 100.0], false));
         // At the bottom, where somebody writes, it ends at the pointer.
-        assert_eq!(place([100.0, 650.0], size, WINDOW), ([100.0, 450.0], true));
-        assert_eq!(place([950.0, 650.0], size, WINDOW), ([726.0, 450.0], true));
+        assert_eq!(place([100.0, 650.0], WINDOW, 0.0), ([100.0, 450.0], true));
+        assert_eq!(place([950.0, 650.0], WINDOW, 0.0), ([726.0, 450.0], true));
+        // One about a word leaves that to be read.
+        assert_eq!(place([100.0, 100.0], WINDOW, 16.0), ([100.0, 116.0], false));
+        assert_eq!(place([100.0, 480.0], WINDOW, 16.0), ([100.0, 264.0], true));
         // In a window that is hardly larger, all of it is seen.
-        assert_eq!(place([100.0, 140.0], size, [300.0, 220.0]), ([8.0, 8.0], true));
-        assert_eq!(place([5.0, 2.0], size, WINDOW), ([8.0, 8.0], false));
+        assert_eq!(place([100.0, 140.0], [300.0, 220.0], 0.0), ([8.0, 8.0], true));
+        assert_eq!(place([5.0, 2.0], WINDOW, 0.0), ([8.0, 8.0], false));
     }
 
     #[test]
