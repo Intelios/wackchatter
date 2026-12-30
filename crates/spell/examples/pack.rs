@@ -218,7 +218,7 @@ fn words(slips: &[u8]) -> [Vec<u8>; 2] {
         let small =
             (-word.small.ln() * f64::from(NAT)).max(if entry.marks & CAPITAL != 0 { SMALL } else { 0.0 }) as u32;
         let other =
-            meant(&[&tree], costs, &[], letters, (own + small).saturating_sub(slipped + 1)).into_iter().find(|found| {
+            meant(&[&tree], costs, letters, (own + small).saturating_sub(slipped + 1)).into_iter().find(|found| {
                 found.letters != *letters && found.entry.marks & SHY == 0 && !same_word(&found.letters, letters)
             });
         let Some(other) = other else { return (0, entry.cost, String::new()) };

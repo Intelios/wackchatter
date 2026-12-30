@@ -67,6 +67,9 @@ pub struct Pair {
     pub least: [f32; 2],
 }
 
+/// How much less loudly it may be said about two words that somebody takes for each other all the time.
+pub const LOWEST: f32 = -3.0;
+
 /// So loudly nothing is ever said.
 pub const NEVER: f32 = 300.0;
 
@@ -146,14 +149,15 @@ impl<'a> Mixed<'a> {
         self.by.contains_key(word)
     }
 
-    /// The words that were rather meant between these than this one, the likeliest first, and how sure that is.
+    /// The words that were rather meant between these than this one, the likeliest first, and how sure that is. From 0 on
+    /// it is sure enough for everybody.
     pub fn rather(&self, word: &[u8], before: [Beside; 4], after: [Beside; 4]) -> Vec<(f32, &[u8])> {
         let mut all: Vec<(f32, &[u8])> = Vec::new();
         for other in self.by.get(word).into_iter().flatten() {
             let says = features(other.id, before, after).into_iter().filter_map(|key| self.says.get(key));
             let second = other.bias + says.map(|one| (f32::from(one) - 16.0) * STEP).sum::<f32>();
             let sure = if other.second { second } else { -second } - other.least;
-            if sure >= 0.0 {
+            if sure >= LOWEST {
                 all.push((sure, &other.word));
             }
         }
@@ -176,7 +180,7 @@ mod tests {
     #[test]
     fn what_stands_around_a_word_speaks_for_another() {
         let [its, it_s] = ["its", "it's"].map(|word| spell(word).unwrap());
-        let pair = Pair { id: 7, words: [its.clone(), it_s.clone()], bias: 0.5, least: [2.0, 3.0] };
+        let pair = Pair { id: 7, words: [its.clone(), it_s.clone()], bias: 0.5, least: [3.0, 2.0] };
         let (before, own, been) = ([word("of"), STOP, PAUSE, PAUSE], word("own"), word("been"));
         let after = |first: Beside| [first, STOP, word("and"), word("and")];
         // The word right after it, in the order of the features.
@@ -185,11 +189,12 @@ mod tests {
         let bytes = pack(std::slice::from_ref(&pair), &says);
         let mixed = Mixed::read(&bytes);
         assert!(mixed.has(&its) && mixed.has(&it_s) && !mixed.has(&spell("own").unwrap()));
-        assert_eq!(mixed.rather(&it_s, before, after(own)), [(0.5, &its[..])], "four against it, half a one for it");
-        assert_eq!(mixed.rather(&its, before, after(been)), [(2.25, &it_s[..])]);
+        assert_eq!(mixed.rather(&it_s, before, after(own)), [(1.5, &its[..])], "four against it, half a one for it");
+        assert_eq!(mixed.rather(&its, before, after(been)), [(1.25, &it_s[..])]);
         assert!(
             mixed.rather(&its, before, after(own)).is_empty() && mixed.rather(&it_s, before, after(been)).is_empty()
         );
+        assert_eq!(mixed.rather(&it_s, before, after(STOP)), [(-2.5, &its[..])], "only for who does that all the time");
         let one_way = pack(&[Pair { least: [NEVER, 3.0], ..pair }], &says);
         assert!(!Mixed::read(&one_way).has(&its) && Mixed::read(&one_way).has(&it_s));
         for end in 0..bytes.len() {

@@ -3,6 +3,8 @@
 //     cargo run --release -p wackspell --example score -- sets
 //     osascript -l JavaScript tools/spelling/mac.js [name…]
 //
+// `cargo run --release -p wackchatter-engine --example slips` gives it a file of its own to go by.
+
 ObjC.import('AppKit');
 
 const checker = $.NSSpellChecker.sharedSpellChecker;
@@ -33,7 +35,8 @@ const percent = (part, all) => `${((100 * part) / Math.max(all, 1)).toFixed(1)}%
 
 function run(args) {
   const folder = ObjC.unwrap($.NSFileManager.defaultManager.currentDirectoryPath);
-  const { sets, hurried, sentences, places, right, texts, twins } = JSON.parse(read(`${folder}/data/spelling/sets.json`));
+  const file = args[0]?.endsWith('.json') ? args.shift() : `${folder}/data/spelling/sets.json`;
+  const { sets = {}, hurried = [], sentences = [], places = [], right = [], texts = {}, twins = {} } = JSON.parse(read(file));
   const wants = (name) => args.length === 0 || args.includes(name);
   const plain = (word) => {
     const small = word.toLowerCase();

@@ -5,10 +5,12 @@
 //! {
 //!   "words": ["Kaelthar"],
 //!   "left": [["lost", "there", "way"]],
-//!   "fixes": [{ "typed": "teh", "meant": "the", "times": 3 }]
+//!   "fixes": [{ "typed": "teh", "meant": "the", "times": 3 }],
+//!   "made_up": [{ "typed": "hte", "meant": "the" }]
 //! }
 //! ```
 //!
+//! What is made up is what somebody who knows their slips thinks they will type one day (`tools/spelling/BRIEF.md`).
 //! None of it ever leaves the library. The file is kept whole, so what this build doesn't know is still there when it
 //! is written back.
 
@@ -24,6 +26,7 @@ use crate::{Error, Result, files};
 const WORDS: &str = "words";
 const LEFT: &str = "left";
 const FIXES: &str = "fixes";
+const MADE_UP: &str = "made_up";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Spelling(Map<String, Value>);
@@ -109,7 +112,11 @@ impl Spelling {
     }
 
     pub fn fixes(&self) -> impl Iterator<Item = Fix<'_>> {
-        self.list(FIXES).filter_map(|fix| {
+        self.pairs(FIXES)
+    }
+
+    fn pairs(&self, key: &str) -> impl Iterator<Item = Fix<'_>> {
+        self.list(key).filter_map(|fix| {
             let text = |key: &str| fix.get(key).and_then(Value::as_str).filter(|text| !text.is_empty());
             let times = fix.get("times").and_then(Value::as_u64).unwrap_or(1);
             Some(Fix { typed: text("typed")?, meant: text("meant")?, times: times.clamp(1, 1 << 20) as u32 })
@@ -118,23 +125,43 @@ impl Spelling {
 
     /// Notes that they typed this and meant that, once more.
     pub fn note(&mut self, typed: &str, meant: &str) {
+        self.count(typed, meant, |times| times.saturating_add(1));
+    }
+
+    /// Notes that they typed this and meant that so many times at least.
+    pub fn note_times(&mut self, typed: &str, meant: &str, least: u32) {
+        self.count(typed, meant, |times| times.max(least.into()));
+    }
+
+    fn count(&mut self, typed: &str, meant: &str, more: impl Fn(u64) -> u64) {
         let is = |fix: &Value, key: &str, text: &str| fix.get(key).and_then(Value::as_str) == Some(text);
         let list = self.list_mut(FIXES);
         let known = list.iter_mut().find(|fix| is(fix, "typed", typed) && is(fix, "meant", meant));
         match known.and_then(Value::as_object_mut) {
             Some(fix) => {
                 let times = fix.get("times").and_then(Value::as_u64).unwrap_or(1);
-                fix.insert("times".into(), times.saturating_add(1).into());
+                fix.insert("times".into(), more(times).into());
             }
-            None => list.push(json!({ "typed": typed, "meant": meant, "times": 1 })),
+            None => list.push(json!({ "typed": typed, "meant": meant, "times": more(0) })),
         }
+    }
+
+    /// Slips that were made up, each once.
+    pub fn made_up(&self) -> impl Iterator<Item = Fix<'_>> {
+        self.pairs(MADE_UP)
+    }
+
+    /// Puts these in place of all that were made up before: what is typed, and what is meant by it.
+    pub fn make_up<'s>(&mut self, slips: impl IntoIterator<Item = [&'s str; 2]>) {
+        *self.list_mut(MADE_UP) =
+            slips.into_iter().map(|[typed, meant]| json!({ "typed": typed, "meant": meant })).collect();
     }
 
     /// Forgets everything but the words that were added on purpose. `false` when there is nothing else.
     pub fn forget(&mut self) -> bool {
-        let learned = self.list(LEFT).chain(self.list(FIXES)).next().is_some();
-        self.0.shift_remove(LEFT);
-        self.0.shift_remove(FIXES);
+        let rest = [LEFT, FIXES, MADE_UP];
+        let learned = rest.iter().any(|key| self.list(key).next().is_some());
+        rest.iter().for_each(|key| _ = self.0.shift_remove(*key));
         learned
     }
 }
@@ -163,17 +190,25 @@ mod tests {
             spelling.note("teh", "the");
         }
         spelling.note("teh", "tech");
+        spelling.note_times("teh", "the", 2);
+        spelling.note_times("ocasion", "occasion", 4);
+        spelling.make_up([["hte", "the"], ["thw", "the"]]);
         spelling.write(&path).unwrap();
 
         let mut read = Spelling::read(&path).unwrap();
         assert_eq!(read, spelling);
         assert_eq!(read.words().collect::<Vec<_>>(), ["Kaelthar", "wyrmling"]);
         assert_eq!(read.left().collect::<Vec<_>>(), [["lost", "there", "way"]]);
-        let fix = |meant, times| Fix { typed: "teh", meant, times };
-        assert_eq!(read.fixes().collect::<Vec<_>>(), [fix("the", 3), fix("tech", 1)]);
+        let fix = |typed, meant, times| Fix { typed, meant, times };
+        let fixes = [fix("teh", "the", 3), fix("teh", "tech", 1), fix("ocasion", "occasion", 4)];
+        assert_eq!(read.fixes().collect::<Vec<_>>(), fixes);
+        assert_eq!(read.made_up().collect::<Vec<_>>(), [fix("hte", "the", 1), fix("thw", "the", 1)]);
+        read.make_up([["adn", "and"]]);
+        assert_eq!(read.made_up().collect::<Vec<_>>(), [fix("adn", "and", 1)], "it stands for those before");
         assert!(read.remove("Kaelthar") && !read.remove("Kaelthar"));
         assert!(read.forget() && !read.forget());
-        assert_eq!((read.words().count(), read.left().count(), read.fixes().count()), (1, 0, 0));
+        let left = [read.words().count(), read.left().count(), read.fixes().count(), read.made_up().count()];
+        assert_eq!(left, [1, 0, 0, 0]);
     }
 
     #[test]

@@ -138,6 +138,17 @@ fn right_words_in_the_wrong_place_are_found() {
 }
 
 #[test]
+fn an_apostrophe_is_missing_or_it_isnt() {
+    let speller = Speller::english();
+    for word in ["im", "dont", "Didnt", "THATS", "youre", "ive"] {
+        assert!(speller.lacks_apostrophe(word), "{word}");
+    }
+    for word in ["in", "smol", "mira", "it's", "i", "", "gloomwisp"] {
+        assert!(!speller.lacks_apostrophe(word), "{word}");
+    }
+}
+
+#[test]
 fn a_word_in_a_name_is_still_a_word() {
     let own = nobody().words(["The", "Keeper", "Of", "Ysolde"].map(|word| (word, 1)), 1000);
     assert_eq!(offered("I saw teh cat", "teh", &own)[0], "the");
@@ -184,10 +195,29 @@ fn their_own_words_are_right_and_are_offered() {
 #[test]
 fn what_was_meant_before_is_meant_again() {
     let text = "Take your brolly";
-    let own = nobody().fixes([("qblr", "umbrella", 1), ("ther", "three", 6)]);
+    let own = nobody().fixes([("qblr", "umbrella", 1.0), ("ther", "three", 6.0)]);
     assert_eq!(offered("Take a qblr", "qblr", &own)[0], "umbrella");
     assert_eq!(offered("ther", "ther", &own)[0], "three");
     assert_eq!(marked(text, &own)[0], NONE);
+    let own = nobody().fixes([("arainy", "a rainy", 1.0), ("arainy", "a rainy", 1.0)]);
+    assert_eq!(offered("It was arainy day", "arainy", &own)[0], "a rainy");
+}
+
+#[test]
+fn what_is_only_likely_leaves_a_say_to_the_words_around_it() {
+    let own = nobody().fixes([("desrt", "dessert", 0.5)]);
+    let first = |text: &str, own: &Own| offered(text, "desrt", own)[0].clone();
+    assert_eq!([first("desrt", &nobody()), first("desrt", &own)], ["desert", "dessert"]);
+    assert_eq!(first("They crossed the desrt on foot", &own), "desert");
+}
+
+#[test]
+fn both_ways_to_spell_a_word_are_the_same() {
+    let speller = Speller::english();
+    for [one, other] in [["color", "colour"], ["Realize", "realise"], ["a color", "a colour"], ["it’s", "It's"]] {
+        assert!(speller.is_same(one, other) && speller.is_same(other, one), "{one}, {other}");
+    }
+    assert!(!speller.is_same("color", "colon") && !speller.is_same("a lot", "alot"));
 }
 
 #[test]
@@ -299,7 +329,7 @@ fn no_text_breaks_it() {
         "n't",
         "-what",
     ];
-    let own = nobody().words([("Kaelthar", 3)], 100).fixes([("teh", "the", 2)]).left([["a", "it's", "a"]]);
+    let own = nobody().words([("Kaelthar", 3)], 100).fixes([("teh", "the", 2.0)]).left([["a", "it's", "a"]]);
     for seed in 0..3_000 {
         let mut next = random(seed + 1);
         let text: String = (0..next(24)).map(|_| bits[next(bits.len())]).collect();

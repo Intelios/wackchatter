@@ -4,7 +4,7 @@
 //! what one of them was meant to be. Both go by how likely things are. How common is this word? How often do people
 //! make this slip? What stands next to it? All of that was counted in public texts, once, by the examples beside this
 //! crate, and is packed into `words/en.words`. What is only right for one person comes in as [`Own`]: names and words
-//! of their world, and the slips they make.
+//! of their world, and what they meant before by what they typed.
 //!
 //! - [`split`]: what is a word at all.
 //! - [`words`] and [`tree`]: every word there is, and how common it is.

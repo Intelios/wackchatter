@@ -10,6 +10,7 @@ WackChatter 4 is a native macOS roleplay and character-chat app built in Rust, d
 - **`todo.md`:** Owned by the designer. Read it for context; never edit it.
 - **Git & neighbouring repos:** Commit verified work freely with clear commit messages. Ask before pushing, merging into `main`, or modifying sibling repositories (`WackCore`, `WackCode`, `TokenTrail`).
 - **Public repo & real libraries:** Commit synthetic fixtures only (`data/` is gitignored). 4.0 **never writes to a 3.x library** — it copies one (`crates/library/src/backup.rs`, stamped with `wackchatter.json`) and works on the copy. Never print chat contents from `~/wackchatter/data`, and never open an unstamped 3.x folder or create a fallback library over `Library::Away`.
+- **`data/my-slips/`:** Bits of the designer's private chats, for whichever AI they give [BRIEF.md](tools/spelling/BRIEF.md) to. Never open it unless they gave it to you.
 - **Real-LLM tests:** Use only the **"For Agents to Use"** connection (never rename/delete it or read keys out of `secrets.json`). Ask first, with estimated cost, before running paid OpenRouter/Claude caching checks.
 
 ## Workspace map
@@ -17,6 +18,7 @@ WackChatter 4 is a native macOS roleplay and character-chat app built in Rust, d
 - **`crates/story`** (`wackchatter-story`): Pure domain logic — cards, presets, macros, lorebooks, regex scripts, token counting, Arena scoring, and prompt assembly. No disk, network, or UI.
 - **`crates/library`** (`wackchatter-library`): Disk storage — `chats.db` (SQLite), character PNGs, presets, personas, `settings.json`, `secrets.json`, Co-Creator sessions, backups, and 3.x library copying/sync (`renew`).
 - **`crates/engine`** (`wackchatter-engine`): Single-ordered background service loop (`Command` in → immutable `View` snapshot out) plus async model streams and worker pools. Depends only on `rune-image` for off-thread image decoding, so everything is testable without a window.
+- **`crates/spell`** (`wackspell`): The spell checker. It has nothing of WackChatter in it, so it can be used anywhere. What it learned from public texts is packed into `words/en.words`, and what is right for one library comes from `engine::vocabulary`.
 - **`crates/app`** (`wackchatter`): Rune UI window. Never blocks on disk, network, regex compilation, or heavy text layout.
 
 | Touching… | Read first |
@@ -25,6 +27,8 @@ WackChatter 4 is a native macOS roleplay and character-chat app built in Rust, d
 | Intentional prompt & request differences from 3.3 | [tests.rs](crates/story/src/prompt/build/tests.rs), [requests.rs](crates/engine/tests/requests.rs) |
 | Co-Creator system prompts & tool contracts | `crates/engine/src/cocreator/*.md` |
 | App logo & `.icns` build pipeline | [design/logo/README.md](design/logo/README.md) |
+| What the speller learned from, and how to build `en.words` again | header of [run.ts](tools/spelling/run.ts), [words/README.md](crates/spell/words/README.md) |
+| How it learns one person's slips | [slips.rs](crates/engine/examples/slips.rs), [BRIEF.md](tools/spelling/BRIEF.md) |
 
 ## Commands
 
@@ -37,7 +41,8 @@ Set `WACKCHATTER_LIBRARY=<dir>` to point runs or benchmarks at an isolated libra
 | `cargo clippy --workspace --all-targets -- -D warnings` | Lint workspace (matches CI) |
 | `cargo fmt` | Format workspace |
 | `cargo run -p wackchatter -- --snap out.png --scene chat --size 1680x1050 --settle` | Render a headless UI scene to PNG (`--list-scenes` lists scenes; debug builds only) |
-| `cargo test --profile quick -p wackchatter <bench> -- --ignored --nocapture` | Run frame-time benchmarks (`scroll_cost`, `home_cost`, `session_cost`, `arena_cost`) |
+| `cargo test --profile quick -p wackchatter <bench> -- --ignored --nocapture` | Run frame-time benchmarks (`scroll_cost`, `home_cost`, `session_cost`, `arena_cost`, `spell_cost`) |
+| `cargo run --release -p wackspell --example score` | Spelling scoreboard on public typos, after `bun tools/spelling/run.ts` (`osascript -l JavaScript tools/spelling/mac.js` is the Mac's own checker on the same ones). Run it after every change to `crates/spell` |
 | `RUNE_FRAME_LOG=frames.jsonl cargo run --profile quick -p wackchatter --features frame-log` | Log live window frame timings |
 | `cargo run -p wackchatter-library --example sample -- <dir>` | Build a synthetic library (`--endless`, `--village`, `--arena`) |
 | `rune bundle -p wackchatter --format app --sign-identity -` | Package `target/bundle/WackChatter.app` (needed for macOS URL scheme routing) |

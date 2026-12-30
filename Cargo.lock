@@ -2540,7 +2540,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "wackchatter-story",
- "wackspell",
 ]
 
 [[package]]

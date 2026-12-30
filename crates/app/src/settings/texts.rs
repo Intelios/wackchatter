@@ -15,6 +15,7 @@ use crate::controls::{
     toggle,
 };
 use crate::icons::{self, icon};
+use crate::inspect::grouped;
 use crate::island::Notice;
 use crate::theme::{LEADING, Theme, body, mono};
 
@@ -286,7 +287,7 @@ fn spelling(app: &App) -> El {
         "Words you add with a right click are listed here. Names and words from your library are known already.";
     let about = words.is_none().then(|| hint(about, theme));
 
-    let learned = (known.learned > 0).then(|| {
+    let learned = (known.learned + known.made_up > 0).then(|| {
         let armed = app.settings.text.forgets;
         let button = if armed {
             quiet(&icons::TRASH, "Click again to forget", theme.danger, theme).border(1.0, theme.danger_line)
@@ -300,11 +301,27 @@ fn spelling(app: &App) -> El {
                 app.send(Command::Spelling(Spell::Forget));
             }
         });
-        let times = if known.learned == 1 { "once".into() } else { format!("{} times", known.learned) };
-        let told = format!("It learned from you {times}. That never leaves this Mac.");
+        let told = learned_from(known.learned, known.made_up);
         row().w_full().items_center().justify_between().gap(12.0).child(hint(told, theme)).child(button)
     });
     group.children(words).children(about).children(learned)
+}
+
+/// Where the speller has it from: what they fixed or left, and slips that their AI made up for them.
+fn learned_from(times: usize, made_up: usize) -> String {
+    let count = |count: usize| grouped(count as u64);
+    let you = match times {
+        0 => String::new(),
+        1 => "you once".into(),
+        times => format!("you {} times", count(times)),
+    };
+    let ai = match made_up {
+        0 => String::new(),
+        1 => "a slip your AI made up".into(),
+        slips => format!("{} slips your AI made up", count(slips)),
+    };
+    let both = if times > 0 && made_up > 0 { ", and from " } else { "" };
+    format!("It learned from {you}{both}{ai}. That never leaves this Mac.")
 }
 
 /// What can be done with all of them.
@@ -624,4 +641,17 @@ pub fn dashed(edit: &TextEdit, font: TextStyle, across: f32, hint: &'static str,
         .placeholder(hint, theme.faint)
         .focus_ring(1.0, -1.0, theme.accent_line)
         .focus_ring_always()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::learned_from;
+
+    #[test]
+    fn it_says_where_it_has_it_from() {
+        let says = |times, made_up| learned_from(times, made_up).split('.').next().unwrap().to_owned();
+        assert_eq!(says(1, 0), "It learned from you once");
+        assert_eq!(says(12, 1), "It learned from you 12 times, and from a slip your AI made up");
+        assert_eq!(says(0, 1140), "It learned from 1,140 slips your AI made up");
+    }
 }

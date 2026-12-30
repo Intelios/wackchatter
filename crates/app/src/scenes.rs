@@ -915,8 +915,8 @@ fn written(app: &mut App, script: Option<&str>) {
     let tried = script.map(|id| Command::Script(Amend::Try(Some((id.into(), sample.into())))));
     app.margin.tool = Some(Tool::Settings);
     let mut view = read_after(sample::LAMP_ROOM, false, [hidden].into_iter().chain(tried));
-    let known =
-        Vocabulary { words: ["smol", "gloomwisp"].map(Into::into).into(), learned: 12, ..Vocabulary::default() };
+    let words = ["smol", "gloomwisp"].map(Into::into).into();
+    let known = Vocabulary { words, learned: 12, made_up: 1140, ..Vocabulary::default() };
     view.vocabulary = Some(Arc::new(known));
     app.show(view);
     app.open_chapter(Chapter::Text, &mut Tx::default());

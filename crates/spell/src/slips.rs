@@ -87,7 +87,7 @@ impl<'a> Slips<'a> {
     }
 
     /// Those that can have happened at each place of this word, and at its end.
-    fn within(self, word: &[u8], own: &[(Slip, u8)]) -> Vec<Here> {
+    fn within(self, word: &[u8]) -> Vec<Here> {
         let nothing: Vec<_> = self.of(0).collect();
         (0..=word.len())
             .map(|at| {
@@ -101,7 +101,6 @@ impl<'a> Slips<'a> {
                 let there = rest.first().into_iter().flat_map(|&letter| self.of(letter));
                 let mut slips: Vec<One> = there
                     .chain(nothing.iter().copied())
-                    .chain(own.iter().copied())
                     .filter(|(slip, _)| fits(slip))
                     .map(|(slip, cost)| One { meant: slip.meant, typed: len(&slip.typed) as u8, cost: cost.into() })
                     .collect();
@@ -169,10 +168,9 @@ pub struct Found {
     pub cost: u32,
 }
 
-/// Words that may have been meant by this one, the likeliest first, that cost no more than so much. `own` are slips
-/// of somebody's own.
-pub fn meant(trees: &[&Tree], slips: Slips, own: &[(Slip, u8)], word: &[u8], most: u32) -> Vec<Found> {
-    let here = slips.within(word, own);
+/// Words that may have been meant by this one, the likeliest first, that cost no more than so much.
+pub fn meant(trees: &[&Tree], slips: Slips, word: &[u8], most: u32) -> Vec<Found> {
+    let here = slips.within(word);
     // What it costs at least to type a letter too many.
     let each = |one: &One| {
         let more = usize::from(one.typed).checked_sub(len(&one.meant)).filter(|more| *more > 0)?;
@@ -188,6 +186,7 @@ pub fn meant(trees: &[&Tree], slips: Slips, own: &[(Slip, u8)], word: &[u8], mos
         found: Vec::new(),
         path: Vec::with_capacity(24),
         been: vec![(0, 0); BEEN],
+        steps: 0,
     };
     let mut round = 0;
     let mut goes_to = AT_FIRST.min(most);
@@ -205,6 +204,8 @@ pub fn meant(trees: &[&Tree], slips: Slips, own: &[(Slip, u8)], word: &[u8], mos
     }
 }
 
+/// How many steps it goes at most, which take about 15 ms. Whatever is found later is hardly ever what was meant.
+const STEPS: u32 = 100_000;
 /// How many places are remembered. One that is forgotten is only looked at again.
 const BEEN: usize = 1 << 13;
 
@@ -218,6 +219,7 @@ struct Search<'s> {
     path: Vec<u8>,
     /// Where the search was before, and what it cost to come there.
     been: Vec<(u64, u16)>,
+    steps: u32,
 }
 
 impl Search<'_> {
@@ -232,6 +234,10 @@ impl Search<'_> {
     }
 
     fn go(&mut self, tree: &Tree, at: usize, node: Node, cost: u16, round: u64) {
+        self.steps += 1;
+        if self.steps > STEPS {
+            return;
+        }
         let place = round << 48 | node.place() << 8 | at as u64;
         let slot = (place.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 51) as usize;
         if self.been[slot].0 == place && self.been[slot].1 <= cost {

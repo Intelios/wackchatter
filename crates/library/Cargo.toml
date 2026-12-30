@@ -20,7 +20,6 @@ serde_json.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-wackspell.workspace = true
 
 [lints]
 workspace = true

@@ -26,6 +26,8 @@ pub struct Vocabulary {
     pub words: Vec<Arc<str>>,
     /// How many things were learned from what they fixed and what they left.
     pub learned: usize,
+    /// How many slips it knows that were made up.
+    pub made_up: usize,
 }
 
 /// The number the next one gets.
@@ -38,6 +40,8 @@ const OFTEN: u32 = 3;
 /// A model may have copied a slip. It is one if hardly any message has it and another word is so much commoner.
 const COPIED: u32 = 4;
 const COMMONER: u32 = 30;
+/// What a slip counts that was made up, when one that was made counts for one.
+const MADE_UP: f32 = 0.5;
 
 /// A word that isn't an everyday one.
 #[derive(Debug, Default)]
@@ -47,11 +51,13 @@ struct Word {
     times: u32,
     /// The ways it was written, and how often each.
     written: Vec<(Box<str>, u32)>,
+    lacks_apostrophe: bool,
 }
 
 impl Word {
+    /// Models leave an apostrophe out on purpose when somebody in a story texts. Everywhere else that is a slip.
     fn is_right(&self) -> bool {
-        self.votes >= VOTES
+        self.votes >= VOTES && !self.lacks_apostrophe
     }
 
     fn written(&self) -> &str {
@@ -142,7 +148,10 @@ impl Read {
                 continue;
             }
             let first = voted.insert(small.clone());
-            let known = self.strange.entry(small).or_default();
+            let known = self.strange.entry(small).or_insert_with_key(|small| Word {
+                lacks_apostrophe: Speller::english().lacks_apostrophe(small),
+                ..Word::default()
+            });
             let before = known.is_right();
             known.times += times;
             known.votes += u32::from(first);
@@ -230,15 +239,28 @@ impl Read {
 }
 
 impl Vocabulary {
+    /// All that a library says is right, for whoever has the time to wait for it.
+    pub fn read(library: &Library) -> Own {
+        let mut read = Read::default();
+        read.library(library, &AtomicBool::new(false));
+        read.names(library.personas().unwrap_or_default().iter().map(|persona| persona.name.as_str()));
+        read.own()
+    }
+
     /// What was read, and what somebody told the speller themselves.
     pub fn new(read: Own, spelling: &Spelling) -> Self {
         let own = read
             .words(spelling.words().map(|word| (word, 1)), 1000)
-            .fixes(spelling.fixes().map(|fix| (fix.typed, fix.meant, fix.times)))
+            .fixes(spelling.fixes().map(|fix| (fix.typed, fix.meant, fix.times as f32)))
+            .fixes(spelling.made_up().map(|fix| (fix.typed, fix.meant, MADE_UP)))
             .left(spelling.left());
-        let learned = spelling.fixes().count() + spelling.left().count();
-        let number = NUMBER.fetch_add(1, Ordering::Relaxed);
-        Self { number, own, words: spelling.words().map(Into::into).collect(), learned }
+        Self {
+            number: NUMBER.fetch_add(1, Ordering::Relaxed),
+            own,
+            words: spelling.words().map(Into::into).collect(),
+            learned: spelling.fixes().count() + spelling.left().count(),
+            made_up: spelling.made_up().count(),
+        }
     }
 }
 
@@ -283,6 +305,32 @@ mod tests {
             read.said("It is definately so.", false);
         }
         assert!(wrong("definately", &read, &nothing()).is_empty(), "by now it seems to be meant");
+    }
+
+    #[test]
+    fn a_slip_that_was_made_up_is_only_likely() {
+        let mut spelling = nothing();
+        spelling.make_up([["desrt", "dessert"]]);
+        let first = |text: &str, spelling: &Spelling| {
+            let at = text.find("desrt").unwrap();
+            let own = Vocabulary::new(Own::default(), spelling).own;
+            Speller::english().suggest(text, &(at..at + 5), &own)[0].clone()
+        };
+        let on_foot = "They crossed the desrt on foot";
+        assert_eq!([first("desrt", &spelling), first(on_foot, &spelling)], ["dessert", "desert"]);
+        spelling.note("desrt", "dessert");
+        assert_eq!(first(on_foot, &spelling), "dessert", "one that was made is sure");
+        let known = Vocabulary::new(Own::default(), &spelling);
+        assert_eq!((known.learned, known.made_up), (1, 1));
+    }
+
+    #[test]
+    fn nobody_learns_from_text_messages_to_leave_apostrophes_out() {
+        let mut read = Read::default();
+        for _ in 0..40 {
+            read.said("*His phone buzzes.* im late, dont wait. thats all, xoxo", false);
+        }
+        assert_eq!(wrong("im sure thats xoxo", &read, &nothing()), ["im", "thats"]);
     }
 
     #[test]

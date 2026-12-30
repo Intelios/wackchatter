@@ -1,10 +1,10 @@
-//! What is right for one person: the names and words of their world, and how they slip.
+//! What is right for one person: the names and words of their world, and what they mean by what they type.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use crate::learn::{Learner, Pair};
 use crate::letters::spell;
-use crate::slips::{NAT, Slip};
+use crate::mixed::LOWEST;
+use crate::slips::NAT;
 use crate::tree::{Entry, Tree};
 
 /// How rare a word is taken to be at most and at least, whatever was counted.
@@ -14,14 +14,23 @@ const COMMON: f32 = 100.0;
 /// How many of a word that is right may be marked, or if there are more, how many of all marks.
 const OFTEN: f32 = 1.0 / 4000.0;
 const FALSE: f32 = 0.2;
+/// In such steps it is tried how much less sure it has to be about what somebody does all the time.
+const LESS: f32 = 1.0;
 
-/// How sure the speller was that something is wrong in texts where all is right.
+/// How sure the speller was of what is wrong in somebody's texts.
 #[derive(Clone, Debug, Default)]
 pub struct Heard {
     /// How often each word was there that is taken for another now and then.
     words: HashMap<Vec<u8>, u32>,
-    /// What it would have been taken for, and how surely each time.
-    others: HashMap<Vec<u8>, HashMap<Vec<u8>, Vec<f32>>>,
+    /// What it would have been taken for.
+    others: HashMap<Vec<u8>, HashMap<Vec<u8>, Vec<Doubt>>>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Doubt {
+    sure: f32,
+    /// Whether nothing else was likelier there.
+    first: bool,
 }
 
 impl Heard {
@@ -30,11 +39,23 @@ impl Heard {
             Some(count) => *count += 1,
             None => _ = self.words.insert(word.to_vec(), 1),
         }
-        for (sure, other) in rather {
-            self.others.entry(word.to_vec()).or_default().entry(other.to_vec()).or_default().push(*sure);
+        for (n, (sure, other)) in rather.iter().enumerate() {
+            let doubt = Doubt { sure: *sure, first: n == 0 };
+            self.others.entry(word.to_vec()).or_default().entry(other.to_vec()).or_default().push(doubt);
         }
     }
+
+    fn times(&self, word: &[u8]) -> f32 {
+        self.words.get(word).copied().unwrap_or_default().max(1) as f32
+    }
+
+    fn doubts(&self, word: &[u8], other: &[u8]) -> &[Doubt] {
+        self.others.get(word).and_then(|others| others.get(other)).map_or(&[], |doubts| doubts)
+    }
 }
+
+/// One word or two that were meant, and how often.
+type Meant = (Vec<Vec<u8>>, f32);
 
 /// Somebody's own words and slips.
 #[derive(Clone, Debug, Default)]
@@ -42,12 +63,12 @@ pub struct Own {
     tree: Tree,
     /// How they are written, those that aren't all small.
     written: HashMap<Vec<u8>, String>,
-    slips: Vec<(Slip, u8)>,
-    /// What was meant by something typed before, and how often.
-    fixes: HashMap<Vec<u8>, Vec<(Vec<u8>, u32)>>,
+    /// What was meant by something typed before.
+    fixes: HashMap<Vec<u8>, Vec<Meant>>,
     /// Words that are right where they stand, whatever anybody says, with the one before and the one after.
     left: HashSet<[Vec<u8>; 3]>,
-    /// How much surer than usual it has to be that a word was meant instead of another, by both.
+    /// How much surer than usual it has to be that a word was meant instead of another, by both. Less than nothing for
+    /// what they do all the time.
     surer: HashMap<Vec<u8>, HashMap<Vec<u8>, f32>>,
 }
 
@@ -70,15 +91,19 @@ impl Own {
         self
     }
 
-    /// What was typed and what was meant, with how often.
-    pub fn fixes<'w>(mut self, fixes: impl IntoIterator<Item = (&'w str, &'w str, u32)>) -> Self {
-        let mut pairs = Vec::new();
+    /// What was typed and what was meant, which may be two words, with how often. From once on that is what is meant
+    /// again. Less than once is for what is only likely, and then what stands around it has a say as well.
+    pub fn fixes<'w>(mut self, fixes: impl IntoIterator<Item = (&'w str, &'w str, f32)>) -> Self {
         for (typed, meant, times) in fixes {
-            let (Some(typed), Some(meant)) = (spell(typed), spell(meant)) else { continue };
-            pairs.push(Pair { typed: typed.clone(), meant: meant.clone(), weight: times as f32 });
-            self.fixes.entry(typed).or_default().push((meant, times));
+            let meant: Option<Vec<_>> = meant.split(' ').map(spell).collect();
+            if let (Some(typed), Some(meant)) = (spell(typed), meant) {
+                let fixes = self.fixes.entry(typed).or_default();
+                match fixes.iter_mut().find(|(one, _)| *one == meant) {
+                    Some((_, all)) => *all += times,
+                    None => fixes.push((meant, times)),
+                }
+            }
         }
-        self.slips = Learner::default().learn(&pairs);
         self
     }
 
@@ -89,21 +114,43 @@ impl Own {
     }
 
     /// Texts by somebody who hardly ever takes one word for another, and texts by the one all of this is about. What
-    /// looks wrong in the first about as often as in the second isn't, and has to look worse from now on.
+    /// looks wrong in the first about as often as in the second isn't, and has to look worse from now on. What looks a
+    /// little wrong far more often in the second is what they do all the time, and is wrong.
     pub fn heard(mut self, right: &Heard, own: &Heard) -> Self {
+        let count = |doubts: &[Doubt], is: &dyn Fn(&Doubt) -> bool| doubts.iter().filter(|one| is(one)).count() as f32;
         for (word, others) in &right.others {
-            let times = [right, own].map(|heard| heard.words.get(word).copied().unwrap_or_default().max(1) as f32);
-            for (other, sure) in others {
-                let mut sure = sure.clone();
+            for (other, doubts) in others {
+                let mut sure: Vec<f32> = doubts.iter().map(|one| one.sure).filter(|sure| *sure >= 0.0).collect();
                 sure.sort_by(|a, b| b.total_cmp(a));
-                let mine = own.others.get(word).and_then(|others| others.get(other)).map_or(&[][..], |sure| sure);
+                let mine = own.doubts(word, other);
                 // The first place from the top where too many are marked that are right.
                 let too_many = sure.iter().enumerate().position(|(n, sure)| {
-                    let marked = mine.iter().filter(|one| *one >= sure).count() as f32 / times[1];
-                    (n + 1) as f32 / times[0] > OFTEN.max(marked * FALSE)
+                    let marked = count(mine, &|one| one.sure >= *sure) / own.times(word);
+                    (n + 1) as f32 / right.times(word) > OFTEN.max(marked * FALSE)
                 });
                 if let Some(at) = too_many {
                     self.surer.entry(word.clone()).or_default().insert(other.clone(), sure[at] + 0.05);
+                }
+            }
+        }
+        for (word, others) in &own.others {
+            for (other, mine) in others {
+                if self.surer(word, other) > 0.0 {
+                    continue;
+                }
+                let theirs = right.doubts(word, other);
+                let mut least = 0.0;
+                while least - LESS >= LOWEST {
+                    let here = |one: &Doubt| one.sure < least && one.sure >= least - LESS;
+                    // As many of them would be there anyway. One more, because there may just not have been one yet.
+                    let anyway = (count(theirs, &here) + 1.0) * own.times(word) / right.times(word);
+                    if anyway > FALSE * count(mine, &|one| one.first && here(one)) {
+                        break;
+                    }
+                    least -= LESS;
+                }
+                if least < 0.0 {
+                    self.surer.entry(word.clone()).or_default().insert(other.clone(), least);
                 }
             }
         }
@@ -122,11 +169,7 @@ impl Own {
         &self.tree
     }
 
-    pub(crate) fn slips(&self) -> &[(Slip, u8)] {
-        &self.slips
-    }
-
-    pub(crate) fn fixed(&self, typed: &[u8]) -> &[(Vec<u8>, u32)] {
+    pub(crate) fn fixed(&self, typed: &[u8]) -> &[Meant] {
         self.fixes.get(typed).map_or(&[], |all| all)
     }
 
@@ -162,6 +205,24 @@ mod tests {
         assert_eq!(surer(&writes(9000, &[1.0]), &writes(10, &[])), 0.0, "once in a long while is no reason");
         let only_loud = surer(&writes(1000, &[1.0; 40]), &writes(1000, &[4.0; 50]));
         assert!(only_loud > 1.0 && only_loud < 4.0, "what they do wrong is still found: {only_loud}");
+        // Everybody else has to be sure, but they do it all the time.
+        assert_eq!(surer(&writes(5000, &[-0.5; 4]), &writes(800, &[-0.5; 20])), -1.0);
+        assert_eq!(surer(&writes(5000, &[-1.5; 9]), &writes(800, &[[-0.5; 20], [-1.5; 20]].concat())), -2.0);
+        assert_eq!(surer(&writes(5000, &[-1.5; 90]), &writes(800, &[[-0.5; 20], [-1.5; 20]].concat())), -1.0);
+        assert_eq!(surer(&writes(5000, &[-0.5; 90]), &writes(800, &[-0.5; 20])), 0.0, "so does everybody");
+        assert_eq!(surer(&writes(3, &[]), &writes(800, &[-0.5; 20])), 0.0, "nobody knows what others do");
+        assert!(surer(&writes(5000, &[]), &writes(800, &[-2.5; 90])) == 0.0, "that is only how they talk");
+    }
+
+    #[test]
+    fn what_is_mixed_up_is_the_likeliest_only() {
+        let [your, youre, you] = ["your", "you're", "you"].map(|word| spell(word).unwrap());
+        let (mut right, mut own) = (Heard::default(), Heard::default());
+        (0..5000).for_each(|_| right.hears(&your, &[]));
+        (0..700).for_each(|_| own.hears(&your, &[]));
+        (0..40).for_each(|_| own.hears(&your, &[(-0.5, &youre), (-0.7, &you)]));
+        let all = Own::default().heard(&right, &own);
+        assert_eq!((all.surer(&your, &youre), all.surer(&your, &you)), (-1.0, 0.0));
     }
 
     #[test]

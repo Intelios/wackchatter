@@ -4,11 +4,11 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::OnceLock;
 
-use crate::letters::{spell, write};
+use crate::letters::{APOSTROPHE, spell, write};
 use crate::mixed::Mixed;
 use crate::near::{Beside, NUMBER, Near, OPEN, OTHER, PAUSE, STOP};
 use crate::own::{Heard, Own};
-use crate::slips::{self, Found, at_most, meant};
+use crate::slips::{self, Found, NAT, at_most, meant};
 use crate::split::{Piece, What, pieces};
 use crate::talk;
 use crate::tree::{Entry, Tree};
@@ -179,6 +179,27 @@ impl Speller<'_> {
         self.words.tree.find(letters).is_some_and(|entry| entry.marks & no == 0)
     }
 
+    /// Whether only its apostrophe keeps this from being a word that everybody knows, as in “dont” and “im”.
+    pub fn lacks_apostrophe(&self, word: &str) -> bool {
+        let letters = spell(word).unwrap_or_default();
+        (1..letters.len()).any(|at| {
+            let whole = [&letters[..at], &[APOSTROPHE], &letters[at..]].concat();
+            // Everything with an “I” of its own has a capital.
+            self.is_known(&whole) || at == 1 && write(&letters[..1]) == "i" && self.words.tree.find(&whole).is_some()
+        })
+    }
+
+    /// Whether both are one word, or the British and the American way to spell it.
+    pub fn is_same(&self, one: &str, other: &str) -> bool {
+        let british = |word: &str| {
+            let letters = spell(word).unwrap_or_default();
+            let word = write(self.words.british(&letters).unwrap_or(&letters));
+            // The British write these both ways.
+            word.replace("isation", "ization").replace("ise", "ize").replace("ising", "izing")
+        };
+        one.split(' ').map(british).eq(other.split(' ').map(british))
+    }
+
     /// How somebody writes a word of theirs that isn't all small. There is a “the” in many a name, and it stays one.
     fn theirs<'o>(&self, letters: &[u8], own: &'o Own) -> Option<&'o str> {
         own.written(letters).filter(|_| !self.is_known(letters))
@@ -189,7 +210,7 @@ impl Speller<'_> {
         let (Some(typed), Some(meant)) = (spell(typed), spell(meant)) else { return false };
         let only = Tree::from_iter([(meant.clone(), Entry { cost: 1, marks: 0, kind: 0 })]);
         let most = SLIP + SLIP_LETTER * typed.len() as u32;
-        typed != meant && !slips::meant(&[&only], self.words.slips, &[], &typed, most).is_empty()
+        typed != meant && !slips::meant(&[&only], self.words.slips, &typed, most).is_empty()
     }
 
     fn sides(&self, text: &str, pieces: &[Piece], own: &Own) -> Vec<Beside> {
@@ -219,7 +240,7 @@ impl Speller<'_> {
             Case::Capital => {
                 let most = NAME + NAME_LETTER * letters.len() as u32 + if first { FIRST } else { 0 };
                 *names.entry(letters.clone()).or_insert_with(|| {
-                    meant(&[own.tree(), &self.words.tree], self.words.slips, own.slips(), &letters, most).is_empty()
+                    meant(&[own.tree(), &self.words.tree], self.words.slips, &letters, most).is_empty()
                 })
             }
         }
@@ -317,16 +338,12 @@ impl Speller<'_> {
     fn guesses(&self, letters: &[u8], sides: [Option<Beside>; 2], named: Option<bool>, own: &Own) -> Vec<Guess> {
         let trees = [own.tree(), &self.words.tree];
         let mut all: Vec<Guess> = Vec::new();
-        for Found { letters, entry, cost, .. } in
-            meant(&trees, self.words.slips, own.slips(), letters, at_most(letters.len()))
-        {
+        for Found { letters, entry, cost, .. } in meant(&trees, self.words.slips, letters, at_most(letters.len())) {
             all.push(Guess { words: vec![(letters, entry)], cost: cost as i32 });
         }
         // Whose it is comes off, and on again.
         if let Some((before, ending)) = talk::before_ending(letters) {
-            for Found { letters, entry, cost, .. } in
-                meant(&trees, self.words.slips, own.slips(), before, at_most(before.len()))
-            {
+            for Found { letters, entry, cost, .. } in meant(&trees, self.words.slips, before, at_most(before.len())) {
                 let whole =
                     [&letters[..], &spell("'").unwrap_or_default(), &spell(ending).unwrap_or_default()].concat();
                 all.push(Guess { words: vec![(whole, entry)], cost: cost as i32 + 60 });
@@ -361,11 +378,21 @@ impl Speller<'_> {
                 guess.cost += UNLIKE;
             }
         }
-        // What was meant by it before is meant again.
+        // What was meant by it before is as likely as everything else together, once for each time.
+        let likely = |cost: i32| (-f64::from(cost) / f64::from(NAT)).exp();
+        let whole = if all.is_empty() { 1.0 } else { all.iter().map(|guess| likely(guess.cost)).sum::<f64>() };
         for (meant, times) in own.fixed(letters) {
-            let entry =
-                own.tree().find(meant).or(self.words.tree.find(meant)).unwrap_or(Entry { cost: 0, marks: 0, kind: 0 });
-            all.push(Guess { words: vec![(meant.clone(), entry)], cost: -(*times as i32) });
+            let known = all.iter().position(|guess| guess.words.iter().map(|word| &word.0).eq(meant));
+            let share = known.map_or(0.0, |n| likely(all[n].cost)) + f64::from(*times) * whole;
+            let cost = (-share.ln() * f64::from(NAT)).floor() as i32 - 1;
+            let entry = |word: &Vec<u8>| {
+                let entry = own.tree().find(word).or(self.words.tree.find(word));
+                (word.clone(), entry.unwrap_or(Entry { cost: 0, marks: 0, kind: 0 }))
+            };
+            match known {
+                Some(n) => all[n].cost = cost,
+                None => all.push(Guess { words: meant.iter().map(entry).collect(), cost }),
+            }
         }
         // Nobody is told what they typed themselves.
         all.retain(|guess| guess.words.iter().all(|(word, entry)| entry.marks & SHY == 0 && word != letters));
