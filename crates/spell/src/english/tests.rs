@@ -82,6 +82,8 @@ fn both_ways_to_spell_are_right_and_the_british_comes_first() {
 fn people_who_talk_are_let_be() {
     for text in [
         "W-what? N-no, I- I didn't... d-don't look at me like that!",
+        "Th-that is wh-what I mean, be-because I ca-can't beca-because...",
+        "I th... that is... she was go… going. Wh..what? Shoul... should I?",
         "Nooooo! Sooo good. Yesss. Pleeeease, stooop.",
         "Mhm. Hmm, ugh... Tch. Ahh, oof. Hahaha! Shhh. Pfft. Aaaargh!",
         "I'm goin' home, an' you're comin' with me. Get 'em, y'all! 'Cause I ain't stayin'.",
@@ -91,6 +93,13 @@ fn people_who_talk_are_let_be() {
     ] {
         assert_eq!(marked(text, &nobody()), [NONE; 2], "{text}");
     }
+}
+
+#[test]
+fn only_what_breaks_off_is_let_be() {
+    assert_eq!(marked("Teh... end. Adn... then definatly... recieve…", &nobody())[0].len(), 4);
+    assert_eq!(marked("It is th, and wh is it", &nobody())[0], ["th", "wh"]);
+    assert_eq!(marked("Wh-waht is thier-", &nobody())[0], ["waht", "thier"]);
 }
 
 #[test]

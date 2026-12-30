@@ -15,8 +15,10 @@ pub struct Piece {
     pub what: What,
     /// It hangs on the word before it by a hyphen.
     pub joined: bool,
-    /// Somebody was interrupted in the middle of it: a hyphen or a dash follows, and then nothing.
+    /// Somebody was interrupted in the middle of it, or can't get it out: a hyphen or a dash follows, and then nothing.
     pub cut: bool,
+    /// Dots follow, which mostly come after a whole word.
+    pub trails: bool,
     /// There is an apostrophe right before it, and right after it.
     pub tick: [bool; 2],
 }
@@ -115,7 +117,7 @@ fn push(all: &mut Vec<Piece>, at: Range<usize>, what: What) {
     let same = matches!(what, What::Stop | What::Pause)
         && all.last().is_some_and(|last| last.what == What::Stop || last.what == what && what == What::Pause);
     if !same {
-        all.push(Piece { at, what, joined: false, cut: false, tick: [false; 2] });
+        all.push(Piece { at, what, joined: false, cut: false, trails: false, tick: [false; 2] });
     }
 }
 
@@ -159,9 +161,10 @@ fn run(text: &str, from: usize, all: &mut Vec<Piece>) -> usize {
         let hyphen = matches!(next, Some('-' | '\u{2010}' | '\u{2011}'));
         let goes_on = hyphen && after.starts_with(word);
         let cut = !goes_on && (hyphen || matches!(next, Some('—' | '–')) && !after.starts_with(word));
+        let trails = next == Some('…') || here[long..].starts_with("..");
         if !inside.is_empty() {
             let tick = [before, next].map(|c| matches!(c, Some('\'' | '’')));
-            all.push(Piece { at: here_is, what, joined, cut, tick });
+            all.push(Piece { at: here_is, what, joined, cut, trails, tick });
         }
         at += long;
         if !goes_on {
@@ -313,6 +316,9 @@ mod tests {
             [false, false, false, false, true, false, false, false, true]
         );
         assert_eq!((all[5].tick, all[6].tick), ([false, true], [true, false]));
+        let text = "I th... that. Go… Wh..what? A.b, end.";
+        let trails: Vec<_> = pieces(text).into_iter().filter(|one| one.trails).map(|one| &text[one.at]).collect();
+        assert_eq!(trails, ["th", "Go", "Wh"]);
     }
 
     #[test]

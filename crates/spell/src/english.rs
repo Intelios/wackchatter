@@ -29,6 +29,10 @@ const NAME: u32 = 48;
 const NAME_LETTER: u32 = 17;
 /// At the start of a sentence every word has a capital, so that says less.
 const FIRST: u32 = 20;
+/// What the word costs at most that somebody was going to say before a hyphen, and before dots, which mostly come after
+/// a whole one.
+const BROKEN_OFF: u8 = 160;
+const TRAILS_OFF: u8 = 120;
 /// What a name costs when it was written small, and another word that has a capital in the middle of a sentence.
 const UNLIKE: i32 = 24;
 /// What the way from one word to another may cost at most to be a slip, and so much more for each letter.
@@ -228,7 +232,9 @@ impl Speller<'_> {
         }
         if let Some(entry) = self.words.tree.find(&letters) {
             let doubt = if case == Case::Small { DOUBTFUL | DOUBTFUL_SMALL } else { DOUBTFUL };
-            return entry.marks & doubt == 0 || case == Case::Capital && !first;
+            // A “th” that is doubtful all by itself is right in “th-that”.
+            let is_right = entry.marks & doubt == 0 || case == Case::Capital && !first;
+            return is_right || self.breaks_off(text, pieces, n, &letters);
         }
         if self.is_talk(text, pieces, n, &letters, own) {
             return true;
@@ -265,15 +271,24 @@ impl Speller<'_> {
     /// Whether this is right though it is in no dictionary.
     fn is_talk(&self, text: &str, pieces: &[Piece], n: usize, letters: &[u8], own: &Own) -> bool {
         let piece = &pieces[n];
-        let next = || pieces.get(n + 1).filter(|next| next.joined).and_then(|next| spell(&text[next.at.clone()]));
         talk::before_ending(letters).is_some_and(|(before, _)| self.knows(before, own))
             || talk::is_noise(letters)
             || talk::undrawn(letters).iter().any(|word| self.knows(word, own))
             || piece.tick[1] && talk::undropped(letters).is_some_and(|word| self.knows(&word, own))
             || is_short(piece, letters)
-            || piece.cut && letters.len() <= 6 && self.words.tree.walk(self.words.tree.root(), letters).is_some()
-            // W-what.
-            || letters.len() <= 3 && next().is_some_and(|next| next.starts_with(letters))
+            || self.breaks_off(text, pieces, n, letters)
+    }
+
+    /// Whether somebody stops in the middle of a word here, or can't get it out: “W-what”, “I th... that”, “wa—”.
+    fn breaks_off(&self, text: &str, pieces: &[Piece], n: usize, letters: &[u8]) -> bool {
+        let piece = &pieces[n];
+        let next = || pieces.get(n + 1).filter(|next| next.joined).and_then(|next| spell(&text[next.at.clone()]));
+        // Whether a word begins like this that is as common as that.
+        let begins =
+            |least: u8| self.words.tree.walk(self.words.tree.root(), letters).is_some_and(|node| node.least <= least);
+        piece.cut && letters.len() <= 6 && begins(BROKEN_OFF)
+            || piece.trails && letters.len() <= 5 && begins(TRAILS_OFF)
+            || next().is_some_and(|next| next.starts_with(letters))
     }
 
     /// What this may have been meant to be, the likeliest first.

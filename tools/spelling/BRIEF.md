@@ -77,7 +77,7 @@ for each slip to `answers.jsonl`:
 
 - Slip the way this person does, not in every way there is. If they never swap letters, don't either.
 - `typed` is one word, and not a real one. `form` for `from` teaches nothing here.
-- Long and hard words are worth more than short ones. Make up two to five slips for a word, and 1,000 or more in all.
+- Long and hard words are worth more than short ones. Make up two or three slips for a word, and about 500 in all.
 
 Then see which of them the speller gets wrong:
 
@@ -85,8 +85,9 @@ Then see which of them the speller gets wrong:
 cargo run --release -p wackchatter-engine --example slips -- try
 ```
 
-It knows most of them by itself, and those teach it nothing. The others are in `missed.jsonl`. Find out what they have in
-common, make up more of that kind, and try again, two or three times.
+It knows nearly all of them by itself, and those teach it nothing. The others are in `missed.jsonl`. Find out what they
+have in common, make up more of that kind, and try again, two or three times. A few hard ones are worth more than
+thousands of easy ones.
 
 ### 3. Take the test
 

@@ -43,6 +43,8 @@ const ANSWERS: &str = "answers";
 const AROUND: usize = 6;
 const SAME: usize = 12;
 const LISTED: usize = 1500;
+/// Fewer misspelled words than this don't say much.
+const FEW: usize = 30;
 
 /// A word that looks odd, with what stands around it.
 #[derive(Clone, Debug, PartialEq)]
@@ -436,7 +438,8 @@ struct Outcome<'s> {
     /// How it does by itself, and with one part after the other. Those that make it worse are left out.
     before: Score,
     scores: Vec<(Part, Score, bool)>,
-    newest: Vec<(&'s Suspect, Verdict)>,
+    /// What was said about all of them, the older ones first.
+    said: Vec<(&'s Suspect, Verdict)>,
     /// How many slips that were made up it knew by itself.
     knew: usize,
 }
@@ -445,7 +448,7 @@ struct Outcome<'s> {
 fn study<'s>(
     read: &Own,
     spelling: &Spelling,
-    suspects: &[Suspect],
+    suspects: &'s [Suspect],
     test: &'s [Suspect],
     answers: &mut Answers,
 ) -> Outcome<'s> {
@@ -478,7 +481,7 @@ fn study<'s>(
     }
     // After the test it learns from that as well.
     lesson.learn(&newest);
-    Outcome { lesson, before, scores, newest, knew }
+    Outcome { lesson, before, scores, said: [older, newest].concat(), knew }
 }
 
 fn table(outcome: &Outcome) -> String {
@@ -486,7 +489,7 @@ fn table(outcome: &Outcome) -> String {
     let rows = [
         format!("{} misspelled words: the right one comes first", all.misspelled),
         "the right one is offered".into(),
-        format!("{} words in the wrong place: found", all.misplaced),
+        format!("{} words in the wrong place: still found", all.misplaced),
         format!("{} words that are right: marked all the same", all.right),
     ];
     let counts = |score: &Score| [score.first, score.offered, score.found, score.marked];
@@ -498,6 +501,9 @@ fn table(outcome: &Outcome) -> String {
     }
     for (part, _, _) in outcome.scores.iter().filter(|(_, _, holds)| !holds) {
         text += &format!("\nWith {} it is worse, so that is left out.", part.name());
+    }
+    if all.misspelled < FEW {
+        text += "\nThat isn't many misspelled words, so one more or less may be luck.";
     }
     text
 }
@@ -535,7 +541,8 @@ fn judge(library: &Library, folder: &Path, keep: bool) -> Result<()> {
     }
 
     let mut spelling = library.spelling()?;
-    let outcome = study(&Vocabulary::read(library), &spelling, &suspects, &test, &mut answers);
+    let read = Vocabulary::read(library);
+    let outcome = study(&read, &spelling, &suspects, &test, &mut answers);
     let lesson = &outcome.lesson;
     let missed = lesson.made_up.len();
     if missed + outcome.knew > 0 {
@@ -550,8 +557,17 @@ fn judge(library: &Library, folder: &Path, keep: bool) -> Result<()> {
     }
     if tested > 0 {
         println!("\nThe newest ones, which nothing here was learned from:\n{}", table(&outcome));
-        if let Some(mac) = mac(folder, &outcome.newest) {
-            println!("\nThe Mac's own checker on the same misspelled words:\n{}", mac.trim_end());
+    }
+    // By itself it has learned from none of them, so for that they all count.
+    let own = Vocabulary::new(read, &Spelling::default()).own;
+    let all = Score::of(&outcome.said, &own);
+    if all.misspelled > 0 {
+        println!(
+            "\nAll {} misspelled words, by itself: the right one first for {}, and offered for {}.",
+            all.misspelled, all.first, all.offered
+        );
+        if let Some(mac) = mac(folder, &outcome.said) {
+            println!("The Mac's own checker on the same ones:\n{}", mac.trim_end());
         }
     }
     if keep {

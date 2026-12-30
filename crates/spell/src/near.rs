@@ -145,6 +145,11 @@ pub struct Near<'a> {
     pairs: Table<'a>,
 }
 
+/// How much it says at most that two words are seen together all the time, and that they never were. More makes the
+/// right word lose against one that only fits better, most of all where people write as they talk.
+const FRIENDS: i32 = 60;
+const STRANGERS: i32 = -20;
+
 impl<'a> Near<'a> {
     /// Reads what [`Near::pack`] wrote. Without that, nothing is known to go together.
     pub fn read(bytes: &'a [u8]) -> Self {
@@ -160,14 +165,16 @@ impl<'a> Near<'a> {
     }
 
     /// How well two words go together, in twelfths of a nat: how much likelier one is next to the other than anywhere.
+    /// Nobody writes only what somebody wrote before, so it says little that two were never seen together, and even the
+    /// best of friends don't prove a word all by themselves.
     pub fn together(self, one: Beside, next: Beside) -> i32 {
         if one == OPEN || next == OPEN {
             return 0;
         }
         match self.pairs.get(key(0, &[one.word, next.word])) {
-            Some(value) => (i32::from(value) - CHANCE) * STEP,
+            Some(value) => ((i32::from(value) - CHANCE) * STEP).min(FRIENDS),
             None if self.kinds.is_empty() => 0,
-            None => self.unseen(one, next),
+            None => self.unseen(one, next).max(STRANGERS),
         }
     }
 
@@ -214,10 +221,11 @@ mod tests {
         let near = Near::read(&bytes);
         assert_eq!(near.together(word("rare", 120, 5), word("occasion", 130, 6)), 48);
         assert_eq!(near.together(word("rare", 120, 5), word("lamp", 130, 6)), 20);
-        assert!(
-            near.together(word("the", 40, 5), word("of", 50, 6)) < -60,
-            "both are so common that it would have been seen"
-        );
+        let both = [word("the", 40, 5), word("of", 50, 6)];
+        assert!(near.unseen(both[0], both[1]) < -60, "both are so common that it would have been seen");
+        assert_eq!(near.together(both[0], both[1]), STRANGERS, "that is no proof");
+        let friends = Near::pack(&kinds, &[(pair, stored(100.0))]);
+        assert_eq!(Near::read(&friends).together(word("rare", 120, 5), word("occasion", 130, 6)), FRIENDS);
         assert_eq!(Near::read(&[]).together(word("the", 40, 5), word("of", 50, 6)), 0);
         assert_eq!([near.together(word("the", 40, 5), OPEN), near.together(OPEN, STOP)], [0, 0]);
     }
