@@ -16,6 +16,7 @@ use crate::cocreator::ask;
 use crate::controls::{FIELD, QUICK, field, labelled, lines, plain, refill, select, switch};
 use crate::icons::{self, icon};
 use crate::popup::{self, Popup, sheet};
+use crate::spelling::spelled;
 use crate::theme::{Theme, body, display, mono};
 
 /// Between what opens and the button it came from.
@@ -216,24 +217,22 @@ impl App {
 
 /// Draws what is open, with what lies under it and over it.
 pub fn open(app: &App, [width, tall]: [f32; 2]) -> Vec<El> {
-    let theme = &app.look.theme;
-    let state = &app.line.sheet;
     let (sheet, button) = match (&app.popup, &app.view.chat) {
         (Some(Popup::Commands), Some(_)) => (pick(app, false), COMMANDS),
         (Some(Popup::CreatorCommands), None) => (pick(app, true), ask::COMMANDS),
         (Some(Popup::EditCommands), Some(_)) => {
             let width = (0.3 * width).clamp(340.0, 460.0);
-            (editor(state, &app.view.desk.commands, &OF_COMMANDS, width, tall, None, theme), COMMANDS)
+            (editor(app, &app.view.desk.commands, &OF_COMMANDS, [width, tall], None), COMMANDS)
         }
         (Some(Popup::EditCreatorCommands), None) => {
             let width = (0.3 * width).clamp(340.0, 460.0);
             let commands = &app.view.desk.workshop.commands;
-            (editor(state, commands, &FOR_CREATORS, width, tall, None, theme), ask::COMMANDS)
+            (editor(app, commands, &FOR_CREATORS, [width, tall], None), ask::COMMANDS)
         }
         (Some(Popup::Guides), Some(chat)) => {
             let width = (0.32 * width).clamp(360.0, 480.0);
             let settings = settings(app);
-            (editor(state, &chat.guides, &OF_GUIDES, width, tall, Some(settings), theme), GUIDES)
+            (editor(app, &chat.guides, &OF_GUIDES, [width, tall], Some(settings)), GUIDES)
         }
         _ => return Vec::new(),
     };
@@ -328,15 +327,8 @@ const SECTION: f32 = 12.0;
 const BETWEEN: f32 = 8.0;
 
 /// A list of short texts, to write more of and to change.
-fn editor(
-    state: &Sheet,
-    snippets: &[Snippet],
-    words: &'static Words,
-    width: f32,
-    tall: f32,
-    more: Option<El>,
-    theme: &Theme,
-) -> El {
+fn editor(app: &App, snippets: &[Snippet], words: &'static Words, [width, tall]: [f32; 2], more: Option<El>) -> El {
+    let (theme, state) = (&app.look.theme, &app.line.sheet);
     let guides = more.is_some();
     let about = text(words.about).font(body(12.5, 400.0)).color(theme.faint).wrap().mt(4.0);
     let title = TextStyle { tracking: -0.17, line_height: 22.1, ..display(17.0, 700.0) };
@@ -349,7 +341,7 @@ fn editor(
     } else {
         let cards = snippets.iter().filter_map(|snippet| {
             let card = state.cards.iter().find(|card| card.id == snippet.id)?;
-            Some(one(card, snippet, state.armed.as_deref() == Some(&*snippet.id), words, guides, theme))
+            Some(one(app, card, snippet, state.armed.as_deref() == Some(&*snippet.id), words, guides))
         });
         col().w_full().gap(8.0).children(cards)
     };
@@ -373,7 +365,8 @@ fn editor(
 }
 
 /// One of them.
-fn one(card: &Card, snippet: &Snippet, armed: bool, words: &Words, guides: bool, theme: &Theme) -> El {
+fn one(app: &App, card: &Card, snippet: &Snippet, armed: bool, words: &Words, guides: bool) -> El {
+    let theme = &app.look.theme;
     let [name_key, text_key] = fields(&card.id);
     let id = || card.id.clone();
     let on = snippet.on;
@@ -397,15 +390,21 @@ fn one(card: &Card, snippet: &Snippet, armed: bool, words: &Words, guides: bool,
         });
     let (edits, changes) = (id(), id());
     let called = if snippet.name.is_empty() { if guides { "Guide" } else { "Command" } } else { &snippet.name };
-    let written = lines(field(&card.text, text_key, FIELD, words.text, theme), FIELD, 3.0, theme)
-        .label(format!("{called} text"))
-        .on_edit_opt(move |app: &mut App| app.line.sheet.card(&edits).map(|card| &mut card.text))
-        .on_input_change(move |app: &mut App, _: &mut Tx| {
-            let text = app.line.sheet.card(&changes).map(|card| card.text.text.clone());
-            if let Some(text) = text {
-                app.change(Edit::Text { id: changes.clone(), text });
-            }
-        });
+    let written = field(&card.text, text_key.clone(), FIELD, words.text, theme).label(format!("{called} text"));
+    let typed = move |app: &mut App, _: &mut Tx| {
+        let text = app.line.sheet.card(&changes).map(|card| card.text.text.clone());
+        if let Some(text) = text {
+            app.change(Edit::Text { id: changes.clone(), text });
+        }
+    };
+    let written = spelled(
+        lines(written, FIELD, 3.0),
+        app,
+        text_key,
+        &card.text,
+        move |app| app.line.sheet.card(&edits).map(|card| &mut card.text),
+        typed,
+    );
     col()
         .key(format!("card {}", card.id))
         .w_full()
@@ -493,16 +492,14 @@ fn settings(app: &App) -> El {
 
 fn unfold(app: &App, form: &Form) -> El {
     let theme = &app.look.theme;
-    let template = lines(field(&form.template, TEMPLATE, FIELD, "", theme), FIELD, 3.0, theme)
+    let template = lines(field(&form.template, TEMPLATE, FIELD, "", theme), FIELD, 3.0)
         .label_static("Guidance template")
         .spans(inked(&form.template.text, &Voice::Plain, None, theme))
-        .on_edit_opt(|app: &mut App| app.form().map(|form| &mut form.template))
         .on_input_key(|app: &mut App, event: &KeyEvent, tx: &mut Tx| {
             let mut done = false;
             app.guided(|form| done = form.offers.key(&mut form.template, false, event, tx));
             done
         })
-        .on_input_change(|app: &mut App, _: &mut Tx| app.guided(|form| form.offers.typed()))
         .on_input_selection(|app: &mut App, _: &mut Tx| {
             if let Some(form) = app.form() {
                 form.offers.moved();
@@ -513,6 +510,9 @@ fn unfold(app: &App, form: &Form) -> El {
                 form.focused = focused;
             }
         });
+    let typed = |app: &mut App, _: &mut Tx| app.guided(|form| form.offers.typed());
+    let template =
+        spelled(template, app, TEMPLATE, &form.template, |app| app.form().map(|form| &mut form.template), typed);
     let about = "{{input}} is replaced with what you typed. Type {{ for the rest of the macros.";
     let depth = |whose: Whose, label: &'static str, about: &'static str| {
         let number = field(&form.depths[whose as usize], label, FIELD, "", theme)

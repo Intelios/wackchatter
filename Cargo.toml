@@ -1,9 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["crates/story", "crates/library", "crates/engine", "crates/app"]
+members = ["crates/spell", "crates/story", "crates/library", "crates/engine", "crates/app"]
 
 [workspace.package]
-version = "4.0.0-dev"
+version = "4.1.0"
 edition = "2024"
 rust-version = "1.99"
 authors = ["Intelios"]
@@ -12,6 +12,7 @@ repository = "https://github.com/Intelios/WackChatter"
 publish = false
 
 [workspace.dependencies]
+wackspell = { path = "crates/spell" }
 wackchatter-story = { path = "crates/story" }
 wackchatter-library = { path = "crates/library" }
 wackchatter-engine = { path = "crates/engine" }
@@ -21,10 +22,10 @@ wackcore = { git = "https://github.com/Intelios/WackCore", rev = "e5ab14e8e61af2
 
 # Rune is pre-release: one pinned revision, bumped on purpose and never by accident (AGENTS.md).
 # Of the kit, the scroll bar, the slider without its looks, and the list whose rows can be dragged.
-rune = { git = "https://github.com/anomalyco/rune", rev = "5618a90010b125de8b89002e1715d77157464d11", features = ["woff2", "native-file-dialog"] }
+rune = { git = "https://github.com/anomalyco/rune", rev = "fbcf2e9d4fd99d3c7bbe2f68c279b703e91f33f1", features = ["woff2", "native-file-dialog"] }
 # Rune's picture decoders on their own, which the engine uses without the rest.
-rune-image = { git = "https://github.com/anomalyco/rune", rev = "5618a90010b125de8b89002e1715d77157464d11", default-features = false, features = ["png", "jpeg", "webp", "gif", "icc"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "5618a90010b125de8b89002e1715d77157464d11", default-features = false, features = ["sortable"] }
+rune-image = { git = "https://github.com/anomalyco/rune", rev = "fbcf2e9d4fd99d3c7bbe2f68c279b703e91f33f1", default-features = false, features = ["png", "jpeg", "webp", "gif", "icc"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "fbcf2e9d4fd99d3c7bbe2f68c279b703e91f33f1", default-features = false, features = ["sortable"] }
 
 # `preserve_order` is what lets a card, preset or book keep the keys we don't know, in the order
 # its author wrote them.
@@ -61,6 +62,10 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 2
 debug = false
+
+# Neither does the speller, which looks at every word there is.
+[profile.dev.package.wackspell]
+opt-level = 2
 
 [profile.test]
 opt-level = 2

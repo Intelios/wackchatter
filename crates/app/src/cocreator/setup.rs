@@ -380,12 +380,11 @@ fn writes(app: &App, of: Of, stands: &str, told: Option<&Told>, tallest: f32) ->
         _ => "What it should know about how you like things written",
     };
     // The frame stays where it is while the words in it scroll.
-    let field = lines(field(edit, of.key(), FIELD, hint, theme), FIELD, 4.0, theme)
+    let field = lines(field(edit, of.key(), FIELD, hint, theme), FIELD, 4.0)
         .label_static(of.key())
         .fill(Color::TRANSPARENT)
         .border(0.0, Color::TRANSPARENT)
         .no_focus_ring()
-        .spellcheck(false)
         .on_edit(move |app: &mut App| &mut app.cocreator.setup.texts[of as usize]);
     let field = scrolls(col().key(format!("scrolls {}", of.key())).w_full().max_h(tallest).child(field), theme);
     let field = col().w_full().radius(12.0).fill(theme.raised).border(1.0, theme.line).clip_rounded(12.0).child(field);

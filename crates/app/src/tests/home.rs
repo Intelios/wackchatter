@@ -216,15 +216,26 @@ fn a_chat_is_left_for_home_when_it_is_closed_or_deleted() {
 fn a_right_click_on_somebody_offers_more() {
     let mut real = at_home();
     let second = real.line()[1].clone();
-    assert_eq!(real.secondary("in front"), ["continue", "new", "about", "delete"]);
-    real.picks("about");
+    let offers = real.secondary("in front");
+    assert_eq!(offers[..3], ["Continue", "New chat", "About"]);
+    assert!(offers.len() == 4 && offers[3].starts_with("Delete the chat ("), "{offers:?}");
+    real.picks("About");
     real.draw(60);
     assert_eq!(real.window.state.margin.tool, Some(Tool::Characters));
     real.window.update(|app, tx| app.open_tool(None, tx));
     real.draw(60);
 
-    real.secondary(&format!("guest {second}"));
-    real.picks("delete");
+    // Whoever it is about stands open, though the pointer is in the menu.
+    let wide = |real: &Real| real.rect(&format!("guest {second}"))[2];
+    real.draw(60);
+    let shut = wide(&real);
+    let offers = real.secondary(&format!("guest {second}"));
+    let [left, top, ..] = real.offer(&offers[3]);
+    real.window.pointer_move(left + 20.0, top + 10.0);
+    real.draw(60);
+    assert!(wide(&real) > shut + 50.0, "{shut} and {}", wide(&real));
+    real.picks(&offers[3]);
+    real.picks("Click again to delete");
     real.until(|app| app.view.chats.len() == 8);
     real.draw(60);
     // Their chat is in the bin, and they are somebody nobody has met again.
@@ -232,7 +243,7 @@ fn a_right_click_on_somebody_offers_more() {
     assert!(real.says("Chat deleted") && line.iter().position(|card| *card == second) > Some(6), "{line:?}");
 
     real.secondary("in front");
-    real.picks("new");
+    real.picks("New chat");
     // The chat is on screen first, and in the list a moment later.
     real.until(|app| app.view.chat.is_some() && app.view.chats.len() == 9);
 }

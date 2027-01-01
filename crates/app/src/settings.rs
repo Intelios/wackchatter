@@ -87,6 +87,7 @@ pub enum Place {
     Dim,
     Effect,
     Speech,
+    Spelling,
     Regex,
     HiddenTags,
     Backup,
@@ -103,7 +104,7 @@ impl Place {
         match self {
             Self::NewConnection | Self::Connection(_) => Chapter::Connections,
             Self::Streaming | Self::Background | Self::Blur | Self::Dim | Self::Effect | Self::Speech => Chapter::Look,
-            Self::Regex | Self::HiddenTags => Chapter::Text,
+            Self::Spelling | Self::Regex | Self::HiddenTags => Chapter::Text,
             Self::Backup | Self::Bin | Self::Folder | Self::Origin => Chapter::Library,
             Self::Counter | Self::Usage | Self::Version => Chapter::Hood,
         }
@@ -116,13 +117,18 @@ impl Place {
 }
 
 /// What can be looked for besides the connections, and more words each of them answers to.
-const PLACES: [(Place, &str, &str); 15] = [
+const PLACES: [(Place, &str, &str); 16] = [
     (Place::Streaming, "Streaming", "stream reveal replies whole finished written words"),
     (Place::Background, "Background", "image wallpaper upload picture"),
     (Place::Blur, "Blur", "background"),
     (Place::Dim, "Dim", "background dark"),
     (Place::Effect, "Background effect", "rain snow petals leaves fireflies embers dust particles animated"),
     (Place::Speech, "Dialogue colour", "quotes color speech"),
+    (
+        Place::Spelling,
+        "Spelling",
+        "spell check misspelled words typos mistakes red amber line dictionary learned forget",
+    ),
     (Place::Regex, "Regex scripts", "find replace"),
     (Place::HiddenTags, "Hidden tags", "cards"),
     (Place::Backup, "Back up the library", "backup zip export"),

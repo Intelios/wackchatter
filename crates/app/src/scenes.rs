@@ -12,7 +12,7 @@ use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 use jiff::Timestamp;
-use rune::Tx;
+use rune::{PopupItem, PopupMenu, Tx};
 use wackchatter_engine::cocreator::Kind as Making;
 use wackchatter_engine::inspect::{Block, Change, Gone, Inspection, Line, Look, Mark, Outcome, Sheet, Sign, Source};
 use wackchatter_engine::memory::{Recap, Remembering};
@@ -23,7 +23,7 @@ use wackchatter_engine::session::sample as sessions;
 use wackchatter_engine::{
     Act, Amend, Arrange, Beginning, Cached, ChatLine, Command, Cut, Effect, Engine, Folders, Hang, Leaf, Live, Offer,
     Older, Picked, Pictures, Prompt, Reasoning, Recast, Row, Safe, Shelve, Sketching, Stage, State, Tome, Transcript,
-    Tune, View,
+    Tune, View, Vocabulary,
 };
 use wackchatter_library::{Binned, Job, Library, Parcel, Spot, Verdict, sample};
 use wackchatter_story::card::work::Section;
@@ -45,11 +45,23 @@ use crate::chat::Part;
 use crate::find::Area;
 use crate::home;
 use crate::margin::Tool;
+use crate::menu::{ADD_WORD, GUESS};
 use crate::personas::Page;
 use crate::popup::{Pane, Popup};
 use crate::settings::{Chapter, background_cut};
 
 pub type Scene = (&'static str, fn(&mut App));
+
+/// What is offered for a word that is misspelled.
+fn misspelled() -> PopupMenu {
+    let guesses = ["occasion", "occasions", "occasional"].into_iter().enumerate();
+    PopupMenu::new()
+        .items(guesses.map(|(n, guess)| PopupItem::new(format!("{GUESS}{n}"), guess)))
+        .separator()
+        .item(PopupItem::new(ADD_WORD, "Add to dictionary"))
+        .separator()
+        .items([("cut", "Cut"), ("copy", "Copy"), ("paste", "Paste")].map(|(id, name)| PopupItem::new(id, name)))
+}
 
 pub const SCENES: &[Scene] = &[
     ("chat", |app| app.show(read(sample::LAMP_ROOM, false))),
@@ -57,6 +69,35 @@ pub const SCENES: &[Scene] = &[
         app.show(read(sample::LAMP_ROOM, false));
         let rows = app.view.chat.iter().flat_map(|chat| chat.rows.iter());
         app.unfolded = rows.filter(|row| row.reasoning.is_some()).map(|row| row.id.clone()).collect();
+    }),
+    ("menu", |app| {
+        app.show(read(sample::LAMP_ROOM, false));
+        app.show_message_menu("lamp-16", [640.0, 420.0]);
+    }),
+    ("menu in the list", |app| {
+        app.margin.tool = Some(Tool::Characters);
+        meet(app, sample::FORM);
+        app.show_person_menu("Mira Vale.png", [200.0, 610.0]);
+    }),
+    ("menu at an older message", |app| {
+        app.show(read(sample::LAMP_ROOM, false));
+        app.show_message_menu("lamp-15", [640.0, 420.0]);
+    }),
+    ("menu at the bottom", |app| {
+        app.show(read(sample::LAMP_ROOM, false));
+        app.show_message_menu("lamp-16", [640.0, 700.0]);
+    }),
+    ("menu on a word", |app| {
+        app.show(read(sample::LAMP_ROOM, false));
+        app.menu.show([640.0, 420.0], misspelled());
+    }),
+    ("menu on a word at the bottom", |app| {
+        app.show(read(sample::LAMP_ROOM, false));
+        app.menu.show([640.0, 800.0], misspelled());
+    }),
+    ("misspelled", |app| {
+        app.show(read(sample::LAMP_ROOM, false));
+        app.line.begin("On ocasion {{char}} and Orsolya definately loose there way, but its *teh* lamp that maters.");
     }),
     ("chats", |app| {
         app.show(read(sample::LAMP_ROOM, false));
@@ -385,6 +426,7 @@ pub const SCENES: &[Scene] = &[
     }),
     ("studio, identity", |app| crafting::section(app, Section::Identity)),
     ("studio, definition", |app| crafting::section(app, Section::Definition)),
+    ("studio, misspelled", crafting::misspelled),
     ("studio, greetings", |app| crafting::section(app, Section::Greetings)),
     ("studio, another greeting", crafting::greeting),
     ("studio, reading", crafting::reading),
@@ -872,7 +914,11 @@ fn written(app: &mut App, script: Option<&str>) {
     let sample = "<status>Wet through.</status> The door stands open.";
     let tried = script.map(|id| Command::Script(Amend::Try(Some((id.into(), sample.into())))));
     app.margin.tool = Some(Tool::Settings);
-    app.show(read_after(sample::LAMP_ROOM, false, [hidden].into_iter().chain(tried)));
+    let mut view = read_after(sample::LAMP_ROOM, false, [hidden].into_iter().chain(tried));
+    let words = ["smol", "gloomwisp"].map(Into::into).into();
+    let known = Vocabulary { words, learned: 12, made_up: 1140, ..Vocabulary::default() };
+    view.vocabulary = Some(Arc::new(known));
+    app.show(view);
     app.open_chapter(Chapter::Text, &mut Tx::default());
     if let Some(id) = script {
         app.turn_script(id);
@@ -1143,6 +1189,7 @@ fn read_from(
         && view.inspection.is_some()
         && view.heard >= told
         && view.bench.weight.as_ref().is_some_and(|weight| weight.chat)
+        && view.vocabulary.is_some()
         && view.chat.as_ref().is_some_and(|open| *open.chat == *chat))
     {
         woken.recv_timeout(Duration::from_secs(30)).expect("the engine went quiet");

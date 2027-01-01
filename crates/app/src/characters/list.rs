@@ -1,7 +1,7 @@
 //! The list: everybody on a strip cut out of their portrait, in the folder their card is in.
 
 use std::borrow::Cow;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::f32::consts::FRAC_PI_2;
 use std::rc::Rc;
@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use rune::{
     Align, Anim, Color, Current, Cursor, Curve, El, FileDialogOptions, GrowthSpec, Icon, Key, KeyEvent, Live,
-    LiveRegion, PayloadHover, PayloadHoverPhase, Shadow, Side, SurfaceFit, TextEdit, TextStyle, Tx, col, el, oklcha,
-    row, text, text_input,
+    LiveRegion, PayloadHover, PayloadHoverPhase, PointerPress, PopupItem, PopupMenu, Shadow, Side, SurfaceFit,
+    TextEdit, TextStyle, Tx, col, el, oklcha, row, text, text_input,
 };
 use wackchatter_engine::{Arrange, CROP, Cabinet, Cut, Person};
 
@@ -23,6 +23,7 @@ use crate::faces::tile;
 use crate::icons::{self, icon};
 use crate::island::Notice;
 use crate::margin::Tool;
+use crate::menu::quick;
 use crate::popup::{Popup, beside, shadow};
 use crate::theme::{LEADING, SETTLE, Theme, body, display, mono};
 
@@ -62,10 +63,12 @@ pub struct List {
     /// What they were made of.
     from: Option<From>,
     /// How far down it is scrolled.
-    down: Rc<Cell<f32>>,
+    down: f32,
     naming: Option<Naming>,
     /// Another press removes the folder whose menu is open.
     sure: bool,
+    /// The card the menu that is open is about.
+    asked: Option<Arc<str>>,
     /// The card that is being dragged, and the folder it is over. The top has no name.
     carried: Option<Arc<str>>,
     over: Option<Arc<str>>,
@@ -118,13 +121,13 @@ impl List {
     }
 
     /// It begins at the top the next time.
-    pub fn forget_place(&self) {
-        self.down.set(0.0);
+    pub fn forget_place(&mut self) {
+        self.down = 0.0;
     }
 
     /// Scrolls to where it was left.
     pub fn go_back(&self, tx: &mut Tx) {
-        tx.scroll_to_instant(LIST, 0.0, self.down.get());
+        tx.scroll_to_instant(LIST, 0.0, self.down);
     }
 
     fn has(&self, folder: &str) -> bool {
@@ -138,6 +141,18 @@ impl List {
 }
 
 impl App {
+    /// Read the outgoing list before the card or another tool takes its place.
+    pub fn remember_characters(&self, tx: &mut Tx) {
+        if self.margin.tool == Some(Tool::Characters) && self.characters.page.is_none() {
+            tx.read_scroll_offset(LIST, |app: &mut App, at, tx| {
+                if let Some(at) = at {
+                    app.characters.list.down = at.offset[1];
+                }
+                tx.live_only();
+            });
+        }
+    }
+
     /// Puts everybody in their places, if anything about them is another way than it was.
     pub fn lay_out_characters(&mut self) {
         if self.margin.tool != Some(Tool::Characters) {
@@ -362,8 +377,7 @@ fn everybody(app: &App) -> El {
             Line::Person { .. } => PERSON,
         })
         .virtual_row_heights_version(state.laid);
-    let down = Rc::clone(&state.down);
-    scrolls(place.pb(12.0).child(all), theme).on_scroll_offset(move |at| down.set(at.offset[1]))
+    scrolls(place.pb(12.0).child(all), theme)
 }
 
 /// Lets a card be dropped here to go into this folder.
@@ -578,7 +592,57 @@ fn person(app: &App, who: &Arc<Person>, depth: usize) -> El {
         whole
     };
     let whole = if state.carried.as_ref() == Some(&who.card) { whole.opacity(0.4) } else { whole };
-    col().w_full().pl(DEEPER * depth as f32).child(carries(whole))
+    // The pointer is in the menu then, and it is still to be seen whom that is about.
+    let asked = state.asked.as_ref() == Some(&who.card);
+    let whole = if asked { whole.border(1.0, theme.line_strong) } else { whole };
+    col().w_full().pl(DEEPER * depth as f32).child(offers(carries(whole), who))
+}
+
+const NEW: &str = "new";
+const STUDIO: &str = "studio";
+const DUPLICATE: &str = "duplicate";
+const EXPORT: &str = "export";
+const DELETE: &str = "delete";
+
+/// What can be done with somebody's card.
+fn menu() -> PopupMenu {
+    PopupMenu::new()
+        .item(quick(NEW, "New chat"))
+        .item(quick(STUDIO, "Studio"))
+        .item(quick(DUPLICATE, "Duplicate"))
+        .item(quick(EXPORT, "Export"))
+        .separator()
+        .item(PopupItem::new(DELETE, "Delete character").destructive(true))
+}
+
+#[cfg(any(debug_assertions, test))]
+impl App {
+    /// Opens it for somebody, as a right click on them does.
+    pub fn show_person_menu(&mut self, card: &str, at: [f32; 2]) {
+        self.characters.list.asked = Some(card.into());
+        self.menu.show(at, menu());
+    }
+}
+
+/// What a right click on somebody offers.
+fn offers(whole: El, who: &Arc<Person>) -> El {
+    let who = Arc::clone(who);
+    whole.on_secondary_press(move |app: &mut App, at: PointerPress, tx: &mut Tx| {
+        app.characters.list.asked = Some(Arc::clone(&who.card));
+        let who = Arc::clone(&who);
+        tx.popup_menu(menu(), at, move |app: &mut App, picked, tx: &mut Tx| {
+            app.characters.list.asked = None;
+            let card = who.card.to_string();
+            match picked {
+                Some(NEW) => app.start_with(&card, tx),
+                Some(STUDIO) => app.come_to_studio(Some(card), tx),
+                Some(DUPLICATE) => app.duplicate_card(card),
+                Some(EXPORT) => app.export_craft(&card, &who.who.name, "png", tx),
+                Some(DELETE) => app.delete_person(&who),
+                _ => {}
+            }
+        });
+    })
 }
 
 /// Lets somebody be dragged into another folder.

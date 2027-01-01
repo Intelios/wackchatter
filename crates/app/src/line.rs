@@ -32,6 +32,7 @@ use crate::controls::{QUICK, words};
 use crate::icons::{self, icon};
 use crate::margin::{BESIDE, Tool, column};
 use crate::popup::{self, Popup};
+use crate::spelling::spelled;
 use crate::theme::{GLIDE, Theme, body};
 
 /// Room above the composer and below.
@@ -508,18 +509,10 @@ fn writing(app: &App, chat: &Transcript, tallest: f32) -> El {
         .placeholder(placeholder, theme.faint)
         .caret(theme.me, theme.selection)
         .spans(inked(&shown.text, &Voice::One(theme.me), Some(theme.accent), theme))
-        .spellcheck(theme.spells)
         .no_focus_ring()
         .label_static("Your message")
-        .read_only(chat.live.is_some())
-        .on_edit(|app: &mut App| app.line.field_mut())
         .on_submit(|app: &mut App, tx: &mut Tx| app.submit(tx))
         .on_input_key(|app: &mut App, event: &KeyEvent, tx: &mut Tx| app.line_key(event, tx))
-        .on_input_change(|app: &mut App, tx: &mut Tx| {
-            app.line.light.kick(tx.clock());
-            app.line.offers.typed();
-            app.line.trouble = None;
-        })
         .on_input_selection(|app: &mut App, _: &mut Tx| app.line.offers.moved())
         .on_focus_change(|app: &mut App, focused: bool, _: &mut Tx| {
             app.line.focused = focused;
@@ -527,6 +520,17 @@ fn writing(app: &App, chat: &Transcript, tallest: f32) -> El {
                 app.line.offers.shut();
             }
         });
+    let writing = if chat.live.is_some() {
+        // Nobody writes while a model does.
+        writing.read_only(true).on_edit(|app: &mut App| app.line.field_mut())
+    } else {
+        let typed = |app: &mut App, tx: &mut Tx| {
+            app.line.light.kick(tx.clock());
+            app.line.offers.typed();
+            app.line.trouble = None;
+        };
+        spelled(writing, app, field(&chat.chat), shown, |app| Some(app.line.field_mut()), typed)
+    };
     let writing = if chat.blocked.is_some() { writing.disabled(true) } else { writing };
     // Beside a tool there may be room for a word or two, and the hint doesn't get a line for each.
     let writing = if shown.text.is_empty() { writing.max_h(WRITING.line_height + 12.0) } else { writing };

@@ -366,6 +366,7 @@ impl Service {
         };
         let id = open.chat.say(Random::new().uuid(), name, sender, text, &js::date(now()));
         open.trouble = None;
+        self.overhear(text, true);
         self.changed(at, [id]);
     }
 
@@ -632,6 +633,7 @@ impl Service {
         }
         open.trouble = settled.trouble.map(Into::into);
         self.inspector.end(&writing.id, settled.reply.extra.get("trace"), open.trouble.as_ref());
+        let said = writing.place.as_ref().map(|_| settled.reply.text.clone()).unwrap_or_default();
         let changed = match &writing.place {
             Some(place) => open.chat.put(place, settled.reply),
             None => {
@@ -644,6 +646,7 @@ impl Service {
         };
         open.hear();
         open.arrange();
+        self.overhear(&said, false);
         self.changed(at, changed);
         self.open[at].unseen = !self.is_current(at);
         self.show();

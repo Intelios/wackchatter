@@ -14,12 +14,14 @@ mod line;
 mod links;
 mod lorebooks;
 mod memory;
+mod menu;
 mod models;
 mod personas;
 mod preset;
 mod reader;
 mod replies;
 mod settings;
+mod spelling;
 mod studio;
 mod window;
 
@@ -42,7 +44,8 @@ fn window(scene: &str, size: (f32, f32)) -> Runtime<App> {
     let (_, make) = SCENES.iter().find(|(name, _)| *name == scene).expect("a scene");
     let mut app = App::new();
     make(&mut app);
-    let mut window = crate::spec().with_init(move || app).headless_runtime(size, Env::new(true, 2.0));
+    let window = crate::wired(crate::spec().with_init(move || app));
+    let mut window = window.headless_runtime(size, Env::new(true, 2.0));
     for _ in 0..90 {
         window.frame(FRAME);
     }
@@ -205,7 +208,9 @@ fn copying_across_messages_says_who_spoke() {
     window.frame(FRAME);
     assert_eq!(copied(&mut window), BOTH);
 
-    // Out of one message, only the words.
+    // Out of one message, only the words. A drag that starts inside an existing selection drags it out, so clear first.
+    window.update(|_, tx| tx.clear_text_selection());
+    window.frame(FRAME);
     select(&mut window, answer, answer);
     assert_eq!(copied(&mut window), "\"Polite,\" Mira repeats, trying it out. \"It wiped its feet.\"");
 }

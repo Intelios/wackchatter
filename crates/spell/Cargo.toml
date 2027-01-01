@@ -1,0 +1,13 @@
+[package]
+name = "wackspell"
+description = "Finds what is misspelled in English, and what somebody meant. No files, network or window, and nothing of WackChatter in it."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

@@ -2,7 +2,7 @@
 
 use rune::Key;
 use serde_json::json;
-use wackchatter_library::sample::LAMP_ROOM;
+use wackchatter_library::sample::{self, LAMP_ROOM};
 
 use super::replies::Real;
 use crate::app::App;
@@ -93,6 +93,56 @@ fn everybody_is_in_their_folder() {
     real.click("Chat with Orsolya Reed");
     real.until_chat(|chat| *chat.card == *"Orsolya Reed.png");
     assert!(real.window.state.margin.tool.is_some(), "the list stays");
+}
+
+#[test]
+fn back_from_a_card_keeps_the_list_in_place() {
+    let mut real = Real::prepared(LAMP_ROOM, &json!({}), (1280.0, 670.0), |root| sample::village(root).unwrap());
+    real.open(Tool::Characters);
+    real.draw(60);
+    let button = "About Dagny Holt";
+    let top = real.middle(button);
+    real.window.wheel(180.0, 350.0, -250.0);
+    real.draw(60);
+    let here = real.middle(button);
+    assert!(here[1] < top[1] - 100.0, "{top:?} to {here:?}");
+    for escape in [false, true] {
+        real.press_at(here[0], here[1]);
+        real.until(|app| app.view.sheet.is_some());
+        real.draw(60);
+        if escape {
+            real.key(Key::Escape, false);
+        } else {
+            let [x, y] = real.middle("All characters");
+            real.press_at(x, y);
+        }
+        real.draw(60);
+        assert_eq!(real.middle(button), here);
+    }
+
+    real.window.wheel(180.0, 350.0, 60.0);
+    real.draw(60);
+    let here = real.middle(button);
+    real.click("Close Characters");
+    real.draw(60);
+    real.open(Tool::Characters);
+    real.draw(60);
+    assert_eq!(real.middle(button), here);
+
+    // Editing the card in Studio temporarily closes the chat and its panel.
+    real.press_at(here[0], here[1]);
+    real.until(|app| app.view.sheet.is_some());
+    real.draw(60);
+    real.window.wheel(180.0, 350.0, -1e8);
+    real.draw(60);
+    real.click("Open in Studio");
+    real.until(|app| app.crafted().is_some());
+    real.draw(60);
+    real.button("Back to chat");
+    real.until_chat(|chat| *chat.chat == *LAMP_ROOM);
+    real.open(Tool::Characters);
+    real.draw(60);
+    assert_eq!(real.middle(button), here);
 }
 
 #[test]

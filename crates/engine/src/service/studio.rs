@@ -39,7 +39,8 @@ pub enum Craft {
     Look(bool),
     /// Work on this card, or put it away. What isn't saved of it waits until it is opened again.
     Open(Option<String>),
-    /// Make a new one, and work on that. So do the next two.
+    /// Make a new one, and work on that. So do the next two, but for somebody who duplicates a card from another place
+    /// than here: they stay where they are.
     New,
     Import {
         files: Vec<PathBuf>,
@@ -240,7 +241,13 @@ impl Service {
             Craft::Duplicate(card) => {
                 let Some((of, folder, picture)) = self.as_it_is_here(&card)? else { return Err(Error::Gone) };
                 let picture = std::fs::read(&picture).map_err(|error| Error::File { path: picture, error })?;
-                self.take_in_card(|library| library.add_character(&of, Some(&picture), &folder))?;
+                let add = |library: &library::Library| library.add_character(&of, Some(&picture), &folder);
+                if self.crafting.looks {
+                    self.take_in_card(add)?;
+                } else if let Some(stock) = &self.stock {
+                    add(&stock.shelf.library)?;
+                    self.cards_changed()?;
+                }
             }
             Craft::Export { card, to } => {
                 let Some((card, _, picture)) = self.as_it_is_here(&card)? else { return Ok(()) };

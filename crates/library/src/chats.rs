@@ -109,6 +109,24 @@ impl Chats {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// The id of every chat.
+    pub fn ids(&self) -> Result<Vec<String>> {
+        let mut query = self.database.prepare_cached("SELECT id FROM chats WHERE kind = 'direct' ORDER BY id")?;
+        let rows = query.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Everything that was said in a chat, as it stands now, and whether that was you.
+    pub fn said(&self, id: &str) -> Result<Vec<(bool, String)>> {
+        let mut query = self.database.prepare_cached(
+            "SELECT is_user, json_extract(swipes, '$[' || swipe_id || ']')
+               FROM messages WHERE chat_id = ? ORDER BY position",
+        )?;
+        let rows =
+            query.query_map([id], |row| Ok((row.get(0)?, row.get::<_, Option<String>>(1)?.unwrap_or_default())))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// One chat, whole.
     pub fn get(&self, id: &str) -> Result<Option<Chat>> {
         let mut query = self.database.prepare_cached(

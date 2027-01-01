@@ -23,6 +23,7 @@ mod saving;
 mod scripts;
 mod sessions;
 mod side;
+mod spelling;
 mod studio;
 mod trials;
 mod workshop;
@@ -67,6 +68,8 @@ use self::safe::{Found, Packing};
 pub use self::scripts::{Amend, Rules, Tried};
 use self::sessions::Sitting;
 pub use self::sessions::{Sit, Work};
+use self::spelling::Reader;
+pub use self::spelling::Spell;
 pub use self::studio::Craft;
 use crate::almanac::Almanac;
 use crate::arena::Arena;
@@ -93,6 +96,7 @@ use crate::session::{Session, SessionLine};
 use crate::sheet::Sheet;
 use crate::studio::Studio;
 use crate::transcript::{Speaker, Transcript};
+use crate::vocabulary::Vocabulary;
 use crate::workshop::Workshop;
 
 /// How long to wait for somebody who is typing before what they typed is written down.
@@ -200,6 +204,8 @@ pub enum Command {
     Studio(Craft),
     /// Find out which model writes best.
     Arena(Play),
+    /// Tell the speller something.
+    Spelling(Spell),
     /// Show in TokenTrail what was spent here, on whoever is on screen if anybody is.
     Stats,
     /// Try again to write down what couldn't be.
@@ -306,6 +312,8 @@ pub struct View {
     pub sketch: Option<Arc<Sketching>>,
     /// How many tokens the last text had that was to be counted.
     pub counted: usize,
+    /// What the speller goes by. `None` until it knows all of the library, and while nobody wants words marked.
+    pub vocabulary: Option<Arc<Vocabulary>>,
     /// Why the last thing asked for didn't happen, in words for the person who asked.
     pub problem: Option<Arc<str>>,
     /// The number of the last command that was carried out ([`Engine::send`]). What is shown is
@@ -494,6 +502,8 @@ enum Step {
     Found(Found),
     /// How sure the Arena's ratings are, and which time that was asked.
     Ranged(u64, Ranges),
+    /// What the speller knows of this library by now.
+    Spelled(PathBuf, Arc<Vocabulary>),
     Quit,
 }
 
@@ -619,6 +629,8 @@ struct Service {
     /// Somebody looks at the list of them.
     listing: bool,
     inspector: Inspector,
+    /// Whoever reads the library for the speller.
+    reader: Option<Reader>,
     /// What models were asked for beside replies.
     away: Vec<Away>,
     sketched: Option<Sketched>,
@@ -680,6 +692,7 @@ impl Service {
             seated: None,
             listing: false,
             inspector: Inspector::default(),
+            reader: None,
             away: Vec::new(),
             sketched: None,
             studied: None,
@@ -707,7 +720,7 @@ impl Service {
             };
             let mut heard = None;
             for step in worth_doing(std::iter::once(first).chain(queue.try_iter()).collect()) {
-                let new = !matches!(step, Step::More(_) | Step::Faces(_));
+                let new = !matches!(step, Step::More(_) | Step::Faces(_) | Step::Spelled(..));
                 self.scales.stale |= new;
                 self.floor.stale |= new;
                 let done = match step {
@@ -751,6 +764,10 @@ impl Service {
                     Step::Found(found) => self.found_out(found),
                     Step::Ranged(turn, ranges) => {
                         self.ranged(turn, ranges);
+                        Ok(())
+                    }
+                    Step::Spelled(root, vocabulary) => {
+                        self.spelled(&root, vocabulary);
                         Ok(())
                     }
                     Step::Quit => break 'open,
@@ -801,6 +818,7 @@ impl Service {
             Command::Session { id, work } => self.work(&id, work)?,
             Command::Studio(what) => self.craft(what)?,
             Command::Arena(what) => self.play(what)?,
+            Command::Spelling(what) => self.spell(what)?,
             Command::Stats => self.open_stats(),
             Command::CloseChat => self.look_away(),
             Command::PlayAs(persona) => self.become_somebody(persona, true),
@@ -885,6 +903,7 @@ impl Service {
         self.show_people();
         self.recall();
         self.show_market();
+        self.begin_spelling();
         Ok(())
     }
 
@@ -960,6 +979,7 @@ impl Service {
         self.open.clear();
         self.current = None;
         self.inspector.forget(None);
+        self.reader = None;
         self.close_books();
         self.stock = None;
     }

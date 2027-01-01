@@ -21,6 +21,7 @@ use crate::chat::{After, Setting, glimmer, newest, selectable};
 use crate::controls::{self, QUICK, disarms, off};
 use crate::find::Area;
 use crate::icons::{self, icon};
+use crate::spelling::spelled;
 use crate::theme::{Theme, body, display};
 
 /// What is said, and between two things that are.
@@ -190,7 +191,7 @@ fn build(app: &App, at: usize) -> El {
     match session.talk.get(at) {
         Some(Talk::You { turn, line, text, given, .. }) => {
             if let Some((_, edit)) = state.rewords.as_ref().filter(|(at, _)| at == turn) {
-                return whole(rewording(edit, theme));
+                return whole(rewording(app, edit));
             }
             let armed = state.armed == Some(Armed::Back(*turn));
             let row = memo(format!("you {line}"), (look, armed), || {
@@ -322,7 +323,8 @@ fn yours(
 }
 
 /// The same while somebody puts it another way.
-fn rewording(edit: &TextEdit, theme: &Theme) -> El {
+fn rewording(app: &App, edit: &TextEdit) -> El {
+    let theme = &app.look.theme;
     let field = text_input(edit, PROSE)
         .key(REWORDS)
         .w_full()
@@ -336,14 +338,14 @@ fn rewording(edit: &TextEdit, theme: &Theme) -> El {
         .caret(theme.accent, theme.selection)
         .wrap_anywhere()
         .no_focus_ring()
-        .spellcheck(theme.spells)
         .label_static("What you said")
-        .on_edit_opt(|app: &mut App| app.cocreator.rewords.as_mut().map(|(_, edit)| edit))
         .on_submit(|app: &mut App, tx: &mut Tx| {
             app.to_the_end_of_talk(tx);
             app.send_reworded();
         })
         .on_escape(|app: &mut App, _: &mut Tx| app.cocreator.rewords = None);
+    let field =
+        spelled(field, app, REWORDS, edit, |app| app.cocreator.rewords.as_mut().map(|(_, edit)| edit), |_, _| {});
     let note = controls::hint("What came after it is taken back.", theme);
     let cancel = controls::ghost("Cancel", theme).on_press(|app: &mut App, _: &mut Tx| app.cocreator.rewords = None);
     let send = controls::solid("Send", theme.accent, theme.accent_ink).on_press(|app: &mut App, tx: &mut Tx| {

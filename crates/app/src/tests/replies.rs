@@ -181,6 +181,8 @@ impl Real {
         let mut real = Self::begun(home.root(), home, |folders| folders, size);
         real.window.state.send(Command::OpenChat(chat.into()));
         real.until(|app| app.view.chat.as_ref().is_some_and(|open| *open.chat == *chat));
+        // Nobody is as quick as a test, so all of it has its height before anything is done with it.
+        real.until(|app| !app.is_busy());
         real.draw(30);
         real
     }
@@ -190,7 +192,7 @@ impl Real {
         let (wake, woken) = channel();
         let mut app = App::new();
         app.start(Some(root), change(home.folders()), Arc::new(move || _ = wake.send(())));
-        let window = crate::ending(crate::spec().with_init(move || app)).headless_runtime(size, Env::new(true, 2.0));
+        let window = crate::wired(crate::spec().with_init(move || app)).headless_runtime(size, Env::new(true, 2.0));
         Self { window, home, woken }
     }
 

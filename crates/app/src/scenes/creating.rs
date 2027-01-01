@@ -63,7 +63,7 @@ fn read(open: Option<&str>) -> (View, Arc<wackchatter_engine::Pictures>) {
     let (mut seen, mut view) = (0, View::default());
     let ready = |view: &View| {
         let there = view.sessions.len() >= 4 && !view.people.is_empty() && view.heard >= told;
-        there && view.session.as_ref().map(|session| &*session.id) == open
+        there && view.vocabulary.is_some() && view.session.as_ref().map(|session| &*session.id) == open
     };
     while !ready(&view) {
         woken.recv_timeout(Duration::from_secs(30)).expect("the engine went quiet");

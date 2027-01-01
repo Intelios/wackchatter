@@ -15,6 +15,7 @@ use super::ends;
 use crate::app::App;
 use crate::controls::{QUICK, hint};
 use crate::icons::{self, icon};
+use crate::spelling::spelled;
 use crate::theme::{LEADING, Theme, body, display};
 
 const FIELD: &str = "memory text";
@@ -75,7 +76,7 @@ pub fn view(app: &App, shown: &Recollection, now: bool, running: bool) -> El {
         let (title, may) = (section.title.as_ref(), now && !running && writing.is_none());
         let head = head(title, n, may, theme);
         let inside = match writing {
-            Some(writing) => vec![field(writing, n, running, theme)],
+            Some(writing) => vec![field(app, writing, n, running)],
             None => blocks(&section.lines, lit, theme),
         };
         col().key(format!("part {n}")).w_full().hover_group().gap(5.0).children(head).children(inside)
@@ -84,7 +85,7 @@ pub fn view(app: &App, shown: &Recollection, now: bool, running: bool) -> El {
     let parts = if !parts.is_empty() {
         parts
     } else if let Some(writing) = writing.filter(|writing| Some(&writing.chat) == id) {
-        vec![field(writing, 0, running, theme)]
+        vec![field(app, writing, 0, running)]
     } else {
         let none = hint("No memory yet.", theme).py(8.0);
         let write = head(None, 0, now && !running, theme);
@@ -168,7 +169,8 @@ fn words(line: &Line, lit: Option<u32>, theme: &Theme) -> El {
         .child(said.key("says").wrap().w_full().min_w(0.0).selectable(true))
 }
 
-fn field(writing: &Writing, n: usize, running: bool, theme: &Theme) -> El {
+fn field(app: &App, writing: &Writing, n: usize, running: bool) -> El {
+    let theme = &app.look.theme;
     let name = writing.title.as_deref().unwrap_or("Memory").to_owned();
     let field = text_input(&writing.edit, TextStyle { line_height: 20.15, ..body(13.0, 400.0) })
         .key(FIELD)
@@ -184,10 +186,8 @@ fn field(writing: &Writing, n: usize, running: bool, theme: &Theme) -> El {
         .no_focus_ring()
         .color(theme.text)
         .caret(theme.text, theme.selection)
-        .spellcheck(theme.spells)
         .return_inserts_newline(true)
         .label(name)
-        .on_edit_opt(|app: &mut App| app.memory.writing.as_mut().map(|writing| &mut writing.edit))
         .on_submit(move |app: &mut App, _: &mut Tx| app.wrote_memory(n))
         .on_input_key(|app: &mut App, event: &KeyEvent, _: &mut Tx| {
             let leave = event.key == Key::Escape;
@@ -196,6 +196,14 @@ fn field(writing: &Writing, n: usize, running: bool, theme: &Theme) -> El {
             }
             leave
         });
+    let field = spelled(
+        field,
+        app,
+        FIELD,
+        &writing.edit,
+        |app| app.memory.writing.as_mut().map(|writing| &mut writing.edit),
+        |_, _| {},
+    );
     let done = move |app: &mut App, _: &mut Tx| app.wrote_memory(n);
     let ends = ends(theme, running, |app, _| app.memory.writing = None, done);
     col().key("writing").w_full().gap(5.0).child(field).child(ends)

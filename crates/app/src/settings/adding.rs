@@ -165,7 +165,6 @@ pub fn view(app: &App, adding: &Adding) -> El {
 fn typed(edit: &TextEdit, which: &'static str, label: &'static str, hint: &'static str, theme: &Theme) -> El {
     field(edit, which, FIELD, hint, theme)
         .single_line()
-        .spellcheck(false)
         .label_static(label)
         .on_edit_opt(move |app: &mut App| app.settings.connections.adding.as_mut()?.field(which))
 }

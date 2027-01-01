@@ -72,6 +72,7 @@ pub fn view(app: &App, chat: &Arc<Transcript>, cx: &Cx<App>) -> El {
         .key("messages")
         .w(width)
         .selection_group(true)
+        .on_selection_change(|app: &mut App, change, tx: &mut Tx| app.let_go_of_word(change, tx))
         .growth(GrowthSpec::default())
         .virtual_rows(plan.len() + 1, SHORTEST, move |app: &App, place| key(app, place, &end), build)
         .virtual_rows_version(version)
@@ -188,7 +189,7 @@ fn build(app: &App, place: usize) -> El {
             .filter(|(greeting, _)| last && greeting.id == said.id)
             .map(|_| matches!(app.popup, Some(Popup::Notes(_)))),
     };
-    let edit = |part| app.edits.iter().find(|edit| edit.is_of(&said.id, part)).map(|edit| &edit.text);
+    let edit = |part| app.edits.iter().find(|edit| edit.is_of(&said.id, part)).map(|edit| (app, &edit.text));
     let edits = Edits { words: edit(Part::Words), thoughts: edit(Part::Thoughts) };
     if edits.words.is_some() || edits.thoughts.is_some() {
         // It is another with every key that is pressed.

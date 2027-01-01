@@ -25,6 +25,7 @@ use crate::app::App;
 use crate::chat::{Voice, along_letters, selectable};
 use crate::controls::{QUICK, disarms, refill};
 use crate::icons::{self, icon};
+use crate::spelling::spelled;
 use crate::theme::{Theme, Tint, body, display, tint};
 
 /// What a card's texts are written in.
@@ -417,7 +418,7 @@ pub fn words(app: &App, session: &Session, place: &str, label: &str, font: TextS
     let edit = state.fields.get(place).unwrap_or(&nothing);
     let spans = Look::of(app, session, place, place, &edit.text).spans(&edit.text, 0, news(lit, &edit.text), theme);
     let (at, typed, read): (Arc<str>, Arc<str>, Arc<str>) = (place.into(), place.into(), place.into());
-    text_input(edit, font)
+    let field = text_input(edit, font)
         .key(key(place))
         .w_full()
         .min_w(0.0)
@@ -428,12 +429,9 @@ pub fn words(app: &App, session: &Session, place: &str, label: &str, font: TextS
         .spans(spans)
         .text_highlights(news(lit, &edit.text).next().map(change_at))
         .span_radius(5.0)
-        .spellcheck(theme.spells)
         .return_inserts_newline(true)
         .no_focus_ring()
         .label(label.to_owned())
-        .on_edit_opt(move |app: &mut App| app.cocreator.fields.get_mut(&at))
-        .on_input_change(move |app: &mut App, _: &mut Tx| app.typed_in(&typed))
         .on_focus_change(move |app: &mut App, here: bool, _: &mut Tx| {
             if here {
                 // Whoever writes in a text has all of it before them.
@@ -442,7 +440,9 @@ pub fn words(app: &App, session: &Session, place: &str, label: &str, font: TextS
             } else if app.cocreator.writing.as_ref() == Some(&read) {
                 app.cocreator.writing = None;
             }
-        })
+        });
+    let typed = move |app: &mut App, _: &mut Tx| app.typed_in(&typed);
+    spelled(field, app, key(place), edit, move |app| app.cocreator.fields.get_mut(&at), typed)
 }
 
 /// What scrolls to the first of what was changed in a text, and what a text with its marks is called.

@@ -28,6 +28,7 @@ mod links;
 mod lorebooks;
 mod margin;
 mod memory;
+mod menu;
 mod menus;
 mod personas;
 mod popup;
@@ -36,6 +37,7 @@ mod reader;
 #[cfg(any(debug_assertions, test))]
 mod scenes;
 mod settings;
+mod spelling;
 mod studio;
 #[cfg(test)]
 mod tests;
@@ -57,13 +59,21 @@ const APP_ID: &str = "com.intelios.wackchatter";
 
 /// Rune's own flags for drawing without a window, which a release doesn't have. Those runs draw
 /// made-up chats, never a library.
-const HEADLESS: &[&str] =
-    &["--snap", "--tree", "--script", "--list-scenes", "--strip", "--video", "--trace", "--html", "--list-windows"];
+const HEADLESS: &[&str] = &["snap", "tree", "script", "list-scenes", "strip", "video", "trace", "html", "list-windows"];
+
+fn is_headless(args: impl IntoIterator<Item = String>) -> bool {
+    cfg!(debug_assertions)
+        && args.into_iter().take_while(|arg| arg != "--").any(|arg| {
+            let flag = arg.split('=').next().unwrap_or("");
+            let flag = flag.strip_prefix("--rune-").or_else(|| flag.strip_prefix("--"));
+            flag.is_some_and(|flag| HEADLESS.contains(&flag))
+        })
+}
 
 fn main() {
     rune::set_app_id(APP_ID);
     rune::url_schemes([wackchatter_engine::links::SCHEME]);
-    let headless = cfg!(debug_assertions) && std::env::args().any(|arg| HEADLESS.contains(&arg.as_str()));
+    let headless = is_headless(std::env::args().skip(1));
     if !headless && !rune::single_instance(APP_ID) {
         return;
     }
@@ -131,7 +141,7 @@ fn bundled() -> bool {
 
 /// How the window is drawn, on a screen or for a picture.
 fn window(spec: AppSpec<App>) -> rune::App<App> {
-    menus::add(ending(spec.with_init(App::new)))
+    menus::add(wired(spec.with_init(App::new)))
         // Colours were picked in a browser, which mixes them this way.
         .srgb_blend(true)
         // And it drew letters as they are, where a Mac makes them a little heavier.
@@ -141,6 +151,11 @@ fn window(spec: AppSpec<App>) -> rune::App<App> {
         // memory of one more picture of the window, only that part of it is drawn each time.
         .retain_large_damage(true)
         .on_open_url(App::follow_link)
+}
+
+/// What the window leaves to the app, in tests as well.
+fn wired(app: rune::App<App>) -> rune::App<App> {
+    menu::ours(ending(app))
 }
 
 /// What has to be done before the app is gone: a Mac ends it without another word.
@@ -173,6 +188,7 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
     app.enlarge(cx);
     app.note(cx);
     app.look_again();
+    app.spelling.begin();
     cx.foreground(app.look.theme.text);
     cx.press_cursor(Cursor::Pointer);
     cx.focus_ring(2.0, 2.0, app.look.theme.accent);
@@ -217,8 +233,8 @@ fn view(app: &App, cx: &mut Cx<App>) -> El {
     // Whoever looks for something in what is open over the page does that from there.
     let above = if app.looks_through_sheet() { 5 } else { 3 };
     drops::takes(el().w_full().h_full())
-        .on_spellcheck(app.view.desk.spells, |app: &mut App, on, _| app.set_to("spellcheck", on))
         .child(backdrop::view(app, cx).key("backdrop"))
+        .children(menu::view(app, cx).into_iter().flatten().map(|part| part.paint_order(7)))
         .children(backdrop::weather(app, false))
         // Whatever stands beside the page has a bar of its own.
         .child(bar_between(left, cx.window_width() - left - room + SCROLLS).paint_order(1))

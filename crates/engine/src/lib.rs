@@ -34,6 +34,7 @@ mod sheet;
 mod stats;
 pub mod studio;
 mod transcript;
+mod vocabulary;
 pub mod workshop;
 
 pub use background::Background;
@@ -49,10 +50,11 @@ pub use portrait::Portrait;
 pub use safe::{Care, Safe};
 pub use service::{
     Act, Amend, Arrange, Beginning, Change, ChatLine, Choose, Command, Craft, Desk, Engine, Folders, Leaf, Library,
-    Older, Outside, Picked, Play, Recast, Remember, Retell, Rules, Shelve, Sit, Sketching, State, Tried, Tune, View,
-    Work,
+    Older, Outside, Picked, Play, Recast, Remember, Retell, Rules, Shelve, Sit, Sketching, Spell, State, Tried, Tune,
+    View, Work,
 };
 pub use sheet::{Fold, Notes, Reading, Sheet, Text, Update};
 pub use transcript::{
     Again, Cached, Drafted, Ending, HiddenBy, Live, Prompt, Reasoning, Row, Speaker, Stage, Transcript,
 };
+pub use vocabulary::Vocabulary;

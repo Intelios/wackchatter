@@ -213,7 +213,10 @@ fn read(played: Option<Played>, plays: impl FnOnce(&Shown) -> Vec<Play>) -> (Vie
     });
     let shown = there.arena.expect("the Arena");
     let told = plays(&shown).into_iter().map(|play| engine.send(Command::Arena(play))).last().unwrap_or(told);
-    let view = until(&|view| view.heard >= told && view.arena.as_ref().is_some_and(|shown| shown.board.sure));
+    let view = until(&|view| {
+        let sure = view.arena.as_ref().is_some_and(|shown| shown.board.sure);
+        sure && view.heard >= told && view.vocabulary.is_some()
+    });
     let pictures = Arc::clone(engine.pictures());
     let mut asked = 0;
     for person in view.people.iter() {

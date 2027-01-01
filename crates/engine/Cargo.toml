@@ -21,11 +21,16 @@ tokio.workspace = true
 tokio-util.workspace = true
 url.workspace = true
 wackcore.workspace = true
+wackspell.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
 # Lets a test wait for a retry without waiting.
 tokio = { workspace = true, features = ["test-util"] }
+
+[[example]]
+name = "slips"
+test = true
 
 [lints]
 workspace = true

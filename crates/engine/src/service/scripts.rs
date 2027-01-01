@@ -155,6 +155,8 @@ impl Service {
         } else if key == "coCreator" {
             self.show_people();
             self.show_session();
+        } else if key == "spellcheck" {
+            self.change_spelling();
         } else if key.starts_with("background") {
             self.show_gallery(None);
         }

@@ -152,6 +152,7 @@ impl Service {
     pub(super) fn show_desk(&mut self) {
         let desk = self.desk();
         self.shared.show(|view| view.desk = desk);
+        self.name_everybody();
     }
 
     /// Reads everybody's portrait, on a thread of its own: their names can be read without them.
@@ -195,6 +196,7 @@ impl Service {
                     (view.people, view.cabinet, view.desk, view.chats) = (people, cabinet, desk, chats);
                 });
                 self.see_who_is_here();
+                self.name_everybody();
             }
             Err(error) => self.refuse(&error.to_string()),
         }
