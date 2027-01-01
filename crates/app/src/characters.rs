@@ -40,7 +40,7 @@ impl Characters {
     }
 
     /// The list begins at the top the next time.
-    pub fn forget_place(&self) {
+    pub fn forget_place(&mut self) {
         self.list.forget_place();
     }
 }
@@ -70,6 +70,8 @@ impl App {
     pub fn read_about(&mut self, card: &Arc<str>, tx: &mut Tx) {
         if self.margin.tool != Some(Tool::Characters) {
             self.open_tool(Some(Tool::Characters), tx);
+        } else {
+            self.remember_characters(tx);
         }
         self.show_character(Some(Arc::clone(card)));
         if tx.press_point().is_none() {

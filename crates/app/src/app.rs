@@ -368,7 +368,8 @@ impl App {
             self.leave_find();
             self.popup = self.popup.take().filter(|popup| matches!(popup, Popup::Island(_)));
             self.choosing = None;
-            if is.is_none() {
+            // Studio closes the chat temporarily while somebody edits a card.
+            if is.is_none() && !self.studio.here {
                 self.characters.forget_place();
             }
             self.home.leave();

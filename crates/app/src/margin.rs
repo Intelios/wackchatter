@@ -175,6 +175,7 @@ impl App {
     }
 
     pub fn open_tool(&mut self, tool: Option<Tool>, tx: &mut Tx) {
+        self.remember_characters(tx);
         self.change_tool(tool);
         if tool == Some(Tool::Characters) {
             self.begin_characters(tx);

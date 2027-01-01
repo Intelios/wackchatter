@@ -1,7 +1,7 @@
 //! The list: everybody on a strip cut out of their portrait, in the folder their card is in.
 
 use std::borrow::Cow;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::f32::consts::FRAC_PI_2;
 use std::rc::Rc;
@@ -63,7 +63,7 @@ pub struct List {
     /// What they were made of.
     from: Option<From>,
     /// How far down it is scrolled.
-    down: Rc<Cell<f32>>,
+    down: f32,
     naming: Option<Naming>,
     /// Another press removes the folder whose menu is open.
     sure: bool,
@@ -121,13 +121,13 @@ impl List {
     }
 
     /// It begins at the top the next time.
-    pub fn forget_place(&self) {
-        self.down.set(0.0);
+    pub fn forget_place(&mut self) {
+        self.down = 0.0;
     }
 
     /// Scrolls to where it was left.
     pub fn go_back(&self, tx: &mut Tx) {
-        tx.scroll_to_instant(LIST, 0.0, self.down.get());
+        tx.scroll_to_instant(LIST, 0.0, self.down);
     }
 
     fn has(&self, folder: &str) -> bool {
@@ -141,6 +141,18 @@ impl List {
 }
 
 impl App {
+    /// Read the outgoing list before the card or another tool takes its place.
+    pub fn remember_characters(&self, tx: &mut Tx) {
+        if self.margin.tool == Some(Tool::Characters) && self.characters.page.is_none() {
+            tx.read_scroll_offset(LIST, |app: &mut App, at, tx| {
+                if let Some(at) = at {
+                    app.characters.list.down = at.offset[1];
+                }
+                tx.live_only();
+            });
+        }
+    }
+
     /// Puts everybody in their places, if anything about them is another way than it was.
     pub fn lay_out_characters(&mut self) {
         if self.margin.tool != Some(Tool::Characters) {
@@ -365,8 +377,7 @@ fn everybody(app: &App) -> El {
             Line::Person { .. } => PERSON,
         })
         .virtual_row_heights_version(state.laid);
-    let down = Rc::clone(&state.down);
-    scrolls(place.pb(12.0).child(all), theme).on_scroll_offset(move |at| down.set(at.offset[1]))
+    scrolls(place.pb(12.0).child(all), theme)
 }
 
 /// Lets a card be dropped here to go into this folder.
