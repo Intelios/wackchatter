@@ -22,11 +22,16 @@ impl Real {
         self.window.state.spelling.seen(field).into_iter().map(|(word, _)| word).collect()
     }
 
-    /// Right-clicks where the caret is, and says what the menu offers.
-    pub fn secondary_at_caret(&mut self, field: &str) -> Vec<String> {
+    fn caret_point(&mut self, field: &str) -> [f32; 2] {
         self.draw(1);
         let [left, top, _, tall] = self.window.input_caret(field).expect("a caret");
-        self.secondary_at(left, top + tall / 2.0)
+        [left, top + tall / 2.0]
+    }
+
+    /// Right-clicks where the caret is, and says what the menu offers.
+    pub fn secondary_at_caret(&mut self, field: &str) -> Vec<String> {
+        let [x, y] = self.caret_point(field);
+        self.secondary_at(x, y)
     }
 
     pub fn goes_left(&mut self, times: usize) {
@@ -70,6 +75,71 @@ fn what_is_right_here_is_never_marked() {
     let field = real.field();
     real.write("{{user}} and orsolya ask {{chr}}, w-what about `teh = 1` https://exampel.com/teh. ");
     assert_eq!(real.marked(&field), [""; 0]);
+}
+
+#[test]
+fn clicking_either_underline_offers_just_the_spelling_choices() {
+    let mut real = chat();
+    let field = real.field();
+    real.write("I saw teh cat. They lost there way.");
+    for (tail, action, guess, after) in [
+        ("re way.", "Leave it", "their", "I saw teh cat. They lost their way."),
+        ("h cat. They lost their", "Add to dictionary", "the", "I saw the cat. They lost their way."),
+    ] {
+        real.goes_left(tail.len());
+        let [x, y] = real.caret_point(&field);
+        real.key(Key::Right, false);
+        real.press_at(x, y);
+        let offers = real.offered();
+        assert!(offers.iter().any(|item| item == action), "{offers:?}");
+        assert!(!offers.iter().any(|item| item == "Paste"));
+        real.picks(guess);
+        assert_eq!(real.reads(&field), after);
+    }
+    real.key(Key::Command('z'), true);
+    assert_eq!(real.reads(&field), "I saw teh cat. They lost their way.");
+}
+
+#[test]
+fn typing_instead_of_picking_keeps_the_caret_where_the_click_put_it() {
+    let mut real = chat();
+    let field = real.field();
+    real.write("I saw teh cat.");
+    real.goes_left("h cat.".len());
+    let [x, y] = real.caret_point(&field);
+    real.goes_left(4);
+    real.window.pointer_down(x, y);
+    real.draw(2);
+    assert!(!real.window.state.menu.is_open());
+    real.window.pointer_up(x, y);
+    real.draw(2);
+    assert!(real.window.state.menu.is_open());
+    real.type_in("s");
+    assert!(!real.window.state.menu.is_open());
+    assert_eq!(real.written(), "I saw tesh cat.");
+}
+
+#[test]
+fn only_a_click_on_a_visible_mark_opens_suggestions() {
+    let mut real = chat();
+    let field = real.field();
+    real.write("I saw teh");
+    let [end, y] = real.caret_point(&field);
+    real.press_at(end - 4.0, y);
+    assert!(!real.window.state.menu.is_open(), "the word is still being typed");
+    real.draw(80);
+    assert_eq!(real.marked(&field), ["teh"]);
+    real.press_at(end + 4.0, y);
+    assert!(!real.window.state.menu.is_open(), "blank space after the word");
+    real.window.pointer_down(end - 4.0, y);
+    real.draw(2);
+    real.window.pointer_move(end - 45.0, y);
+    real.draw(2);
+    real.window.pointer_up(end - 45.0, y);
+    real.draw(2);
+    assert!(!real.window.state.menu.is_open(), "dragging still selects text");
+    real.type_in("!");
+    assert!(!real.written().contains("teh"));
 }
 
 #[test]
@@ -241,7 +311,7 @@ fn press(window: &mut Runtime<App>, [left, top, wide, tall]: [f32; 4]) {
 }
 
 /// Types a word that is misspelled at the end of a field and puts it right, with the mouse alone.
-fn puts_right(scene: &str, opens: &str, field: &str) -> Result<(), String> {
+fn puts_right(scene: &str, opens: &str, field: &str, secondary: bool) -> Result<(), String> {
     // All of it is in view, and nobody has to scroll.
     let mut window = super::window(scene, (1680.0, 6000.0));
     if !opens.is_empty() {
@@ -268,9 +338,13 @@ fn puts_right(scene: &str, opens: &str, field: &str) -> Result<(), String> {
     presses(&mut window, Key::Left, false);
     presses(&mut window, Key::Left, false);
     let [left, top, _, tall] = window.input_caret(&key).ok_or("the caret isn't there")?;
-    window.secondary_down(left, top + tall / 2.0);
-    window.secondary_up(left, top + tall / 2.0);
-    window.frame(FRAME);
+    if secondary {
+        window.secondary_down(left, top + tall / 2.0);
+        window.secondary_up(left, top + tall / 2.0);
+        window.frame(FRAME);
+    } else {
+        press(&mut window, [left, top, 0.0, tall]);
+    }
     let offer = window.elements().into_iter().find(|one| one.role == "menuitem" && one.label.as_deref() == Some("the"));
     press(&mut window, offer.ok_or("it isn't offered")?.rect);
     let seen = window.state.spelling.seen(&key);
@@ -284,8 +358,13 @@ fn puts_right(scene: &str, opens: &str, field: &str) -> Result<(), String> {
 #[test]
 fn every_field_is_looked_after() {
     let wrong: Vec<String> = std::thread::scope(|scope| {
-        let tries =
-            FIELDS.map(|(scene, opens, field)| (scene, field, scope.spawn(move || puts_right(scene, opens, field))));
+        let tries = FIELDS.map(|(scene, opens, field)| {
+            let both = move || {
+                puts_right(scene, opens, field, false).map_err(|why| format!("click: {why}"))?;
+                puts_right(scene, opens, field, true).map_err(|why| format!("right click: {why}"))
+            };
+            (scene, field, scope.spawn(both))
+        });
         let tries = tries.into_iter().map(|(scene, field, tries)| (scene, field, tries.join()));
         tries
             .filter_map(|(scene, field, tried)| match tried {

@@ -16,7 +16,7 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use rune::{El, FieldMenuContext, PopupItem, PopupMenu, TextDecoration, TextEdit, Tx, Waker};
+use rune::{El, InputPress, Mods, PointerPress, PopupItem, PopupMenu, TextDecoration, TextEdit, Tx, Waker};
 use wackchatter_engine::{Command, Spell, Vocabulary};
 use wackspell::split::{What, lines, pieces};
 use wackspell::{Kind, Mark, Speller, between};
@@ -163,6 +163,8 @@ struct Field {
     by: u64,
     /// The mark of the word somebody is in, which isn't to be seen.
     hidden: Option<usize>,
+    /// A press on an underline, until it turns into a click or a selection.
+    pressed: Option<(Mark, PointerPress)>,
     fixing: Option<Fixing>,
     seen: u64,
 }
@@ -181,6 +183,12 @@ struct Asked {
     guesses: Vec<String>,
     /// It, with the word before and the one after.
     three: [String; 3],
+}
+
+/// A click must land on a letter. The context menu also works at either end of the word.
+enum Hit {
+    Click(Mark),
+    Menu(usize),
 }
 
 /// How much is the same at the beginning of two texts, and how much at their ends.
@@ -207,6 +215,18 @@ fn is_at(mark: &Mark, place: usize) -> bool {
 }
 
 impl Field {
+    fn under_pointer(&self, press: &InputPress) -> Option<(Mark, PointerPress)> {
+        if press.clicks() != 1 || press.mods() != Mods::NONE {
+            return None;
+        }
+        // Between two letters there may be no glyph under the pointer. Only trust a caret
+        // strictly inside the word then, since a click in empty space can snap to either end.
+        let place = press.glyph_offset().or(press.offset())?;
+        let hit = |mark: &Mark| mark.at.contains(&place) && (press.glyph_offset().is_some() || place > mark.at.start);
+        let (n, mark) = self.marks.iter().enumerate().find(|(_, mark)| hit(mark))?;
+        (self.hidden != Some(n)).then(|| (mark.clone(), press.point()))
+    }
+
     /// Moves everything that is known along to what the text is now.
     fn becomes(&mut self, text: &str) {
         let [before, after] = same(&self.text, text);
@@ -226,7 +246,7 @@ impl Field {
             }
         }
         text.clone_into(&mut self.text);
-        (self.by, self.hidden) = (0, None);
+        (self.by, self.hidden, self.pressed) = (0, None, None);
     }
 
     /// Looks whether somebody begins to change a marked word with this, and doesn't only go on after it.
@@ -370,33 +390,32 @@ impl App {
         }
     }
 
-    /// Puts what can be done about a marked word before what the menu of a field always has.
+    /// Offers corrections on their own for a click, or above the usual field actions for a right click.
     fn offer_words(
         &mut self,
         key: &str,
         of: impl Fn(&mut App) -> Option<&mut TextEdit>,
-        about: &FieldMenuContext,
-        menu: PopupMenu,
-    ) -> PopupMenu {
+        hit: Hit,
+    ) -> Option<PopupMenu> {
         self.spelling.asked = None;
-        let Some(vocabulary) = self.view.vocabulary.clone() else { return menu };
-        let place = about.hit_offset().unwrap_or(about.caret());
-        let fields = self.spelling.fields.get_mut();
-        let mark = fields.get(key).and_then(|field| field.marks.iter().find(|mark| is_at(mark, place)).cloned());
-        let (Some(Mark { at, kind }), Some(edit)) = (mark, of(self)) else { return menu };
+        let vocabulary = self.view.vocabulary.clone()?;
+        let (Mark { at, kind }, menu) = match hit {
+            Hit::Click(mark) => (mark, None),
+            Hit::Menu(place) => {
+                let field = self.spelling.fields.get_mut().get(key)?;
+                (field.marks.iter().find(|mark| is_at(mark, place))?.clone(), Some(place))
+            }
+        };
+        let edit = of(self)?;
         let (from, to) = edit.range();
         // What somebody selected themselves is what the menu is about.
-        let line = lines(&edit.text).into_iter().find(|line| line.start <= at.start && at.end <= line.end);
-        let (Some(line), true) = (line, from == to || (from..to) == at) else { return menu };
+        if from != to && (menu.is_none() || (from..to) != at) {
+            return None;
+        }
+        let line = lines(&edit.text).into_iter().find(|line| line.start <= at.start && at.end <= line.end)?;
         let (text, inside) = (&edit.text[line.clone()], at.start - line.start..at.end - line.start);
         let guesses = Speller::english().suggest(text, &inside, &vocabulary.own);
         let (word, three) = (edit.text[at.clone()].to_owned(), between(text, &inside).map(str::to_owned));
-        // Right beside the word somebody may have wanted to paste something, and not to be rid of it.
-        let selected = from < to || at.start < place && place < at.end;
-        if selected {
-            edit.set_selection(at.start, at.end);
-        }
-
         let mut offers = PopupMenu::new();
         if guesses.is_empty() {
             offers = offers.item(PopupItem::new(NO_GUESSES, "No suggestions").enabled(false));
@@ -406,11 +425,18 @@ impl App {
             Kind::Misspelled => PopupItem::new(ADD_WORD, "Add to dictionary"),
             Kind::WrongWord => PopupItem::new(LEAVE_IT, "Leave it"),
         });
-        // What Rune offers was put together before the word was selected.
-        let always = [("cut", "Cut", selected), ("copy", "Copy", selected), ("paste", "Paste", true)];
-        offers = offers.separator().items(always.map(|(id, name, can)| PopupItem::new(id, name).enabled(can)));
+        if let Some(place) = menu {
+            // Right beside the word somebody may have wanted to paste something, and not to be rid of it.
+            let selected = from < to || at.start < place && place < at.end;
+            if selected {
+                edit.set_selection(at.start, at.end);
+            }
+            // What Rune offers was put together before the word was selected.
+            let always = [("cut", "Cut", selected), ("copy", "Copy", selected), ("paste", "Paste", true)];
+            offers = offers.separator().items(always.map(|(id, name, can)| PopupItem::new(id, name).enabled(can)));
+        }
         self.spelling.asked = Some(Asked { key: key.to_owned(), at, word, guesses, three });
-        offers
+        Some(offers)
     }
 
     fn pick_word(
@@ -472,9 +498,39 @@ pub fn spelled(
         TextDecoration::underline(mark.at).wavy().color(color).offset(4.0)
     };
     let marks = app.spelling.marks(&key, edit, vocabulary);
+    let field = if marks.is_empty() {
+        field
+    } else {
+        let (down, up, of, changed) = (Arc::clone(&key), Arc::clone(&key), of.clone(), changed.clone());
+        field
+            .on_input_press(move |app: &mut App, press, _| {
+                if let Some(field) = app.spelling.fields.get_mut().get_mut(&*down) {
+                    field.pressed = field.under_pointer(press);
+                }
+                // Let Rune place the caret and drag out a selection as usual.
+                false
+            })
+            .on_pressing_change(move |app: &mut App, held, tx| {
+                if held {
+                    return;
+                }
+                let pressed = app.spelling.fields.get_mut().get_mut(&*up).and_then(|field| field.pressed.take());
+                let Some((mark, point)) = pressed else { return };
+                let Some(menu) = app.offer_words(&up, &of, Hit::Click(mark)) else { return };
+                let (key, of, changed) = (Arc::clone(&up), of.clone(), changed.clone());
+                tx.popup_menu(menu, point, move |app: &mut App, picked, tx| {
+                    if let Some(id) = picked {
+                        app.pick_word(&key, id, &of, &changed, tx);
+                    }
+                });
+            })
+    };
     let (asks, finds) = (Arc::clone(&key), of.clone());
     field.text_decorations(marks.into_iter().map(wavy)).field_menu(
-        move |app: &mut App, about, menu| app.offer_words(&asks, &finds, about, menu),
+        move |app: &mut App, about, menu| {
+            let place = about.hit_offset().unwrap_or(about.caret());
+            app.offer_words(&asks, &finds, Hit::Menu(place)).unwrap_or(menu)
+        },
         move |app: &mut App, id, _, tx: &mut Tx| app.pick_word(&key, id, &of, &changed, tx),
     )
 }

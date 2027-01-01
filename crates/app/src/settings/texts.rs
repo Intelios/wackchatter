@@ -269,8 +269,8 @@ pub fn view(app: &App) -> El {
 fn spelling(app: &App) -> El {
     let theme = &app.look.theme;
     let on = app.view.desk.spells;
-    let about = "Red is misspelled. Amber is a real word in the wrong place, like “there” for “their”. Right-click one \
-                 to fix it.";
+    let about = "Red is misspelled. Amber is a real word in the wrong place, like “there” for “their”. Click an \
+                 underlined word for suggestions.";
     let marks = toggle("Mark misspelled words", about, on, theme, move |app| app.set_to("spellcheck", !on));
     let group = group(app, Place::Spelling, "Spelling", None).child(marks);
     let Some(known) = app.view.vocabulary.as_ref().filter(|_| on) else { return group };
@@ -283,8 +283,7 @@ fn spelling(app: &App) -> El {
         let words = row().w_full().flex_wrap().items_center().gap(5.0).children(words);
         labelled("Your words", words, None, theme)
     });
-    let about =
-        "Words you add with a right click are listed here. Names and words from your library are known already.";
+    let about = "Words you add to the dictionary appear here. Names and words from your library are known already.";
     let about = words.is_none().then(|| hint(about, theme));
 
     let learned = (known.learned + known.made_up > 0).then(|| {
